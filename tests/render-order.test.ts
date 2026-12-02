@@ -238,7 +238,9 @@ describe('追问：结果区底部的常驻条', () => {
   it('默认收起，点击标题展开输入框', () => {
     const html = renderBody({ status: 'result', payload: payload() });
     expect(html).toContain('data-action="followup-toggle"');
-    expect(html).toContain('随看随问');
+    // 显眼的入口 + 标语
+    expect(html).toContain('没看懂？来问我！');
+    expect(html).toContain('💬 追问');
   });
 
   it('设置里关掉追问后不渲染追问区', () => {
