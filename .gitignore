@@ -12,3 +12,6 @@ dist/
 # 编辑器 / 系统
 .DS_Store
 *.log
+
+# 软链接形式的依赖目录（本仓库里它指向外部真 node_modules）
+node_modules
