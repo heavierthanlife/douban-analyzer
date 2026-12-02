@@ -1,0 +1,31 @@
+直接加载这个文件夹即可
+==============================
+
+Chrome 打开 chrome://extensions
+  1. 右上角打开「开发者模式」
+  2. 点「加载已解压的扩展程序」
+  3. 选这个文件夹本身（就是包含 manifest.json 的这一层）
+
+加载成功后：
+  - 打开任意豆瓣小组话题页，右下角出现「🤖 AI 分析」
+  - 小组主题列表页右下角是「📚 批量分析」
+  - 结果只存在扩展内部，不会自动下载文件；导出要自己点「历史 → 导出」
+  - 点扩展图标 → 「打开设置」去配供应商和 Key
+  - 面板右上角 📖 是「本组代号词典」，里面有「导出语料」
+
+目录说明
+--------
+  manifest.json           扩展清单（构建产物，Chrome 读的就是它）
+  background.js / content.js / popup.* / options.* / panel.css / icons/
+                          构建产物，别手改
+  manifest.template.json  清单模板（构建时套用，改版本号/权限改这个）
+  src/                    源码（TypeScript）
+  tests/                  312 个测试（含任务持久化、批量、拼音搜索、HTML 回导）
+  fixtures/               脱敏真实数据（回归基准）
+  dist/                   构建输出，和根目录内容一致；加载哪一层都行
+
+开发
+----
+  npm install
+  npm run build      # 重新生成根目录 + dist
+  npm test           # 跑测试

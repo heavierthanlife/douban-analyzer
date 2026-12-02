@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>豆瓣AI分析助手</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f7f8fa;
+        --fg: #1f2328;
+        --muted: #667085;
+        --card: #ffffff;
+        --border: #e4e7ec;
+        --accent: #1f7a2e;
+        --accent-soft: rgba(46, 125, 50, 0.1);
+        --accent-border: rgba(46, 125, 50, 0.45);
+      }
+      /* 跟随插件里选的主题（由 popup.ts 给 body 加 .dark），而不是系统偏好 */
+      body.dark {
+        color-scheme: dark;
+        --bg: #1c1f24;
+        --fg: #e9ecef;
+        --muted: #9aa4af;
+        --card: #24282e;
+        --border: #363c44;
+        --accent: #8ee6a5;
+        --accent-soft: rgba(142, 230, 165, 0.12);
+        --accent-border: rgba(142, 230, 165, 0.4);
+      }
+      * { box-sizing: border-box; }
+      body {
+        width: 296px;
+        margin: 0;
+        padding: 12px;
+        font: 12.5px/1.55 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+        background: var(--bg);
+        color: var(--fg);
+      }
+      h1 {
+        font-size: 13px;
+        font-weight: 650;
+        margin: 0 0 10px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      h1 small { font-weight: 400; color: var(--muted); font-size: 11px; }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 9px 10px;
+        margin-bottom: 8px;
+      }
+      .card h2 {
+        font-size: 11px;
+        margin: 0 0 6px;
+        color: var(--muted);
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+      .kv {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 1px 0;
+        font-size: 12px;
+      }
+      .kv span:last-child {
+        color: var(--muted);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        text-align: right;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        max-width: 62%;
+      }
+      .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+      .grid.three { grid-template-columns: 1fr 1fr 1fr; }
+      button {
+        font: inherit;
+        font-size: 12px;
+        padding: 6px 8px;
+        border-radius: 7px;
+        border: 1px solid var(--border);
+        background: transparent;
+        color: var(--fg);
+        cursor: pointer;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      button:hover { border-color: var(--accent-border); background: var(--accent-soft); }
+      button.primary {
+        width: 100%;
+        margin-top: 8px;
+        padding: 8px 10px;
+        font-weight: 600;
+        border-color: var(--accent-border);
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+      button:disabled { opacity: 0.45; cursor: default; background: transparent; }
+      .warn { color: #c0504d; font-size: 11.5px; margin-top: 6px; }
+      body.dark .warn { color: #f08a84; }
+      .muted { color: var(--muted); font-size: 11px; margin-top: 8px; }
+      .pill {
+        font-size: 10px;
+        padding: 0 6px;
+        border-radius: 8px;
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+      .pill.busy { background: var(--accent-soft); color: var(--accent); }
+    </style>
+  </head>
+  <body>
+    <h1>豆瓣AI分析助手 <small id="p-ver">v3.2</small></h1>
+
+    <div class="card">
+      <h2>当前页面</h2>
+      <div class="kv"><span>类型</span><span id="page-kind">—</span></div>
+      <div class="kv"><span>任务</span><span id="task-state">—</span></div>
+      <button class="primary" id="act-analyze">分析当前帖子</button>
+      <div class="grid">
+        <button id="act-panel">打开面板</button>
+        <button id="act-batch" hidden>批量分析</button>
+        <button id="act-lexicon">📖 本组词典</button>
+        <button id="act-history">📜 历史</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>历史数据</h2>
+      <div class="kv"><span>记录</span><span id="h-count">—</span></div>
+      <div class="kv"><span>上次备份</span><span id="h-backup">—</span></div>
+      <div class="grid three">
+        <button id="act-export">导出</button>
+        <button id="act-backup">备份</button>
+        <button id="act-import">导入</button>
+      </div>
+      <input type="file" id="import-file" accept=".html,.htm,.json" hidden />
+    </div>
+
+    <div class="card">
+      <h2>AI 配置</h2>
+      <div class="kv"><span>供应商</span><span id="p-name">—</span></div>
+      <div class="kv"><span>模型</span><span id="p-model">—</span></div>
+      <div class="kv"><span>Key</span><span id="p-key">—</span></div>
+      <div class="kv"><span>域名授权</span><span id="p-perm">—</span></div>
+      <button id="act-options" style="width: 100%; margin-top: 8px">打开设置</button>
+    </div>
+
+    <div class="warn" id="hint"></div>
+    <div class="muted">快捷键 Ctrl+Shift+A：分析当前帖子</div>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

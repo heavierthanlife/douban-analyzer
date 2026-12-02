@@ -1,0 +1,82 @@
+import { build, context } from 'esbuild';
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { watch as fsWatch } from 'node:fs';
+
+const watchMode = process.argv.includes('--watch');
+const outdirs = ['dist', '.'];
+
+const common = {
+  bundle: true,
+  target: ['chrome116'],
+  outdir: 'dist',
+  sourcemap: false,
+  legalComments: 'none',
+  logLevel: 'info',
+};
+
+// content script 必须是 iife（Chrome 不会把它当模块加载）
+const contentOpts = {
+  ...common,
+  entryPoints: [{ in: 'src/content.ts', out: 'content' }],
+  format: 'iife',
+  // 面板样式直接内联进 bundle：Shadow DOM 里用 <link> 引 chrome-extension:// 资源
+  // 需要 web_accessible_resources，漏声明就整块样式丢失（按钮会掉到页面最底部）
+  loader: { '.css': 'text' },
+};
+
+// background / popup / options 走 esm，可以共享 chunk
+const moduleOpts = {
+  ...common,
+  entryPoints: [
+    { in: 'src/background/index.ts', out: 'background' },
+    { in: 'src/pages/popup.ts', out: 'popup' },
+    { in: 'src/pages/options.ts', out: 'options' },
+  ],
+  format: 'esm',
+  splitting: false,
+};
+
+function copyStatic(outdir) {
+  mkdirSync(outdir, { recursive: true });
+  cpSync('src/pages/popup.html', `${outdir}/popup.html`);
+  cpSync('src/pages/options.html', `${outdir}/options.html`);
+  // panel.css 仅供排查参考：实际样式已内联进 content.js
+  cpSync('src/ui/panel/styles.css', `${outdir}/panel.css`);
+  if (outdir !== '.') {
+    try {
+      cpSync('icons', `${outdir}/icons`, { recursive: true });
+    } catch {
+      /* icons 可选 */
+    }
+  }
+  // 源清单叫 manifest.template.json，避免有人误把源码根目录当扩展加载
+  // （那里没有 background.js，Chrome 会报"无法加载背景脚本"）
+  const manifest = JSON.parse(readFileSync('manifest.template.json', 'utf8'));
+  manifest.version = JSON.parse(readFileSync('package.json', 'utf8')).version;
+  writeFileSync(`${outdir}/manifest.json`, JSON.stringify(manifest, null, 2));
+}
+
+async function buildTarget(outdir) {
+  await build({ ...contentOpts, outdir });
+  await build({ ...moduleOpts, outdir });
+  copyStatic(outdir);
+}
+
+async function run() {
+  rmSync('dist', { recursive: true, force: true });
+  for (const outdir of outdirs) await buildTarget(outdir);
+  console.log('[build] 根目录与 dist 就绪');
+}
+
+await run();
+
+if (watchMode) {
+  const contexts = await Promise.all(outdirs.map(async (outdir) => [
+    await context({ ...contentOpts, outdir }),
+    await context({ ...moduleOpts, outdir }),
+  ]));
+  await Promise.all(contexts.flat().map((ctx) => ctx.watch()));
+  fsWatch('src/ui/panel/styles.css', () => outdirs.forEach(copyStatic));
+  fsWatch('manifest.template.json', () => outdirs.forEach(copyStatic));
+  console.log('[watch] 等待改动…');
+}

@@ -1,0 +1,14 @@
+# 依赖与构建产物（后台每次构建都会重写，交给 dist 打包流程）
+node_modules/
+dist/
+.npmcache/
+
+# 本地临时文件
+.tmp/
+
+# SVN 元数据
+.svn/
+
+# 编辑器 / 系统
+.DS_Store
+*.log

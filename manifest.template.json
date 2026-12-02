@@ -1,0 +1,62 @@
+{
+  "manifest_version": 3,
+  "name": "豆瓣AI分析助手",
+  "version": "3.6.0",
+  "description": "豆瓣小组帖子分析：真实楼层统计 + AI 总结热议话题 + 可跳转引用 · 🎵 支持批量分析、历史搜索、代号词典、49 家 AI 供应商",
+  "permissions": [
+    "storage",
+    "alarms",
+    "notifications",
+    "downloads",
+    "scripting",
+    "unlimitedStorage",
+    "contextMenus"
+  ],
+  "host_permissions": [
+    "https://www.douban.com/*",
+    "https://m.douban.com/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.douban.com/group/*",
+        "https://m.douban.com/group/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "豆瓣AI分析助手",
+    "default_popup": "popup.html"
+  },
+  "commands": {
+    "trigger-analysis": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+A",
+        "mac": "Command+Shift+A"
+      },
+      "description": "分析当前豆瓣帖子"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

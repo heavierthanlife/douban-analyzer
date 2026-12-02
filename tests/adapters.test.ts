@@ -1,0 +1,347 @@
+import { describe, expect, it } from 'vitest';
+import { buildChatRequest, chatCompletionsUrl, describeHttpError, extractText, extractUsage, modelsUrl, normalizeApiBase, sendChat } from '../src/providers/adapters/openai.js';
+import { findProvider } from '../src/providers/catalog.js';
+import { quirksFor } from '../src/providers/quirks.js';
+import { parseModelList } from '../src/providers/discovery.js';
+
+const base = { apiKey: 'sk-test', model: 'm', temperature: 0.2, maxTokens: 100 };
+
+function bodyOf(presetId: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  const preset = findProvider(presetId);
+  if (!preset) throw new Error(presetId);
+  const built = buildChatRequest({
+    ...base,
+    preset,
+    messages: [
+      { role: 'system', content: 's' },
+      { role: 'user', content: 'u' },
+    ],
+    ...extra,
+  } as never);
+  return JSON.parse(String(built.init.body)) as Record<string, unknown>;
+}
+
+describe('请求构造', () => {
+  it('默认走 Bearer 鉴权与 /chat/completions', () => {
+    const preset = findProvider('deepseek');
+    if (!preset) throw new Error('missing');
+    const built = buildChatRequest({
+      ...base,
+      preset,
+      messages: [{ role: 'user', content: 'x' }],
+    } as never);
+    expect(built.url).toBe('https://api.deepseek.com/chat/completions');
+    expect((built.init.headers as Record<string, string>)['Authorization']).toBe('Bearer sk-test');
+  });
+
+  it('Gemini 的 base 以 /openai 结尾时不重复拼', () => {
+    const preset = findProvider('gemini-openai');
+    if (!preset) throw new Error('missing');
+    expect(chatCompletionsUrl(preset)).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+    );
+  });
+
+  it('尾部斜杠不会拼出 //', () => {
+    const preset = findProvider('openrouter');
+    if (!preset) throw new Error('missing');
+    expect(chatCompletionsUrl(preset, 'https://openrouter.ai/api/v1/')).toBe(
+      'https://openrouter.ai/api/v1/chat/completions',
+    );
+  });
+
+  it('Azure 走 api-key 头 + api-version', () => {
+    const preset = { ...findProvider('openai')!, protocol: 'azure' as const, auth: 'api-key' as const };
+    const built = buildChatRequest({
+      ...base,
+      preset,
+      messages: [{ role: 'user', content: 'x' }],
+    } as never);
+    expect(built.url).toContain('api-version=');
+    const headers = built.init.headers as Record<string, string>;
+    expect(headers['api-key']).toBe('sk-test');
+    expect(headers['Authorization']).toBeUndefined();
+  });
+
+  it('各厂关思考的参数名不同', () => {
+    expect(bodyOf('deepseek')['thinking']).toEqual({ type: 'disabled' });
+    expect(bodyOf('zhipu')['thinking']).toEqual({ type: 'disabled' });
+    expect(bodyOf('dashscope')['enable_thinking']).toBe(false);
+    expect(bodyOf('qwen-token-plan-cn')['enable_thinking']).toBe(false);
+    expect(bodyOf('openai')['thinking']).toBeUndefined();
+    expect(bodyOf('openai')['enable_thinking']).toBeUndefined();
+  });
+
+  it('小米 MiMo 会回填 reasoning_content', () => {
+    const preset = findProvider('xiaomi-token-plan-cn');
+    if (!preset) throw new Error('missing');
+    const built = buildChatRequest({
+      ...base,
+      preset,
+      messages: [
+        { role: 'user', content: 'u' },
+        { role: 'assistant', content: 'a' },
+        { role: 'user', content: 'u2' },
+      ],
+    } as never);
+    const body = JSON.parse(String(built.init.body)) as {
+      messages: { role: string; reasoning_content?: string }[];
+    };
+    const assistant = body.messages.find((m) => m.role === 'assistant');
+    expect(assistant?.reasoning_content).toBe('');
+  });
+
+  it('max_tokens 一定为正整数', () => {
+    expect(bodyOf('deepseek', { maxTokens: 0 })['max_tokens']).toBe(1);
+    expect(bodyOf('deepseek', { maxTokens: 99.8 })['max_tokens']).toBe(99);
+  });
+
+  it('quirks 表覆盖关键词族', () => {
+    expect(quirksFor('qwen-token-plan-individual').thinkingParam).toBe('enable_thinking');
+    expect(quirksFor('zai-coding').thinkingParam).toBe('thinking');
+    expect(quirksFor('xiaomi').requiresReasoningContent).toBe(true);
+    expect(quirksFor('groq').requiresReasoningContent).toBe(false);
+    expect(quirksFor('openai').thinkingParam).toBe('reasoning_effort');
+    expect(quirksFor('groq').thinkingParam).toBe('none');
+  });
+});
+
+describe('响应解析', () => {
+  it('字符串 content', () => {
+    expect(extractText({ choices: [{ message: { content: 'hi' } }] })).toBe('hi');
+  });
+
+  it('数组 content（多段）', () => {
+    expect(
+      extractText({ choices: [{ message: { content: [{ type: 'text', text: 'a' }, { text: 'b' }] } }] }),
+    ).toBe('ab');
+  });
+
+  it('空响应返回空串', () => {
+    expect(extractText({ choices: [] })).toBe('');
+    expect(extractText(null)).toBe('');
+  });
+
+  it('usage 兼容两种字段名', () => {
+    expect(extractUsage({ usage: { prompt_tokens: 1, completion_tokens: 2 } })).toEqual({
+      promptTokens: 1,
+      completionTokens: 2,
+      totalTokens: undefined,
+    });
+    expect(extractUsage({ usage: { input_tokens: 3, output_tokens: 4 } })).toEqual({
+      promptTokens: 3,
+      completionTokens: 4,
+      totalTokens: undefined,
+    });
+  });
+
+  it('错误码翻译成人话', () => {
+    expect(describeHttpError(401, '')).toContain('Key 无效');
+    expect(describeHttpError(402, '')).toContain('余额');
+    expect(describeHttpError(404, '')).toContain('端点或模型不存在');
+    expect(describeHttpError(429, '')).toContain('限流');
+    expect(describeHttpError(503, '')).toContain('服务异常');
+  });
+});
+
+describe('模型列表解析', () => {
+  it('OpenAI 形状', () => {
+    const list = parseModelList({ data: [{ id: 'gpt-x' }, { id: 'text-embedding-3' }] });
+    expect(list.map((m) => m.id)).toEqual(['gpt-x']);
+  });
+
+  it('纯数组 / models 字段', () => {
+    expect(parseModelList(['a', 'b']).length).toBe(2);
+    expect(parseModelList({ models: [{ name: 'c' }] })[0]?.id).toBe('c');
+  });
+
+  it('过滤非对话模型并优先聊天模型', () => {
+    const list = parseModelList({
+      data: [{ id: 'whisper-1' }, { id: 'llama-3' }, { id: 'qwen-chat' }, { id: 'dall-e-3' }],
+    });
+    expect(list.map((m) => m.id)).toEqual(['qwen-chat', 'llama-3']);
+  });
+
+  it('去重且容错', () => {
+    expect(parseModelList({ data: [{ id: 'a' }, { id: 'a' }, {}] }).length).toBe(1);
+    expect(parseModelList('bad')).toEqual([]);
+  });
+});
+
+
+describe('请求超时（防止整批卡死）', () => {
+  it('供应商一直不响应时，按 timeoutMs 报错而不是永远挂着', async () => {
+    const preset = findProvider('deepseek');
+    if (!preset) throw new Error('missing');
+    const started = Date.now();
+    const hangingFetch = (): Promise<Response> => new Promise(() => {});
+    await expect(
+      sendChat(
+        {
+          preset,
+          apiKey: 'sk-test',
+          model: 'm',
+          messages: [{ role: 'user', content: 'hi' }],
+          temperature: 0.2,
+          maxTokens: 10,
+        },
+        hangingFetch as never,
+        { timeoutMs: 60 },
+      ),
+    ).rejects.toThrow(/超时/);
+    expect(Date.now() - started).toBeLessThan(1500);
+  });
+
+  it('响应体一直读不完时也报友好超时，而不是原生 signal timed out', async () => {
+    const preset = findProvider('deepseek');
+    if (!preset) throw new Error('missing');
+    const neverEndingBody = new Response(
+      new ReadableStream({
+        start() {
+          /* 永远不 close：模拟响应体卡住 */
+        },
+      }),
+    );
+    await expect(
+      sendChat(
+        {
+          preset,
+          apiKey: 'sk-test',
+          model: 'm',
+          messages: [{ role: 'user', content: 'hi' }],
+          temperature: 0.2,
+          maxTokens: 10,
+        },
+        (async () => neverEndingBody) as never,
+        { timeoutMs: 60 },
+      ),
+    ).rejects.toThrow(/模型请求超时/);
+    await expect(
+      sendChat(
+        {
+          preset,
+          apiKey: 'sk-test',
+          model: 'm',
+          messages: [{ role: 'user', content: 'hi' }],
+          temperature: 0.2,
+          maxTokens: 10,
+        },
+        (async () => neverEndingBody) as never,
+        { timeoutMs: 60 },
+      ),
+    ).rejects.not.toThrow(/signal timed out/);
+  });
+
+  it('用户取消（signal aborted）报"已取消"，不是超时', async () => {
+    const preset = findProvider('deepseek');
+    if (!preset) throw new Error('missing');
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      sendChat(
+        {
+          preset,
+          apiKey: 'sk-test',
+          model: 'm',
+          messages: [{ role: 'user', content: 'hi' }],
+          temperature: 0.2,
+          maxTokens: 10,
+          signal: controller.signal,
+        },
+        (async () => {
+          throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+        }) as never,
+        { timeoutMs: 5000 },
+      ),
+    ).rejects.toThrow(/已取消/);
+  });
+});
+
+
+describe('Base URL 规整（用户填了完整端点时的 CORS/404 根因）', () => {
+  it('去掉 /chat/completions 后缀，models 与 chat 都拼在根上', () => {
+    expect(normalizeApiBase('https://api-maas.teleai.com.cn/v1/chat/completions')).toBe(
+      'https://api-maas.teleai.com.cn/v1',
+    );
+    expect(normalizeApiBase('https://api.x.com/v1/')).toBe('https://api.x.com/v1');
+    const preset = { ...(findProvider('deepseek') as NonNullable<ReturnType<typeof findProvider>>), baseUrl: 'https://api-maas.teleai.com.cn/v1/chat/completions' };
+    expect(modelsUrl(preset)).toBe('https://api-maas.teleai.com.cn/v1/models');
+    expect(chatCompletionsUrl(preset)).toBe('https://api-maas.teleai.com.cn/v1/chat/completions');
+  });
+});
+
+describe('JSON 模式与推理内容兜底', () => {
+  it('jsonMode 会给请求加 response_format', () => {
+    const preset = findProvider('deepseek');
+    if (!preset) throw new Error('missing');
+    const withJson = buildChatRequest({ ...base, preset, messages: [{ role: 'user', content: 'x' }], jsonMode: true } as never);
+    expect(JSON.parse(String(withJson.init.body))['response_format']).toEqual({ type: 'json_object' });
+    const without = buildChatRequest({ ...base, preset, messages: [{ role: 'user', content: 'x' }] } as never);
+    expect(JSON.parse(String(without.init.body))['response_format']).toBeUndefined();
+  });
+
+  it('content 为空时回退到 reasoning_content', async () => {
+    const preset = findProvider('deepseek');
+    if (!preset) throw new Error('missing');
+    const fake = (async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '', reasoning_content: '{"mode":"chat"}' }, finish_reason: 'stop' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )) as never;
+    const out = await sendChat(
+      { preset, apiKey: 'k', model: 'm', messages: [{ role: 'user', content: 'x' }], temperature: 0.2, maxTokens: 10 },
+      fake,
+    );
+    expect(out.text).toBe('{"mode":"chat"}');
+  });
+
+  it('厂商不认 response_format 时（400）自动去参数重试一次', async () => {
+    const preset = findProvider('deepseek');
+    if (!preset) throw new Error('missing');
+    const bodies: Record<string, unknown>[] = [];
+    let calls = 0;
+    const fake = (async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      calls += 1;
+      if (calls === 1) return new Response('bad param', { status: 400 });
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: '{"ok":1}' }, finish_reason: 'stop' }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as never;
+    const out = await sendChat(
+      { preset, apiKey: 'k', model: 'm', messages: [{ role: 'user', content: 'x' }], temperature: 0.2, maxTokens: 10, jsonMode: true },
+      fake,
+    );
+    expect(out.text).toBe('{"ok":1}');
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]?.['response_format']).toBeTruthy();
+    expect(bodies[1]?.['response_format']).toBeUndefined();
+  });
+});
+
+
+describe('超时 vs 被中断', () => {
+  it('没到 deadline 就 AbortError 时，报「请求被中断」而不是「超时」', async () => {
+    const preset = findProvider('deepseek');
+    if (!preset) throw new Error('missing');
+    await expect(
+      sendChat(
+        {
+          preset,
+          apiKey: 'k',
+          model: 'm',
+          messages: [{ role: 'user', content: 'x' }],
+          temperature: 0.2,
+          maxTokens: 10,
+        },
+        (async () => {
+          throw Object.assign(new Error('The operation was aborted'), { name: 'AbortError' });
+        }) as never,
+        { timeoutMs: 60_000 },
+      ),
+    ).rejects.toThrow(/请求被中断/);
+  });
+});

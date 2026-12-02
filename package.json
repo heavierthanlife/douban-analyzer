@@ -1,0 +1,23 @@
+{
+  "name": "douban-ai-analyzer",
+  "version": "3.7.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "gen:pinyin": "node scripts/gen-pinyin.mjs",
+    "dev": "node scripts/dev-harness.mjs"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.287",
+    "@types/jsdom": "^30.0.0",
+    "esbuild": "^0.24.0",
+    "jsdom": "^31.0.1",
+    "pinyin-pro": "^3.29.5",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

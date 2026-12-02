@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>豆瓣AI分析助手 · 设置</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f7f8fa;
+        --card: #ffffff;
+        --text: #1f2328;
+        --muted: #6e7781;
+        --line: #e3e6ea;
+        --accent: #2e7d32;
+        --accent-soft: rgba(46, 125, 50, 0.1);
+        --warn: #8a6d3b;
+      }
+      body.dark {
+        color-scheme: dark;
+        --bg: #14171a;
+        --card: #1c1f24;
+        --text: #e6e8eb;
+        --muted: #9aa4ae;
+        --line: #2b3038;
+        --accent: #81c784;
+        --accent-soft: rgba(129, 199, 132, 0.14);
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 28px 20px 64px;
+        background: var(--bg);
+        color: var(--text);
+        font: 14px/1.65 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+      }
+      .wrap { max-width: 1180px; margin: 0 auto; }
+      header.top { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+      header.top h1 { font-size: 18px; margin: 0; flex: 1; font-weight: 650; }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 18px;
+        margin-bottom: 16px;
+      }
+      .card > h2 {
+        font-size: 14px;
+        margin: 0 0 12px;
+        letter-spacing: 0.02em;
+        color: var(--muted);
+        text-transform: uppercase;
+        font-weight: 600;
+      }
+      .grid2 { display: grid; grid-template-columns: 380px 1fr; gap: 20px; }
+      @media (max-width: 960px) { .grid2 { grid-template-columns: 1fr; } }
+
+      .search-wrap { position: relative; margin-bottom: 8px; }
+      .search-wrap input {
+        width: 100%;
+        padding: 10px 12px 10px 34px;
+        border-radius: 10px;
+        border: 1px solid var(--line);
+        background: var(--bg);
+        color: var(--text);
+        font: inherit;
+      }
+      .search-wrap .ico { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); opacity: 0.5; }
+      .search-wrap kbd {
+        position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+        font: 11px/1 ui-monospace, monospace; padding: 3px 6px; border-radius: 5px;
+        border: 1px solid var(--line); color: var(--muted);
+      }
+      .pv-list {
+        max-height: 520px;
+        overflow-y: auto;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+      }
+      .pv-group {
+        padding: 7px 12px 4px;
+        font-size: 11px;
+        letter-spacing: 0.06em;
+        color: var(--muted);
+        text-transform: uppercase;
+        position: sticky;
+        top: 0;
+        background: var(--card);
+      }
+      .pv-item {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        grid-template-rows: auto auto;
+        gap: 1px 8px;
+        width: 100%;
+        text-align: left;
+        padding: 8px 12px;
+        border: none;
+        border-left: 3px solid transparent;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+      .pv-item:hover, .pv-item.active { background: var(--accent-soft); }
+      .pv-item.selected { border-left-color: var(--accent); background: var(--accent-soft); }
+      /* 两行固定落在第一列：没有 badges 的行（自定义/新增）也不会把
+         「任意 OpenAI 兼容地址…」挤到第二列，把名字压成一列一个字。 */
+      .pv-name {
+        grid-column: 1;
+        grid-row: 1;
+        font-weight: 600;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .pv-zh {
+        grid-column: 1;
+        grid-row: 2;
+        font-size: 12px;
+        color: var(--muted);
+        min-width: 0;
+      }
+      .pv-badges { grid-row: 1 / span 2; align-self: center; display: flex; gap: 4px; }
+      .badge {
+        font-size: 10px;
+        padding: 1px 6px;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+        color: var(--muted);
+        white-space: nowrap;
+      }
+      .badge.plan { border-color: #c9a227; color: #a1791b; background: rgba(201, 162, 39, 0.08); }
+      body.dark .badge.plan { color: #e0c060; }
+      .badge.verified { border-color: rgba(46, 125, 50, 0.4); color: var(--accent); }
+
+      .detail-empty { color: var(--muted); padding: 40px 12px; text-align: center; }
+      .field { margin-bottom: 14px; }
+      .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; }
+      .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+      input[type="text"], input[type="password"], input[type="number"], select {
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+        background: var(--bg);
+        color: var(--text);
+        font: inherit;
+        min-width: 0;
+      }
+      .row > input[type="text"], .row > input[type="password"] { flex: 1; }
+      .ro {
+        display: flex; align-items: center; gap: 8px;
+        padding: 8px 10px; border-radius: 8px; background: var(--bg);
+        border: 1px dashed var(--line); font-family: ui-monospace, monospace; font-size: 12px;
+        word-break: break-all;
+      }
+      .ro code { flex: 1; }
+      button {
+        font: inherit;
+        padding: 8px 14px;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+        background: var(--card);
+        color: var(--text);
+        cursor: pointer;
+      }
+      button:hover { border-color: var(--accent); }
+      button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+      body.dark button.primary { color: #10161a; }
+      button:disabled { opacity: 0.5; cursor: default; }
+      .hint { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
+      .result-ok { color: var(--accent); font-size: 13px; margin-top: 8px; }
+      .result-fail { color: #b3261e; font-size: 13px; margin-top: 8px; }
+      body.dark .result-fail { color: #ef9a9a; }
+      .note {
+        font-size: 12px; color: var(--warn); background: rgba(201, 162, 39, 0.1);
+        padding: 8px 10px; border-radius: 8px; margin-bottom: 12px;
+      }
+      .toast {
+        position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%);
+        background: #263238; color: #fff; padding: 10px 18px; border-radius: 22px;
+        font-size: 13px; opacity: 0; pointer-events: none; transition: opacity 0.2s ease;
+        z-index: 9999;
+      }
+      .toast.show { opacity: 1; }
+      .toggle { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+      .toggle input { width: 16px; height: 16px; }
+      .kv { display: flex; justify-content: space-between; padding: 4px 0; font-size: 13px; }
+      .kv span:last-child { color: var(--muted); font-family: ui-monospace, monospace; }
+      a { color: var(--accent); }
+
+      /* 代号词典：设置页里直接展开编辑 */
+      .lex-presets-head { display: flex; align-items: baseline; gap: 10px; margin: 4px 0 6px; }
+      .lex-presets { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+      .lex-preset-row {
+        display: flex; align-items: center; gap: 10px; padding: 6px 0;
+        border-top: 1px dashed var(--line); flex-wrap: wrap;
+      }
+      /* 来源组下拉别把整行撑开，长组名交给 select 自己截断 */
+      .lex-preset-row select { max-width: 200px; }
+      .lex-group { border-top: 1px solid var(--line); padding: 8px 0; }
+      .lex-group-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+      .lex-group-name {
+        background: none; border: none; padding: 0; color: inherit;
+        font: inherit; font-weight: 600; cursor: pointer;
+      }
+      .lex-auto { display: flex; align-items: center; gap: 4px; margin: 0; }
+      .lex-editor {
+        margin: 8px 0 4px 14px; padding: 10px 12px;
+        border: 1px solid var(--line); border-radius: 10px; background: var(--bg);
+      }
+      .lex-editor-bar { gap: 8px; margin-bottom: 8px; }
+      .lex-entry {
+        display: flex; justify-content: space-between; gap: 10px;
+        padding: 7px 0; border-top: 1px dashed var(--line);
+      }
+      .lex-entry-main { min-width: 0; }
+      .lex-entry-aliases { margin: 0; word-break: break-word; }
+      .lex-entry-actions { display: flex; gap: 6px; flex-shrink: 0; align-items: flex-start; }
+      .lex-edit { display: flex; flex-direction: column; gap: 6px; padding: 8px 0 10px; border-top: 1px dashed var(--line); }
+      .lex-edit input {
+        padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px;
+        background: var(--card); color: var(--text); font: inherit;
+      }
+    </style>
+    <!-- v3.1 主题：恢复 v2 的浅绿护眼底，降低对比；深色不再纯黑 -->
+    <style>
+      :root {
+        --bg-grad: linear-gradient(135deg, #f0f4f0 0%, #e8f0e8 50%, #f5f5f5 100%);
+        --card: #ffffff;
+        --text: #1f2328;
+        --muted: #6b7770;
+        --line: #dfe8df;
+        --accent: #00b51d;
+        --accent-soft: rgba(0, 181, 29, 0.1);
+        --input-bg: #fafafa;
+        --warn: #8a6d3b;
+        --warn-bg: rgba(0, 181, 29, 0.07);
+      }
+      body.dark {
+        color-scheme: dark;
+        --bg-grad: #1e1e1e;
+        --card: #2a2a2a;
+        --text: #e8e8e8;
+        --muted: #9a9a9a;
+        --line: #3a3a3a;
+        --accent: #4ade80;
+        --accent-soft: rgba(74, 222, 128, 0.14);
+        --input-bg: #232323;
+        --warn: #d4b06a;
+        --warn-bg: rgba(74, 222, 128, 0.08);
+      }
+      body {
+        background: var(--bg-grad);
+        color: var(--text);
+      }
+      header.top h1 { color: #1f3a22; }
+      body.dark header.top h1 { color: #d8e8da; }
+      .card {
+        background: var(--card);
+        border-color: var(--line);
+        box-shadow: 0 1px 2px rgba(31, 58, 34, 0.04);
+      }
+      .card > h2 { color: #4b6b50; }
+      body.dark .card > h2 { color: #9a9a9a; }
+      input[type="text"], input[type="password"], input[type="number"], select, textarea {
+        background: var(--input-bg);
+        border-color: var(--line);
+        color: var(--text);
+      }
+      input:focus, select:focus, textarea:focus {
+        border-color: var(--accent);
+        background: var(--card);
+      }
+      button { border-color: var(--line); background: var(--card); color: var(--text); }
+      button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+      body.dark button.primary { color: #10230f; }
+      .ro { background: var(--input-bg); border-color: var(--line); }
+      .badge.verified { border-color: rgba(0, 181, 29, 0.45); color: var(--accent); }
+      .note, .warn { color: var(--warn); background: var(--warn-bg); }
+      .saved-head { display: flex; align-items: baseline; gap: 10px; margin: 0 0 8px; }
+      .saved-head .hint { margin: 0; }
+      .saved-list { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+      .saved-item {
+        display: flex; align-items: stretch; border-radius: 10px;
+        border: 1px solid var(--line); background: transparent; color: var(--text);
+        overflow: hidden;
+      }
+      .saved-item:hover { border-color: var(--accent); }
+      .saved-item.active { border-color: var(--accent); background: var(--accent-soft); }
+      .saved-main {
+        display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
+        padding: 7px 11px; border: none; background: transparent; color: inherit;
+        cursor: pointer; font: inherit; text-align: left;
+      }
+      .saved-del {
+        border: none; border-left: 1px solid var(--line); background: transparent;
+        color: var(--muted); cursor: pointer; padding: 0 9px; font-size: 14px; line-height: 1;
+      }
+      .saved-del:hover { color: #b3261e; background: rgba(179, 38, 30, 0.08); }
+      .saved-model { font-size: 12px; color: var(--muted); }
+      .free-banner {
+        display: flex; flex-direction: column; gap: 2px;
+        margin: 0 0 16px; padding: 12px 14px; border-radius: 10px;
+        border: 1px solid rgba(179, 38, 30, 0.35); background: rgba(179, 38, 30, 0.07);
+        color: var(--text); font-size: 13px; line-height: 1.55;
+      }
+      .free-banner strong { color: #b3261e; }
+      body.dark .free-banner { border-color: rgba(240, 138, 132, 0.4); background: rgba(240, 138, 132, 0.1); }
+      body.dark .free-banner strong { color: #f08a84; }
+      button.danger { border-color: rgba(179, 38, 30, 0.35); color: #b3261e; background: rgba(179, 38, 30, 0.06); }
+      body.dark button.danger { color: #f08a84; border-color: rgba(240, 138, 132, 0.4); background: rgba(240, 138, 132, 0.1); }
+      #running-hint .hint { margin: 0 0 12px; color: var(--warn); }
+      .pv-item:hover, .pv-item.active, .pv-item.selected { background: var(--accent-soft); }
+      .pv-item.selected { border-left-color: var(--accent); }
+      .pv-list { border-color: var(--line); }
+      .pv-group { background: var(--card); }
+      .search-wrap input { background: var(--input-bg); border-color: var(--line); }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div id="free-preset-banner"></div>
+      <header class="top">
+        <h1>豆瓣AI分析助手 · 设置</h1>
+        <label class="toggle" style="margin: 0">
+          <input type="checkbox" id="dark-toggle" />
+          <span style="font-size: 13px">暗色</span>
+        </label>
+      </header>
+
+      <section class="card">
+        <h2>AI 供应商</h2>
+        <div class="saved-head">
+          <strong>我的供应商</strong>
+          <span class="hint">点一下就切回上次用的模型 · 切换从下一次分析开始生效</span>
+        </div>
+        <div class="saved-list" id="saved-list"><span class="hint">读取中…</span></div>
+        <div id="running-hint"></div>
+        <div class="grid2">
+          <div>
+            <div class="search-wrap">
+              <span class="ico">🔍</span>
+              <input
+                id="pv-search"
+                type="text"
+                placeholder="输入名称 / 拼音 / 缩写，如 kimi、zp、mimo"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <kbd>/</kbd>
+            </div>
+            <div class="pv-list" id="pv-list" role="listbox" aria-label="供应商列表"></div>
+            <p class="hint" id="pv-count"></p>
+          </div>
+          <div id="pv-detail">
+            <div class="detail-empty">左边选一个供应商</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>分析设置</h2>
+        <div class="field">
+          <label>预算档位</label>
+          <select id="set-budget">
+            <option value="eco">经济（省 token）</option>
+            <option value="balanced">均衡</option>
+            <option value="deep">深度（吃满窗口）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>思考档位</label>
+          <select id="set-thinking">
+            <option value="off">关闭（最快最省，推荐日常）</option>
+            <option value="low">低（多花一点，推理更稳）</option>
+            <option value="high">高（最准，但慢且贵）</option>
+          </select>
+          <p class="hint">只对认识这个参数的厂商生效（DeepSeek / 智谱 / 通义 / 小米 / OpenAI / xAI）；其余厂商会忽略，不会报错。</p>
+        </div>
+        <div class="field">
+          <label>单次请求超时</label>
+          <select id="set-llmtimeout">
+            <option value="120">120 秒（快模型够用）</option>
+            <option value="180">180 秒</option>
+            <option value="240">240 秒（默认）</option>
+            <option value="300">300 秒</option>
+            <option value="600">600 秒（注意：浏览器可能 5 分钟左右就回收）</option>
+          </select>
+          <p class="hint">一次模型请求（含读完响应体）的总时限。注意浏览器对后台请求有约 5 分钟上限，设太长会被浏览器中断（那种情况会显示「请求被中断」而不是「超时」）。慢模型建议把「单次输出上限」调小、分段调小，而不是一味加超时。</p>
+        </div>
+        <div class="field">
+          <label>单次输出上限</label>
+          <select id="set-outputcap">
+            <option value="0">自动（按预算算，最多 8192）</option>
+            <option value="1024">1024 token（最快，话题会变少）</option>
+            <option value="2048">2048 token</option>
+            <option value="4096">4096 token</option>
+            <option value="8192">8192 token（默认自动上限）</option>
+            <option value="12288">12288 token（更全，但更慢）</option>
+          </select>
+          <p class="hint">模型一次最多生成多少。调小能明显减少「模型请求超时」，代价是话题/描述会更短。</p>
+        </div>
+        <div class="field">
+          <label>分段大小</label>
+          <select id="set-segmentsize">
+            <option value="small">小段（段数多，单次更快）</option>
+            <option value="auto">自动</option>
+            <option value="large">大段（段数少，单次更慢）</option>
+          </select>
+          <p class="hint">长楼按 token 切段。小段 = 更多次请求但每次输入更小，适合慢模型；大段反之。</p>
+        </div>
+        <div class="field">
+          <label>分段并发数</label>
+          <select id="set-concurrency">
+            <option value="1">1 段（最保守，被限流时用）</option>
+            <option value="2">2 段</option>
+            <option value="4">4 段（推荐）</option>
+            <option value="6">6 段（最快，可能触发 429）</option>
+          </select>
+          <p class="hint">长楼会切成多段：这几段同时分析，最后仍按楼层顺序合并。网络慢时把并发调低。</p>
+        </div>
+        <div class="field">
+          <label>温度 <span id="set-temp-val" class="hint" style="display:inline"></span></label>
+          <input type="range" id="set-temp" min="0" max="1" step="0.05" style="width: 100%" />
+          <p class="hint">抽取型任务建议 0.2；0.5 以上容易编内容。</p>
+        </div>
+        <div class="field row">
+          <label style="margin:0">最多话题数</label>
+          <input type="number" id="set-maxtopics" min="3" max="30" style="width: 90px" />
+          <label style="margin:0; margin-left:16px">上下文窗口覆盖</label>
+          <input type="number" id="set-ctx" placeholder="留空用供应商默认" style="width: 190px" />
+        </div>
+        <div class="toggle">
+          <input type="checkbox" id="set-modedetect" />
+          <span>自动判别「闲聊楼 / 事件楼」</span>
+        </div>
+        <div class="toggle">
+          <input type="checkbox" id="set-mask" />
+          <span>昵称脱敏（发送前把用户昵称替换为「用户1」）</span>
+        </div>
+        <div class="toggle">
+          <input type="checkbox" id="set-compress" />
+          <span>压缩纯语气词/纯图（聚合成一行；玩梗、短句、金句一概不动）</span>
+        </div>
+        <div class="toggle">
+          <input type="checkbox" id="set-aliases" />
+          <span>代号消歧（娱乐圈缩写/昵称先归并成一组，多花一次小调用）</span>
+        </div>
+        <div class="toggle">
+          <input type="checkbox" id="set-stances" />
+          <span>立场/争议分布（事件楼输出正反方比例，并多花一次小调用做观点聚类；闲聊楼不生成）</span>
+        </div>
+        <p class="hint" style="margin: 8px 0 4px">
+          面板尺寸和位置是<strong>全站共享</strong>的：在帖子页拖过的窗口大小，小组列表页打开也是这个大小；
+          双击标题栏可以复位到右下角。
+        </p>
+        <div class="toggle">
+          <input type="checkbox" id="set-followup" />
+          <span>允许追问（结果页显示追问框；关掉后不会有任何额外调用，问过的问题仍保留在历史里）</span>
+        </div>
+        <div class="row" style="margin-top: 6px">
+          <label class="hint" for="set-followup-floors">追问时一次最多发送楼层数（5–60）</label>
+          <input type="number" id="set-followup-floors" min="5" max="60" style="width: 90px" />
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>本组代号词典</h2>
+        <p class="hint" style="margin-top: 0">
+          面板右上角 <strong>📖 词典</strong> 可以逐条增删改；一个小组一套词表，互不串味。
+          预设按组绑定：绑定哪套就灌哪套，<strong>没绑定就不灌</strong>。内置的「音综圈预设」有 51 条，
+          也可以把某个组调好的词表「存为预设」，再绑给别的组（例如乐子组的 🐟=虞书欣）。
+        </p>
+        <div class="lex-presets-head">
+          <strong>预设词库</strong>
+          <span class="hint">每个组绑定一套；没绑定就不自动灌（乐子组可以绑自己的预设，🐟=虞书欣）。自定义预设是快照，源组词表改了不会自己同步，可点「用本组词表更新」重新拍一张</span>
+        </div>
+        <div id="lex-presets" class="lex-presets"><span class="hint">读取中…</span></div>
+        <div id="lex-groups"><span class="hint">读取中…</span></div>
+      </section>
+
+      <section class="card">
+        <h2>数据</h2>
+        <div class="kv"><span>历史记录</span><span id="data-count">—</span></div>
+        <div class="kv"><span>累计楼层</span><span id="data-floors">—</span></div>
+        <div class="kv"><span>覆盖小组</span><span id="data-groups">—</span></div>
+        <div class="kv"><span>上次导出</span><span id="data-backup">—</span></div>
+        <p class="hint" style="margin: 8px 0 0">
+          分析结果只存在扩展内部（历史记录），扩展不会自己往桌面或下载目录写任何文件；需要带走时点下面的「导出」。
+        </p>
+        <div class="row" style="margin-top: 10px">
+          <button id="data-export">导出 JSON</button>
+          <button id="data-export-html">导出 HTML</button>
+          <button id="data-backup-now">立即备份</button>
+          <button id="data-import">导入</button>
+          <input type="file" id="data-file" accept=".json,.html,.htm,application/json" hidden />
+          <button id="data-clear">清空历史</button>
+        </div>
+        <div class="row" style="margin-top: 10px">
+          <button id="settings-export">导出设置（不含 Key）</button>
+          <button id="settings-import">导入设置</button>
+          <input type="file" id="settings-file" accept="application/json" hidden />
+        </div>
+        <div class="kv" style="margin-top: 10px"><span>分析日志</span><span id="log-count">—</span></div>
+        <div class="row" style="margin-top: 6px">
+          <button id="data-clear-logs">清空日志</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>状态</h2>
+        <div id="status-body" class="hint">读取中…</div>
+      </section>
+    </div>
+    <div class="toast" id="toast"></div>
+    <script type="module" src="options.js"></script>
+  </body>
+</html>
