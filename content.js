@@ -1106,6 +1106,60 @@
   display: flex; align-items: center; gap: 8px; margin: 6px 0;
   font-size: 12px;
 }
+
+/* \u5F15\u7528\u539F\u6587\u5F39\u5C42\uFF1A\u76D6\u5728\u9762\u677F\u4E0A\uFF0C\u5173\u6389\u5C31\u56DE\u5230\u539F\u6765\u7684\u7ED3\u679C\u4F4D\u7F6E */
+.da-cite-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.35);
+  animation: da-fade-in 0.12s ease;
+}
+.da-cite-card {
+  width: 100%;
+  max-width: 380px;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: var(--da-bg);
+  color: var(--da-fg);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28), 0 0 0 1px var(--da-border);
+  overflow: hidden;
+}
+.da-cite-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--da-head-bg);
+  border-bottom: 1px solid var(--da-border);
+}
+.da-cite-floor { font-weight: 600; color: var(--da-accent); }
+.da-cite-author { font-size: 12px; color: var(--da-muted); }
+.da-cite-body {
+  padding: 12px;
+  font-size: 13px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-y: auto;
+}
+.da-cite-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--da-border);
+}
+@keyframes da-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 `;
 
   // src/shared/text.ts
@@ -4143,12 +4197,21 @@
   function renderCitationCard(ref, topicUrl) {
     const start = Math.floor((ref.floor - 1) / 100) * 100;
     const link = `${topicUrl.split("?")[0]}?start=${start}`;
-    return `<div class="da-comment" data-role="citation-card">
-    <div><strong>#${ref.floor}</strong> \xB7 ${escapeHtml(ref.authorName)}</div>
-    <div class="da-why">${escapeHtml(ref.text.slice(0, 300))}</div>
-    <div class="da-actions">
-      <a class="da-action ghost" href="${escapeHtml(link)}" target="_blank" rel="noreferrer">\u5728\u8C46\u74E3\u6253\u5F00\u8FD9\u4E00\u9875</a>
-      <button class="da-action ghost" data-action="close-cite">\u6536\u8D77</button>
+    const text = ref.text.length > 300 ? `${ref.text.slice(0, 300)}\u2026` : ref.text;
+    return `<div class="da-cite-backdrop" data-role="citation-card">
+    <div class="da-cite-card" role="dialog" aria-label="\u7B2C ${ref.floor} \u5C42\u539F\u6587">
+      <div class="da-cite-head">
+        <span class="da-cite-floor">#${ref.floor}</span>
+        <span class="da-cite-author">${escapeHtml(ref.authorName || "")}</span>
+        <span style="flex: 1"></span>
+        <button class="da-icon" data-action="close-cite" title="\u5173\u95ED\uFF08Esc\uFF09">\u2715</button>
+      </div>
+      <div class="da-cite-body">${escapeHtml(text)}</div>
+      <div class="da-cite-foot">
+        <a class="da-mini" href="${escapeHtml(link)}" target="_blank" rel="noreferrer">\u5728\u8C46\u74E3\u6253\u5F00\u8FD9\u4E00\u9875</a>
+        <span style="flex: 1"></span>
+        <button class="da-mini" data-action="close-cite">\u5173\u95ED</button>
+      </div>
     </div>
   </div>`;
   }
@@ -5511,7 +5574,7 @@
           break;
         }
         case "close-cite":
-          body?.querySelector('[data-role="citation-card"]')?.remove();
+          closeCitation();
           break;
         case "view-last":
           void viewLast();
@@ -5566,6 +5629,16 @@
       }
     };
     shadow.addEventListener("click", onClick);
+    shadow.addEventListener(
+      "click",
+      (ev) => {
+        const target = ev.target;
+        if (target.dataset?.["role"] !== "citation-card") return;
+        ev.stopPropagation();
+        closeCitation();
+      },
+      true
+    );
     function findByFloor(token) {
       const floor = Number(token.replace("#floor:", ""));
       if (!Number.isFinite(floor)) return null;
@@ -5575,13 +5648,19 @@
       if (!excerpt) return null;
       return { id: `floor-${floor}`, floor, authorName: "", text: excerpt };
     }
+    function closeCitation() {
+      root.querySelector('[data-role="citation-card"]')?.remove();
+    }
     function showCitation(id) {
       const payload = currentPayload;
-      if (!payload || !body || bodyOwnedByBatch) return;
+      if (!payload) return;
       const ref = payload.citations.find((c) => c.id === id) ?? findByFloor(id);
-      if (!ref) return;
-      body.querySelector('[data-role="citation-card"]')?.remove();
-      body.insertAdjacentHTML("afterbegin", renderCitationCard(ref, opts.url));
+      if (!ref) {
+        showToast("\u8FD9\u4E00\u5C42\u7684\u539F\u6587\u4E0D\u5728\u5FEB\u7167\u91CC\uFF08\u91CD\u65B0\u5206\u6790\u4E00\u6B21\u5C31\u4F1A\u6709\uFF09");
+        return;
+      }
+      closeCitation();
+      root.insertAdjacentHTML("beforeend", renderCitationCard(ref, opts.url));
     }
     async function viewLast() {
       const payload = await payloadFromHistory(topicId);
@@ -5595,6 +5674,11 @@
     }
     const onKey = (ev) => {
       if (ev.key !== "Escape") return;
+      if (root.querySelector('[data-role="citation-card"]')) {
+        closeCitation();
+        ev.stopPropagation();
+        return;
+      }
       if (isPanelOpen()) {
         minimize();
         ev.stopPropagation();

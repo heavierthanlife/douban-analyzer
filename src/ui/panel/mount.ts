@@ -1070,7 +1070,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
         break;
       }
       case 'close-cite':
-        body?.querySelector('[data-role="citation-card"]')?.remove();
+        closeCitation();
         break;
       case 'view-last':
         void viewLast();
@@ -1126,6 +1126,18 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   };
   shadow.addEventListener('click', onClick);
 
+  // 引用弹层：点遮罩（卡片以外）就关，不冒泡到面板其它按钮
+  shadow.addEventListener(
+    'click',
+    (ev) => {
+      const target = ev.target as HTMLElement;
+      if (target.dataset?.['role'] !== 'citation-card') return;
+      ev.stopPropagation();
+      closeCitation();
+    },
+    true,
+  );
+
   /** 追问引用只带楼层号：优先用历史里该楼层的原文，退化为摘要提示 */
   function findByFloor(token: string): { id: string; floor: number; authorName: string; text: string } | null {
     const floor = Number(token.replace('#floor:', ''));
@@ -1137,13 +1149,21 @@ export function mountPanel(opts: MountOptions): PanelHandle {
     return { id: `floor-${floor}`, floor, authorName: '', text: excerpt };
   }
 
+  /** 关掉引用弹层（点 ✕ / 点遮罩 / 按 Esc 都走这里，结果区原样恢复） */
+  function closeCitation(): void {
+    root.querySelector('[data-role="citation-card"]')?.remove();
+  }
+
   function showCitation(id: string): void {
     const payload = currentPayload;
-    if (!payload || !body || bodyOwnedByBatch) return;
+    if (!payload) return;
     const ref = payload.citations.find((c) => c.id === id) ?? findByFloor(id);
-    if (!ref) return;
-    body.querySelector('[data-role="citation-card"]')?.remove();
-    body.insertAdjacentHTML('afterbegin', renderCitationCard(ref, opts.url));
+    if (!ref) {
+      showToast('这一层的原文不在快照里（重新分析一次就会有）');
+      return;
+    }
+    closeCitation();
+    root.insertAdjacentHTML('beforeend', renderCitationCard(ref, opts.url));
   }
 
   async function viewLast(): Promise<void> {
@@ -1159,6 +1179,12 @@ export function mountPanel(opts: MountOptions): PanelHandle {
 
   const onKey = (ev: KeyboardEvent): void => {
     if (ev.key !== 'Escape') return;
+    // 有引用弹层时，Esc 先关弹层（用户预期的"退一层"）
+    if (root.querySelector('[data-role="citation-card"]')) {
+      closeCitation();
+      ev.stopPropagation();
+      return;
+    }
     if (isPanelOpen()) {
       minimize();
       ev.stopPropagation();

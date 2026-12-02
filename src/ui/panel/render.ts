@@ -518,15 +518,31 @@ export function renderShell(ctx: RenderContext): string {
 }
 
 /** 引用详情卡片（点击引用时插到 body 顶部） */
+/**
+ * 引用原文弹层。
+ *
+ * 之前是插到结果区 afterbegin —— 位置在总结上方，而且会随着滚动跑掉。
+ * 改成真正的浮层：固定在面板上，点关闭、点遮罩、按 Esc 都回到原来的结果页，
+ * 不改动结果区内容，所以"回到刚才所在位置"是天然成立的。
+ */
 export function renderCitationCard(ref: CitationRef, topicUrl: string): string {
   const start = Math.floor((ref.floor - 1) / 100) * 100;
   const link = `${topicUrl.split('?')[0]}?start=${start}`;
-  return `<div class="da-comment" data-role="citation-card">
-    <div><strong>#${ref.floor}</strong> · ${escapeHtml(ref.authorName)}</div>
-    <div class="da-why">${escapeHtml(ref.text.slice(0, 300))}</div>
-    <div class="da-actions">
-      <a class="da-action ghost" href="${escapeHtml(link)}" target="_blank" rel="noreferrer">在豆瓣打开这一页</a>
-      <button class="da-action ghost" data-action="close-cite">收起</button>
+  const text = ref.text.length > 300 ? `${ref.text.slice(0, 300)}…` : ref.text;
+  return `<div class="da-cite-backdrop" data-role="citation-card">
+    <div class="da-cite-card" role="dialog" aria-label="第 ${ref.floor} 层原文">
+      <div class="da-cite-head">
+        <span class="da-cite-floor">#${ref.floor}</span>
+        <span class="da-cite-author">${escapeHtml(ref.authorName || '')}</span>
+        <span style="flex: 1"></span>
+        <button class="da-icon" data-action="close-cite" title="关闭（Esc）">✕</button>
+      </div>
+      <div class="da-cite-body">${escapeHtml(text)}</div>
+      <div class="da-cite-foot">
+        <a class="da-mini" href="${escapeHtml(link)}" target="_blank" rel="noreferrer">在豆瓣打开这一页</a>
+        <span style="flex: 1"></span>
+        <button class="da-mini" data-action="close-cite">关闭</button>
+      </div>
     </div>
   </div>`;
 }

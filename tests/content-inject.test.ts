@@ -1578,6 +1578,115 @@ describe('追问开关：关掉后结果页不显示追问区', () => {
   });
 });
 
+describe('引用原文：浮层弹窗，关闭后回到原位置', () => {
+  async function openResult(): Promise<{ h: ReturnType<typeof boot> }> {
+    const h = boot('https://www.douban.com/group/topic/506773403/', (msg) => {
+      const type = String(msg['type']);
+      if (type === 'history:peek') {
+        return { ok: true, exists: true, total: 1200, analyzedAt: 1796000000000, title: '闲聊楼' };
+      }
+      if (type === 'history:get') {
+        return {
+          ok: true,
+          entry: {
+            result: {
+              mode: 'chat',
+              headline: '这楼在聊舞台',
+              topics: [],
+              hotComments: [{ commentId: 'c1', floor: 812, why: '值得单看' }],
+              highlights: [],
+              caveats: [],
+            },
+            stats: zeroStats(),
+            aliases: { groups: [] },
+            title: '闲聊楼',
+            url: 'https://www.douban.com/group/topic/506773403/',
+            total: 1200,
+            analyzedAt: 1796000000000,
+            citations: [{ id: 'c1', floor: 812, authorName: '甲', text: '周可可这次真的稳' }],
+          },
+        };
+      }
+      return undefined;
+    });
+    await new Promise((r) => setTimeout(r, 60));
+    h.shadow.querySelector('.da-btn')?.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    h.shadow.querySelector('[data-action="view-last"]')?.dispatchEvent(
+      new h.window.MouseEvent('click', { bubbles: true }),
+    );
+    await new Promise((r) => setTimeout(r, 100));
+    return { h };
+  }
+
+  it('点引用弹出浮层，不插进结果正文（不再出现在总结上方）', async () => {
+    const { h } = await openResult();
+    h.shadow.querySelector('[data-action="cite"]')?.dispatchEvent(
+      new h.window.MouseEvent('click', { bubbles: true }),
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    const card = h.shadow.querySelector('[data-role="citation-card"]') as HTMLElement;
+    expect(card).toBeTruthy();
+    expect(card.className).toContain('da-cite-backdrop');
+    expect(card.textContent).toContain('#812');
+    expect(card.textContent).toContain('周可可这次真的稳');
+    // 结果区正文没有被插进卡片：总结仍然在最前面
+    const resultBody = h.shadow.querySelector('[data-role="body"]')!;
+    expect(resultBody.querySelector('[data-role="citation-card"]')).toBeNull();
+    // 结果正文的第一块仍然是总结（卡片不插进正文，也就不会跑到总结上方）
+    const firstEl = resultBody.firstElementChild as HTMLElement | null;
+    expect(firstEl?.className ?? '').toContain('da-headline');
+  });
+
+  it('点 ✕ 关闭', async () => {
+    const { h } = await openResult();
+    h.shadow.querySelector('[data-action="cite"]')?.dispatchEvent(
+      new h.window.MouseEvent('click', { bubbles: true }),
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    h.shadow.querySelector('[data-action="close-cite"]')?.dispatchEvent(
+      new h.window.MouseEvent('click', { bubbles: true }),
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    expect(h.shadow.querySelector('[data-role="citation-card"]')).toBeNull();
+    expect(h.shadow.textContent).toContain('这楼在聊舞台');
+  });
+
+  it('点遮罩（卡片外）关闭，点卡片内部不关', async () => {
+    const { h } = await openResult();
+    h.shadow.querySelector('[data-action="cite"]')?.dispatchEvent(
+      new h.window.MouseEvent('click', { bubbles: true }),
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    // 点卡片内部：不应关闭
+    (h.shadow.querySelector('.da-cite-body') as HTMLElement).dispatchEvent(
+      new h.window.MouseEvent('click', { bubbles: true }),
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    expect(h.shadow.querySelector('[data-role="citation-card"]')).toBeTruthy();
+    // 点遮罩本身：关闭
+    (h.shadow.querySelector('.da-cite-backdrop') as HTMLElement).dispatchEvent(
+      new h.window.MouseEvent('click', { bubbles: true }),
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    expect(h.shadow.querySelector('[data-role="citation-card"]')).toBeNull();
+  });
+
+  it('Esc 先关弹层，而不是把整个面板最小化', async () => {
+    const { h } = await openResult();
+    h.shadow.querySelector('[data-action="cite"]')?.dispatchEvent(
+      new h.window.MouseEvent('click', { bubbles: true }),
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    h.window.document.dispatchEvent(
+      new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    expect(h.shadow.querySelector('[data-role="citation-card"]')).toBeNull();
+    expect(h.shadow.querySelector('.da-panel')?.classList.contains('open')).toBe(true);
+  });
+});
+
 describe('组内汇总：手动生成（不调用模型）', () => {
   const groupHtml = `<div id="content"><a href="/group/728481/">小组</a>
     <ul>
