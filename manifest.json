@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "豆瓣AI分析助手",
-  "version": "3.7.1",
+  "version": "3.7.2",
   "description": "豆瓣小组帖子分析：真实楼层统计 + AI 总结热议话题 + 可跳转引用 · 🎵 支持批量分析、历史搜索、代号词典、49 家 AI 供应商",
   "permissions": [
     "storage",

@@ -1687,6 +1687,134 @@ describe('引用原文：浮层弹窗，关闭后回到原位置', () => {
   });
 });
 
+describe('楼层号三处入口统一走弹层（不开新标签页）', () => {
+  async function openResult(): Promise<{ h: ReturnType<typeof boot> }> {
+    const h = boot('https://www.douban.com/group/topic/506773403/', (msg) => {
+      const type = String(msg['type']);
+      if (type === 'history:peek') {
+        return { ok: true, exists: true, total: 1200, analyzedAt: 1796000000000, title: '闲聊楼' };
+      }
+      if (type === 'history:get') {
+        return {
+          ok: true,
+          entry: {
+            result: {
+              mode: 'chat',
+              headline: '这楼在聊舞台',
+              topics: [
+                { entity: '周可可', description: '常被提到', hotness: '🔥', sentiment: 'mixed', citations: ['c1'] },
+              ],
+              hotComments: [{ commentId: 'c1', floor: 812, why: '值得单看' }],
+              highlights: [{ label: '金句', quote: '周可可这次真的稳', commentId: 'c1' }],
+              caveats: [],
+            },
+            stats: zeroStats(),
+            aliases: { groups: [] },
+            title: '闲聊楼',
+            url: 'https://www.douban.com/group/topic/506773403/',
+            total: 1200,
+            analyzedAt: 1796000000000,
+            citations: [{ id: 'c1', floor: 812, authorName: '甲', text: '周可可这次真的稳' }],
+            topLiked: [{ floor: 812, authorName: '甲', text: '周可可这次真的稳', likes: 99 }],
+          },
+        };
+      }
+      return undefined;
+    });
+    await new Promise((r) => setTimeout(r, 60));
+    h.shadow.querySelector('.da-btn')?.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    h.shadow.querySelector('[data-action="view-last"]')?.dispatchEvent(
+      new h.window.MouseEvent('click', { bubbles: true }),
+    );
+    await new Promise((r) => setTimeout(r, 100));
+    return { h };
+  }
+
+  for (const [name, selector] of [
+    ['热议话题的引用', '[data-action="cite"][data-id="c1"]'],
+    ['值得单看', '.da-comment [data-action="cite"][data-id="c1"]'],
+    ['最高赞 Top5 的楼层号', '[data-action="cite"][data-floor="812"]'],
+  ] as const) {
+    it(`${name} 点击后在面板内弹层显示原文，不开新标签页`, async () => {
+      const { h } = await openResult();
+      let openedTab = 0;
+      (h.window as unknown as { open: () => void }).open = () => {
+        openedTab += 1;
+        return null;
+      };
+      const btn = h.shadow.querySelector(selector) as HTMLElement | null;
+      expect(btn, selector).toBeTruthy();
+      expect(btn!.tagName.toLowerCase()).toBe('button');
+      expect((btn as HTMLAnchorElement).target).toBeUndefined();
+      btn!.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(openedTab).toBe(0);
+      const card = h.shadow.querySelector('[data-role="citation-card"]');
+      expect(card).toBeTruthy();
+      expect(card!.textContent).toContain('周可可这次真的稳');
+    });
+  }
+
+  it('弹层在面板根节点下（有定位上下文），且不插进结果正文', async () => {
+    const { h } = await openResult();
+    h.shadow.querySelector('[data-action="cite"][data-id="c1"]')?.dispatchEvent(
+      new h.window.MouseEvent('click', { bubbles: true }),
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    const card = h.shadow.querySelector('[data-role="citation-card"]') as HTMLElement;
+    expect(card.parentElement?.className).toContain('da-root');
+    expect(h.shadow.querySelector('[data-role="body"] [data-role="citation-card"]')).toBeNull();
+  });
+});
+
+describe('追问条：常驻、可收起展开', () => {
+  it('默认收起，点标题展开输入框并聚焦', async () => {
+    const h = boot('https://www.douban.com/group/topic/506773403/', (msg) => {
+      const type = String(msg['type']);
+      if (type === 'history:peek') {
+        return { ok: true, exists: true, total: 100, analyzedAt: 1796000000000, title: '楼' };
+      }
+      if (type === 'history:get') {
+        return {
+          ok: true,
+          entry: {
+            result: { mode: 'chat', headline: '结论', topics: [], hotComments: [], highlights: [], caveats: [] },
+            stats: zeroStats(),
+            aliases: { groups: [] },
+            title: '楼',
+            url: 'https://www.douban.com/group/topic/506773403/',
+            total: 100,
+            analyzedAt: 1796000000000,
+          },
+        };
+      }
+      return undefined;
+    });
+    await new Promise((r) => setTimeout(r, 60));
+    h.shadow.querySelector('.da-btn')?.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    h.shadow.querySelector('[data-action="view-last"]')?.dispatchEvent(
+      new h.window.MouseEvent('click', { bubbles: true }),
+    );
+    await new Promise((r) => setTimeout(r, 100));
+
+    const bar = h.shadow.querySelector('[data-role="followup"]') as HTMLElement;
+    expect(bar.classList.contains('open')).toBe(false);
+    h.shadow.querySelector('[data-action="followup-toggle"]')?.dispatchEvent(
+      new h.window.MouseEvent('click', { bubbles: true }),
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    expect(bar.classList.contains('open')).toBe(true);
+    // 再点一次收起
+    h.shadow.querySelector('[data-action="followup-toggle"]')?.dispatchEvent(
+      new h.window.MouseEvent('click', { bubbles: true }),
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    expect(bar.classList.contains('open')).toBe(false);
+  });
+});
+
 describe('组内汇总：手动生成（不调用模型）', () => {
   const groupHtml = `<div id="content"><a href="/group/728481/">小组</a>
     <ul>

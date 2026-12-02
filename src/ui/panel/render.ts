@@ -235,20 +235,25 @@ function resultBody(p: AnalyzePayload, editing = false): string {
       </div>`
     : '';
 
+  // 追问：常驻在结果区底部（sticky），滚到哪都能随手问；收起后变成一条窄条
   const followupBlock = p.followupEnabled === false
     ? ''
-    : `<div class="da-followup" data-role="followup">
-        <div class="da-section-title">追问</div>
-        <textarea class="da-followup-q" data-role="followup-q" rows="2" placeholder="问这楼里的任何事，比如：第 812 楼说的那件事前因是什么？"></textarea>
-        <div class="da-followup-row">
-          <label class="hint"><input type="checkbox" data-role="followup-cross" /> 同时查相关历史帖</label>
-          <span style="flex: 1"></span>
-          <button class="da-action ghost" data-action="followup-stop" data-role="followup-stop" style="display: none">停止</button>
-          <button class="da-action" data-action="followup-send">追问</button>
+    : `<div class="da-followup-bar" data-role="followup">
+        <button class="da-followup-toggle" data-action="followup-toggle" data-role="followup-toggle" title="展开/收起追问">
+          💬 追问<span class="da-followup-hint" data-role="followup-hint">随看随问</span>
+        </button>
+        <div class="da-followup-panel" data-role="followup-panel">
+          <textarea class="da-followup-q" data-role="followup-q" rows="2" placeholder="问这楼里的任何事，比如：第 812 楼说的那件事前因是什么？"></textarea>
+          <div class="da-followup-row">
+            <label class="hint"><input type="checkbox" data-role="followup-cross" /> 同时查相关历史帖</label>
+            <span style="flex: 1"></span>
+            <button class="da-action ghost" data-action="followup-stop" data-role="followup-stop" style="display: none">停止</button>
+            <button class="da-action" data-action="followup-send">追问</button>
+          </div>
+          <div class="da-followup-status" data-role="followup-status"></div>
+          <div class="da-followup-error" data-role="followup-error" style="display: none"></div>
+          <div class="da-followup-answer" data-role="followup-answer"></div>
         </div>
-        <div class="da-followup-status" data-role="followup-status"></div>
-        <div class="da-followup-error" data-role="followup-error" style="display: none"></div>
-        <div class="da-followup-answer" data-role="followup-answer"></div>
       </div>`;
 
   const saved = p.followups ?? [];
@@ -313,9 +318,7 @@ function resultBody(p: AnalyzePayload, editing = false): string {
             `<div class="da-comment da-top-liked">
                <div class="da-top-liked-head">
                  <span class="da-chip">👍 ${c.likes}</span>
-                 <a class="da-cite" href="${escapeHtml(
-                   `${p.url.split('?')[0]}?start=${Math.floor((c.floor - 1) / 100) * 100}`,
-                 )}" target="_blank" rel="noreferrer">#${c.floor}</a>
+                 <button class="da-cite" data-action="cite" data-floor="${c.floor}" title="看原文">#${c.floor}</button>
                  <span class="da-muted">${escapeHtml(c.authorName)}</span>
                </div>
                <div class="da-top-liked-text">${escapeHtml(stripLongIds(c.text.slice(0, 180)))}</div>
@@ -396,7 +399,6 @@ function resultBody(p: AnalyzePayload, editing = false): string {
     </div>
     ${chips(p.stats)}
     ${heatBar(p.stats)}
-    ${followupBlock}
     ${savedFollowupsBlock}
     ${hiddenTopicsBlock}
     ${topics}
@@ -407,6 +409,7 @@ function resultBody(p: AnalyzePayload, editing = false): string {
     ${aliasSection}
     ${caveats}
     ${warnings}
+    ${followupBlock}
     <div class="da-actions">
       <button class="da-action" data-action="again">重新分析</button>
       <button class="da-action ghost" data-action="copy">复制结论文本</button>

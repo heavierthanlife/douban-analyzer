@@ -225,12 +225,20 @@ describe('立场分布：比例条、论点与观点聚类', () => {
   });
 });
 
-describe('追问区位置：在结论/统计之后、热议话题之前', () => {
-  it('追问排在话题前面，不用滚过长结果才能问', () => {
+describe('追问：结果区底部的常驻条', () => {
+  it('追问条在结果内容之后，用 sticky 常驻（不打断阅读顺序）', () => {
     const html = renderBody({ status: 'result', payload: payload() });
     expect(html).toContain('data-role="followup"');
-    expect(html.indexOf('data-role="followup"')).toBeLessThan(html.indexOf('话题描述'));
-    expect(html.indexOf('一句话总结')).toBeLessThan(html.indexOf('data-role="followup"'));
+    expect(html).toContain('da-followup-bar');
+    // 固定在内容最后、操作按钮之前；靠 CSS sticky 常驻，而不是插在总结上方
+    expect(html.indexOf('话题描述')).toBeLessThan(html.indexOf('data-role="followup"'));
+    expect(html.indexOf('data-role="followup"')).toBeLessThan(html.indexOf('data-action="again"'));
+  });
+
+  it('默认收起，点击标题展开输入框', () => {
+    const html = renderBody({ status: 'result', payload: payload() });
+    expect(html).toContain('data-action="followup-toggle"');
+    expect(html).toContain('随看随问');
   });
 
   it('设置里关掉追问后不渲染追问区', () => {
