@@ -30,6 +30,15 @@
   --da-warn: #8a6d3b;
   --da-warn-bg: rgba(255, 193, 7, 0.12);
   --da-heat: #a5d6a7;
+  /*
+   * 包含块：.da-root 本身不渲染盒子（它只是挂载点），但必须为内部的
+   * 引用浮层提供定位参考 —— 否则 position:absolute 会以整个页面为参照，
+   * 浮层就跑到网页顶端去了（用户实测到的 bug）。
+   */
+  position: fixed;
+  inset: 0;
+  z-index: 2147483002;
+  pointer-events: none;
 }
 .da-root.dark {
   color-scheme: dark;
@@ -104,6 +113,18 @@
 }
 .da-panel.open {
   display: flex;
+}
+
+/* 根节点整体不拦截点击，只有真的控件可点 */
+.da-root > * {
+  pointer-events: auto;
+}
+.da-root.dark .da-cite-card,
+.da-root.dark .da-cite-backdrop {
+  pointer-events: auto;
+}
+.da-cite-backdrop {
+  pointer-events: auto;
 }
 
 /* 右下角拖拽把手：调整面板宽高（尺寸会记住，位置另有一套记忆） */
@@ -1046,51 +1067,48 @@
   padding: 2px 8px 6px; margin-bottom: 8px;
 }
 
-/* 追问：输入 + 流式回答 */
-.da-followup { margin: 12px 0 4px; border-top: 1px dashed var(--da-border); padding-top: 10px; }
+/* 追问：结果区底部的常驻条（sticky），滚到哪都能问 */
+.da-followup-bar {
+  position: sticky;
+  bottom: -12px;
+  z-index: 12;
+  margin: 14px -14px 0;
+  padding: 8px 14px 10px;
+  background: linear-gradient(to bottom, transparent, var(--da-bg) 18%);
+  backdrop-filter: blur(6px);
+  border-top: 1px solid var(--da-border);
+  pointer-events: auto;
+}
+.da-followup-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--da-border);
+  background: var(--da-head-bg);
+  color: var(--da-fg);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.da-followup-toggle:hover { border-color: var(--da-accent-border); color: var(--da-accent); }
+.da-followup-hint { font-size: 12px; color: var(--da-muted); }
+.da-followup-bar.open .da-followup-hint { display: none; }
+.da-followup-panel { display: none; margin-top: 8px; }
+.da-followup-bar.open .da-followup-panel { display: block; }
 .da-followup-q {
-  width: 100%; box-sizing: border-box; min-height: 54px; resize: vertical;
+  width: 100%; box-sizing: border-box; min-height: 52px; resize: vertical;
   border: 1px solid var(--da-border); border-radius: 10px; padding: 8px 10px;
   background: var(--da-input-bg); color: var(--da-fg); font: inherit;
 }
 .da-followup-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .da-followup-status { font-size: 12px; color: var(--da-muted); margin-top: 6px; }
-.da-followup-answer { margin-top: 8px; font-size: 13px; white-space: pre-wrap; line-height: 1.65; }
+.da-followup-answer {
+  margin-top: 8px; font-size: 13px; line-height: 1.65;
+  max-height: 34vh; overflow-y: auto;   /* 答案自己滚，不把整个结果页顶跑 */
+}
 .da-followup-cites { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-
-/* 组内汇总：Markdown 源码直接可复制 */
-.da-digest-md {
-  margin: 0; padding: 4px 2px; white-space: pre-wrap; word-break: break-word;
-  font: 13px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  color: var(--da-fg);
-}
-
-/* 结果编辑：结论/备注/隐藏话题 */
-.da-edit { border: 1px solid var(--da-border); border-radius: 10px; padding: 10px; margin: 10px 0; }
-.da-edit .da-input { width: 100%; box-sizing: border-box; margin: 4px 0 8px; }
-.da-edit textarea.da-input { resize: vertical; font: inherit; }
-.da-edit-topics { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 6px 0; }
-.da-edit-topics label { display: flex; align-items: center; gap: 4px; font-size: 13px; }
-.da-note {
-  margin: 8px 0; padding: 8px 10px; border-radius: 10px;
-  background: var(--da-warn-bg); color: var(--da-fg-2); white-space: pre-wrap;
-}
-
-/* 追问失败：给出下一步（没分析过就提示先分析） */
-.da-followup-error {
-  margin-top: 6px; padding: 7px 9px; border-radius: 8px; font-size: 13px;
-  background: var(--da-danger-bg); color: var(--da-danger);
-}
-
-/* 追问回答的 Markdown 渲染 */
-.da-followup-answer h3, .da-followup-answer h4 { margin: 10px 0 4px; font-size: 14px; }
-.da-followup-answer p { margin: 4px 0; }
-.da-followup-answer ul, .da-followup-answer ol { margin: 4px 0 4px 18px; padding: 0; }
-.da-followup-answer li { margin: 2px 0; }
-.da-followup-answer code {
-  background: var(--da-card-2); border-radius: 4px; padding: 0 4px;
-  font-family: ui-monospace, monospace; font-size: 12px;
-}
 .da-followup-cites .da-cite { cursor: pointer; }
 
 /* 历史追问 */
@@ -1106,7 +1124,8 @@
 
 /* 引用原文弹层：盖在面板上，关掉就回到原来的结果位置 */
 .da-cite-backdrop {
-  position: absolute;
+  /* fixed：不依赖任何祖先的定位上下文，永远盖在当前视口中间 */
+  position: fixed;
   inset: 0;
   z-index: 40;
   display: flex;

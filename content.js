@@ -33,6 +33,15 @@
   --da-warn: #8a6d3b;
   --da-warn-bg: rgba(255, 193, 7, 0.12);
   --da-heat: #a5d6a7;
+  /*
+   * \u5305\u542B\u5757\uFF1A.da-root \u672C\u8EAB\u4E0D\u6E32\u67D3\u76D2\u5B50\uFF08\u5B83\u53EA\u662F\u6302\u8F7D\u70B9\uFF09\uFF0C\u4F46\u5FC5\u987B\u4E3A\u5185\u90E8\u7684
+   * \u5F15\u7528\u6D6E\u5C42\u63D0\u4F9B\u5B9A\u4F4D\u53C2\u8003 \u2014\u2014 \u5426\u5219 position:absolute \u4F1A\u4EE5\u6574\u4E2A\u9875\u9762\u4E3A\u53C2\u7167\uFF0C
+   * \u6D6E\u5C42\u5C31\u8DD1\u5230\u7F51\u9875\u9876\u7AEF\u53BB\u4E86\uFF08\u7528\u6237\u5B9E\u6D4B\u5230\u7684 bug\uFF09\u3002
+   */
+  position: fixed;
+  inset: 0;
+  z-index: 2147483002;
+  pointer-events: none;
 }
 .da-root.dark {
   color-scheme: dark;
@@ -107,6 +116,18 @@
 }
 .da-panel.open {
   display: flex;
+}
+
+/* \u6839\u8282\u70B9\u6574\u4F53\u4E0D\u62E6\u622A\u70B9\u51FB\uFF0C\u53EA\u6709\u771F\u7684\u63A7\u4EF6\u53EF\u70B9 */
+.da-root > * {
+  pointer-events: auto;
+}
+.da-root.dark .da-cite-card,
+.da-root.dark .da-cite-backdrop {
+  pointer-events: auto;
+}
+.da-cite-backdrop {
+  pointer-events: auto;
 }
 
 /* \u53F3\u4E0B\u89D2\u62D6\u62FD\u628A\u624B\uFF1A\u8C03\u6574\u9762\u677F\u5BBD\u9AD8\uFF08\u5C3A\u5BF8\u4F1A\u8BB0\u4F4F\uFF0C\u4F4D\u7F6E\u53E6\u6709\u4E00\u5957\u8BB0\u5FC6\uFF09 */
@@ -1049,51 +1070,48 @@
   padding: 2px 8px 6px; margin-bottom: 8px;
 }
 
-/* \u8FFD\u95EE\uFF1A\u8F93\u5165 + \u6D41\u5F0F\u56DE\u7B54 */
-.da-followup { margin: 12px 0 4px; border-top: 1px dashed var(--da-border); padding-top: 10px; }
+/* \u8FFD\u95EE\uFF1A\u7ED3\u679C\u533A\u5E95\u90E8\u7684\u5E38\u9A7B\u6761\uFF08sticky\uFF09\uFF0C\u6EDA\u5230\u54EA\u90FD\u80FD\u95EE */
+.da-followup-bar {
+  position: sticky;
+  bottom: -12px;
+  z-index: 12;
+  margin: 14px -14px 0;
+  padding: 8px 14px 10px;
+  background: linear-gradient(to bottom, transparent, var(--da-bg) 18%);
+  backdrop-filter: blur(6px);
+  border-top: 1px solid var(--da-border);
+  pointer-events: auto;
+}
+.da-followup-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--da-border);
+  background: var(--da-head-bg);
+  color: var(--da-fg);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.da-followup-toggle:hover { border-color: var(--da-accent-border); color: var(--da-accent); }
+.da-followup-hint { font-size: 12px; color: var(--da-muted); }
+.da-followup-bar.open .da-followup-hint { display: none; }
+.da-followup-panel { display: none; margin-top: 8px; }
+.da-followup-bar.open .da-followup-panel { display: block; }
 .da-followup-q {
-  width: 100%; box-sizing: border-box; min-height: 54px; resize: vertical;
+  width: 100%; box-sizing: border-box; min-height: 52px; resize: vertical;
   border: 1px solid var(--da-border); border-radius: 10px; padding: 8px 10px;
   background: var(--da-input-bg); color: var(--da-fg); font: inherit;
 }
 .da-followup-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .da-followup-status { font-size: 12px; color: var(--da-muted); margin-top: 6px; }
-.da-followup-answer { margin-top: 8px; font-size: 13px; white-space: pre-wrap; line-height: 1.65; }
+.da-followup-answer {
+  margin-top: 8px; font-size: 13px; line-height: 1.65;
+  max-height: 34vh; overflow-y: auto;   /* \u7B54\u6848\u81EA\u5DF1\u6EDA\uFF0C\u4E0D\u628A\u6574\u4E2A\u7ED3\u679C\u9875\u9876\u8DD1 */
+}
 .da-followup-cites { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-
-/* \u7EC4\u5185\u6C47\u603B\uFF1AMarkdown \u6E90\u7801\u76F4\u63A5\u53EF\u590D\u5236 */
-.da-digest-md {
-  margin: 0; padding: 4px 2px; white-space: pre-wrap; word-break: break-word;
-  font: 13px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  color: var(--da-fg);
-}
-
-/* \u7ED3\u679C\u7F16\u8F91\uFF1A\u7ED3\u8BBA/\u5907\u6CE8/\u9690\u85CF\u8BDD\u9898 */
-.da-edit { border: 1px solid var(--da-border); border-radius: 10px; padding: 10px; margin: 10px 0; }
-.da-edit .da-input { width: 100%; box-sizing: border-box; margin: 4px 0 8px; }
-.da-edit textarea.da-input { resize: vertical; font: inherit; }
-.da-edit-topics { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 6px 0; }
-.da-edit-topics label { display: flex; align-items: center; gap: 4px; font-size: 13px; }
-.da-note {
-  margin: 8px 0; padding: 8px 10px; border-radius: 10px;
-  background: var(--da-warn-bg); color: var(--da-fg-2); white-space: pre-wrap;
-}
-
-/* \u8FFD\u95EE\u5931\u8D25\uFF1A\u7ED9\u51FA\u4E0B\u4E00\u6B65\uFF08\u6CA1\u5206\u6790\u8FC7\u5C31\u63D0\u793A\u5148\u5206\u6790\uFF09 */
-.da-followup-error {
-  margin-top: 6px; padding: 7px 9px; border-radius: 8px; font-size: 13px;
-  background: var(--da-danger-bg); color: var(--da-danger);
-}
-
-/* \u8FFD\u95EE\u56DE\u7B54\u7684 Markdown \u6E32\u67D3 */
-.da-followup-answer h3, .da-followup-answer h4 { margin: 10px 0 4px; font-size: 14px; }
-.da-followup-answer p { margin: 4px 0; }
-.da-followup-answer ul, .da-followup-answer ol { margin: 4px 0 4px 18px; padding: 0; }
-.da-followup-answer li { margin: 2px 0; }
-.da-followup-answer code {
-  background: var(--da-card-2); border-radius: 4px; padding: 0 4px;
-  font-family: ui-monospace, monospace; font-size: 12px;
-}
 .da-followup-cites .da-cite { cursor: pointer; }
 
 /* \u5386\u53F2\u8FFD\u95EE */
@@ -1109,7 +1127,8 @@
 
 /* \u5F15\u7528\u539F\u6587\u5F39\u5C42\uFF1A\u76D6\u5728\u9762\u677F\u4E0A\uFF0C\u5173\u6389\u5C31\u56DE\u5230\u539F\u6765\u7684\u7ED3\u679C\u4F4D\u7F6E */
 .da-cite-backdrop {
-  position: absolute;
+  /* fixed\uFF1A\u4E0D\u4F9D\u8D56\u4EFB\u4F55\u7956\u5148\u7684\u5B9A\u4F4D\u4E0A\u4E0B\u6587\uFF0C\u6C38\u8FDC\u76D6\u5728\u5F53\u524D\u89C6\u53E3\u4E2D\u95F4 */
+  position: fixed;
   inset: 0;
   z-index: 40;
   display: flex;
@@ -3988,18 +4007,22 @@
           <button class="da-action ghost" data-action="edit-cancel">\u53D6\u6D88</button>
         </div>
       </div>` : "";
-    const followupBlock = p.followupEnabled === false ? "" : `<div class="da-followup" data-role="followup">
-        <div class="da-section-title">\u8FFD\u95EE</div>
-        <textarea class="da-followup-q" data-role="followup-q" rows="2" placeholder="\u95EE\u8FD9\u697C\u91CC\u7684\u4EFB\u4F55\u4E8B\uFF0C\u6BD4\u5982\uFF1A\u7B2C 812 \u697C\u8BF4\u7684\u90A3\u4EF6\u4E8B\u524D\u56E0\u662F\u4EC0\u4E48\uFF1F"></textarea>
-        <div class="da-followup-row">
-          <label class="hint"><input type="checkbox" data-role="followup-cross" /> \u540C\u65F6\u67E5\u76F8\u5173\u5386\u53F2\u5E16</label>
-          <span style="flex: 1"></span>
-          <button class="da-action ghost" data-action="followup-stop" data-role="followup-stop" style="display: none">\u505C\u6B62</button>
-          <button class="da-action" data-action="followup-send">\u8FFD\u95EE</button>
+    const followupBlock = p.followupEnabled === false ? "" : `<div class="da-followup-bar" data-role="followup">
+        <button class="da-followup-toggle" data-action="followup-toggle" data-role="followup-toggle" title="\u5C55\u5F00/\u6536\u8D77\u8FFD\u95EE">
+          \u{1F4AC} \u8FFD\u95EE<span class="da-followup-hint" data-role="followup-hint">\u968F\u770B\u968F\u95EE</span>
+        </button>
+        <div class="da-followup-panel" data-role="followup-panel">
+          <textarea class="da-followup-q" data-role="followup-q" rows="2" placeholder="\u95EE\u8FD9\u697C\u91CC\u7684\u4EFB\u4F55\u4E8B\uFF0C\u6BD4\u5982\uFF1A\u7B2C 812 \u697C\u8BF4\u7684\u90A3\u4EF6\u4E8B\u524D\u56E0\u662F\u4EC0\u4E48\uFF1F"></textarea>
+          <div class="da-followup-row">
+            <label class="hint"><input type="checkbox" data-role="followup-cross" /> \u540C\u65F6\u67E5\u76F8\u5173\u5386\u53F2\u5E16</label>
+            <span style="flex: 1"></span>
+            <button class="da-action ghost" data-action="followup-stop" data-role="followup-stop" style="display: none">\u505C\u6B62</button>
+            <button class="da-action" data-action="followup-send">\u8FFD\u95EE</button>
+          </div>
+          <div class="da-followup-status" data-role="followup-status"></div>
+          <div class="da-followup-error" data-role="followup-error" style="display: none"></div>
+          <div class="da-followup-answer" data-role="followup-answer"></div>
         </div>
-        <div class="da-followup-status" data-role="followup-status"></div>
-        <div class="da-followup-error" data-role="followup-error" style="display: none"></div>
-        <div class="da-followup-answer" data-role="followup-answer"></div>
       </div>`;
     const saved = p.followups ?? [];
     const savedFollowupsBlock = saved.length > 0 ? `<details class="da-fold" data-role="saved-followups">
@@ -4038,9 +4061,7 @@
       (c) => `<div class="da-comment da-top-liked">
                <div class="da-top-liked-head">
                  <span class="da-chip">\u{1F44D} ${c.likes}</span>
-                 <a class="da-cite" href="${escapeHtml(
-        `${p.url.split("?")[0]}?start=${Math.floor((c.floor - 1) / 100) * 100}`
-      )}" target="_blank" rel="noreferrer">#${c.floor}</a>
+                 <button class="da-cite" data-action="cite" data-floor="${c.floor}" title="\u770B\u539F\u6587">#${c.floor}</button>
                  <span class="da-muted">${escapeHtml(c.authorName)}</span>
                </div>
                <div class="da-top-liked-text">${escapeHtml(stripLongIds(c.text.slice(0, 180)))}</div>
@@ -4085,7 +4106,6 @@
     </div>
     ${chips(p.stats)}
     ${heatBar(p.stats)}
-    ${followupBlock}
     ${savedFollowupsBlock}
     ${hiddenTopicsBlock}
     ${topics}
@@ -4096,6 +4116,7 @@
     ${aliasSection}
     ${caveats}
     ${warnings}
+    ${followupBlock}
     <div class="da-actions">
       <button class="da-action" data-action="again">\u91CD\u65B0\u5206\u6790</button>
       <button class="da-action ghost" data-action="copy">\u590D\u5236\u7ED3\u8BBA\u6587\u672C</button>
@@ -5620,6 +5641,16 @@
         case "digest":
           openDigest();
           break;
+        case "followup-toggle": {
+          const bar = root.querySelector('[data-role="followup"]');
+          if (bar) {
+            bar.classList.toggle("open");
+            if (bar.classList.contains("open")) {
+              root.querySelector('[data-role="followup-q"]')?.focus();
+            }
+          }
+          break;
+        }
         case "followup-send":
           askFollowup();
           break;

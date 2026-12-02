@@ -1116,6 +1116,16 @@ export function mountPanel(opts: MountOptions): PanelHandle {
       case 'digest':
         openDigest();
         break;
+      case 'followup-toggle': {
+        const bar = root.querySelector<HTMLElement>('[data-role="followup"]');
+        if (bar) {
+          bar.classList.toggle('open');
+          if (bar.classList.contains('open')) {
+            root.querySelector<HTMLTextAreaElement>('[data-role="followup-q"]')?.focus();
+          }
+        }
+        break;
+      }
       case 'followup-send':
         askFollowup();
         break;
