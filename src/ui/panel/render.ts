@@ -240,7 +240,8 @@ function resultBody(p: AnalyzePayload, editing = false): string {
     ? ''
     : `<div class="da-followup-bar" data-role="followup">
         <button class="da-followup-toggle" data-action="followup-toggle" data-role="followup-toggle" title="展开/收起追问">
-          💬 追问<span class="da-followup-hint" data-role="followup-hint">随看随问</span>
+          <span>💬 追问</span><span class="da-followup-hint" data-role="followup-hint">没看懂？来问我！</span>
+          <span class="da-followup-chevron" aria-hidden="true">▲</span>
         </button>
         <div class="da-followup-panel" data-role="followup-panel">
           <textarea class="da-followup-q" data-role="followup-q" rows="2" placeholder="问这楼里的任何事，比如：第 812 楼说的那件事前因是什么？"></textarea>

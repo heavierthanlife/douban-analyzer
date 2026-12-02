@@ -1082,22 +1082,50 @@
   border-top: 1px solid var(--da-border);
   pointer-events: auto;
 }
+/* \u5165\u53E3\u6309\u94AE\uFF1A\u540C\u8272\u8C03\u4F46\u66F4\u4EAE\u3001\u66F4\u7C97\u3001\u5B57\u53F7\u66F4\u5927\uFF0C\u4E00\u773C\u80FD\u770B\u5230 */
 .da-followup-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  border: 1px solid var(--da-border);
-  background: var(--da-head-bg);
-  color: var(--da-fg);
-  border-radius: 999px;
-  padding: 5px 12px;
+  gap: 8px;
+  width: 100%;
+  justify-content: flex-start;
+  border: 1px solid var(--da-accent-border);
+  background: var(--da-accent-soft);
+  color: var(--da-accent);
+  border-radius: 10px;
+  padding: 9px 12px;
   font: inherit;
-  font-size: 13px;
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.2px;
   cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
 }
-.da-followup-toggle:hover { border-color: var(--da-accent-border); color: var(--da-accent); }
-.da-followup-hint { font-size: 12px; color: var(--da-muted); }
+.da-root.dark .da-followup-toggle {
+  background: var(--da-accent-soft);
+  color: var(--da-accent);
+}
+.da-followup-toggle:hover {
+  border-color: var(--da-accent);
+  background: var(--da-accent-soft);
+  transform: translateY(-1px);
+}
+.da-followup-toggle:active { transform: none; }
+.da-followup-toggle:focus-visible {
+  outline: 2px solid var(--da-accent);
+  outline-offset: 2px;
+}
+/* \u6807\u8BED\uFF1A\u548C\u6309\u94AE\u540C\u8272\u7CFB\uFF0C\u7A0D\u5FAE\u5F31\u4E00\u6863\uFF0C\u4E0D\u8DDF\u4E3B\u6309\u94AE\u62A2 */
+.da-followup-hint {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--da-accent);
+  opacity: 0.85;
+}
 .da-followup-bar.open .da-followup-hint { display: none; }
+/* \u5C55\u5F00\u540E\u7684\u7BAD\u5934\u671D\u5411 */
+.da-followup-chevron { margin-left: auto; font-size: 12px; opacity: 0.8; }
+.da-followup-bar.open .da-followup-chevron { transform: rotate(180deg); }
 .da-followup-panel { display: none; margin-top: 8px; }
 .da-followup-bar.open .da-followup-panel { display: block; }
 .da-followup-q {
@@ -4009,7 +4037,8 @@
       </div>` : "";
     const followupBlock = p.followupEnabled === false ? "" : `<div class="da-followup-bar" data-role="followup">
         <button class="da-followup-toggle" data-action="followup-toggle" data-role="followup-toggle" title="\u5C55\u5F00/\u6536\u8D77\u8FFD\u95EE">
-          \u{1F4AC} \u8FFD\u95EE<span class="da-followup-hint" data-role="followup-hint">\u968F\u770B\u968F\u95EE</span>
+          <span>\u{1F4AC} \u8FFD\u95EE</span><span class="da-followup-hint" data-role="followup-hint">\u6CA1\u770B\u61C2\uFF1F\u6765\u95EE\u6211\uFF01</span>
+          <span class="da-followup-chevron" aria-hidden="true">\u25B2</span>
         </button>
         <div class="da-followup-panel" data-role="followup-panel">
           <textarea class="da-followup-q" data-role="followup-q" rows="2" placeholder="\u95EE\u8FD9\u697C\u91CC\u7684\u4EFB\u4F55\u4E8B\uFF0C\u6BD4\u5982\uFF1A\u7B2C 812 \u697C\u8BF4\u7684\u90A3\u4EF6\u4E8B\u524D\u56E0\u662F\u4EC0\u4E48\uFF1F"></textarea>
