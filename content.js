@@ -4058,7 +4058,7 @@
       </div>` : "";
     const followupBlock = p.followupEnabled === false ? "" : `<div class="da-followup-bar" data-role="followup">
         <button class="da-followup-toggle" data-action="followup-toggle" data-role="followup-toggle" title="\u5C55\u5F00/\u6536\u8D77\u8FFD\u95EE">
-          <span>\u{1F4AC} \u8FFD\u95EE</span><span class="da-followup-hint" data-role="followup-hint">\u6CA1\u770B\u61C2\uFF1F\u6765\u95EE\u6211\uFF01</span>
+          <span>\u{1F4AC} \u8FFD\u95EE</span><span class="da-followup-hint" data-role="followup-hint">\u6709\u7591\u95EE\uFF1F\u6765\u95EE\u6211\uFF01</span>
           <span class="da-followup-chevron" aria-hidden="true">\u25B2</span>
         </button>
         <div class="da-followup-panel" data-role="followup-panel">
