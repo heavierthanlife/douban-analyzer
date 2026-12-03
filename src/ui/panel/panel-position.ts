@@ -143,3 +143,73 @@ export function fromPanelSize(
   if (!size) return null;
   return clampPanelSize(size, viewport, margin);
 }
+
+// ───────────────────────── 引用弹层位置 ─────────────────────────
+
+/** 弹层与面板/视口边缘的最小间距 */
+export const CITE_GAP = 12;
+
+export interface CiteLayoutInput {
+  /** 分析主面板的视口矩形 */
+  panel: { left: number; top: number; width: number; height: number };
+  viewport: { width: number; height: number };
+  /** 弹层理想宽度（实际会被可用空间夹小） */
+  cardWidth: number;
+  margin?: number;
+}
+
+export interface CiteLayout {
+  /** 贴在面板哪一侧：left = 弹层右边缘贴着面板左边缘 */
+  side: 'left' | 'inside';
+  width: number;
+  /** 弹层相对视口的矩形（fixed 定位用） */
+  left: number;
+  top: number;
+  height: number;
+}
+
+/**
+ * 引用弹层放在哪。
+ *
+ * 用户要求：弹层贴着分析主界面的左侧（右边缘对齐主面板左边缘），而不是屏幕正中。
+ * 但要在"放得下且不挡内容"时才这么做：左侧空间不够、或窗口太窄时退回居中，
+ * 否则弹层会盖住主面板，或者被挤出屏幕。
+ */
+export function layoutCiteCard(input: CiteLayoutInput): CiteLayout {
+  const margin = input.margin ?? CITE_GAP;
+  const { panel, viewport } = input;
+  const spaceLeft = panel.left - margin * 2;
+  const wantWidth = Math.max(240, input.cardWidth);
+
+  // 高度：不超过视口，也不超过主面板高度（视觉上跟主面板齐平更好看）
+  const height = Math.max(
+    160,
+    Math.min(viewport.height - margin * 2, panel.height > 0 ? panel.height : viewport.height - margin * 2),
+  );
+  const top = Math.max(
+    margin,
+    Math.min(panel.top + (panel.height - height) / 2, viewport.height - height - margin),
+  );
+
+  if (spaceLeft >= Math.min(wantWidth, 280)) {
+    const width = Math.min(wantWidth, spaceLeft);
+    return {
+      side: 'left',
+      width,
+      // 弹层右边缘 = 主面板左边缘 - 间距
+      left: Math.max(margin, panel.left - margin - width),
+      top,
+      height,
+    };
+  }
+
+  // 左侧放不下：退回覆盖在主面板中央（至少不跑到屏幕外）
+  const width = Math.min(wantWidth, Math.max(240, panel.width - margin * 2));
+  return {
+    side: 'inside',
+    width,
+    left: Math.round(panel.left + (panel.width - width) / 2),
+    top,
+    height,
+  };
+}

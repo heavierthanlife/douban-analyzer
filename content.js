@@ -1123,6 +1123,28 @@
   opacity: 0.85;
 }
 .da-followup-bar.open .da-followup-hint { display: none; }
+/*
+ * \u9996\u6B21\u5C55\u793A\u7684\u300C\u6781\u8F7B\u547C\u5438\u300D\uFF1A\u53EA\u63D0\u793A\u8FD9\u91CC\u6709\u4E1C\u897F\u53EF\u70B9\uFF0C\u4E0D\u62A2\u9605\u8BFB\u3002
+ * \u53EA\u5728 .breathe \u5B58\u5728\u65F6\u751F\u6548\uFF08\u6E32\u67D3\u65F6\u6309 storage \u5224\u65AD\uFF09\uFF0C\u51E0\u79D2\u540E\u81EA\u52A8\u79FB\u9664\u3002
+ */
+.da-followup-toggle.breathe {
+  animation: da-breathe 1.9s ease-in-out 3;
+}
+@keyframes da-breathe {
+  0%, 100% {
+    box-shadow: 0 0 0 0 var(--da-accent-soft);
+    border-color: var(--da-accent-border);
+  }
+  50% {
+    box-shadow: 0 0 0 4px var(--da-accent-soft);
+    border-color: var(--da-accent);
+  }
+}
+/* \u7528\u6237\u504F\u597D\u51CF\u5C11\u52A8\u6548\u65F6\u5B8C\u5168\u4E0D\u52A8 */
+@media (prefers-reduced-motion: reduce) {
+  .da-followup-toggle.breathe { animation: none; }
+}
+
 /* \u5C55\u5F00\u540E\u7684\u7BAD\u5934\u671D\u5411 */
 .da-followup-chevron { margin-left: auto; font-size: 12px; opacity: 0.8; }
 .da-followup-bar.open .da-followup-chevron { transform: rotate(180deg); }
@@ -1155,21 +1177,20 @@
 
 /* \u5F15\u7528\u539F\u6587\u5F39\u5C42\uFF1A\u76D6\u5728\u9762\u677F\u4E0A\uFF0C\u5173\u6389\u5C31\u56DE\u5230\u539F\u6765\u7684\u7ED3\u679C\u4F4D\u7F6E */
 .da-cite-backdrop {
-  /* fixed\uFF1A\u4E0D\u4F9D\u8D56\u4EFB\u4F55\u7956\u5148\u7684\u5B9A\u4F4D\u4E0A\u4E0B\u6587\uFF0C\u6C38\u8FDC\u76D6\u5728\u5F53\u524D\u89C6\u53E3\u4E2D\u95F4 */
+  /* \u53EA\u8D1F\u8D23"\u70B9\u5916\u9762\u5173\u95ED"\u7684\u906E\u7F69\uFF1B\u5361\u7247\u81EA\u5DF1\u7684\u4F4D\u7F6E\u7531 JS \u6309\u4E3B\u9762\u677F\u7B97 */
   position: fixed;
   inset: 0;
   z-index: 40;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  background: rgba(0, 0, 0, 0.35);
+  background: transparent;   /* \u9ED8\u8BA4\u4E0D\u538B\u6697\uFF1A\u5F39\u5C42\u8D34\u5728\u9762\u677F\u5916\u4FA7\uFF0C\u906E\u4F4F\u9605\u8BFB\u4E0D\u5408\u9002 */
   animation: da-fade-in 0.12s ease;
 }
+/* \u8D34\u5728\u9762\u677F\u5185\u4FA7\u65F6\uFF08\u7A97\u53E3\u592A\u7A84\u653E\u4E0D\u4E0B\u5DE6\u4FA7\uFF09\u624D\u538B\u6697\uFF0C\u660E\u786E"\u8FD9\u662F\u4E2A\u6D6E\u5C42" */
+.da-cite-backdrop.inside {
+  background: rgba(0, 0, 0, 0.35);
+}
 .da-cite-card {
-  width: 100%;
-  max-width: 380px;
-  max-height: 100%;
+  position: fixed;
+  width: 360px;
   display: flex;
   flex-direction: column;
   border-radius: 12px;
@@ -4249,7 +4270,7 @@
     const link = `${topicUrl.split("?")[0]}?start=${start}`;
     const text = ref.text.length > 300 ? `${ref.text.slice(0, 300)}\u2026` : ref.text;
     return `<div class="da-cite-backdrop" data-role="citation-card">
-    <div class="da-cite-card" role="dialog" aria-label="\u7B2C ${ref.floor} \u5C42\u539F\u6587">
+    <div class="da-cite-card" data-role="cite-card" role="dialog" aria-label="\u7B2C ${ref.floor} \u5C42\u539F\u6587">
       <div class="da-cite-head">
         <span class="da-cite-floor">#${ref.floor}</span>
         <span class="da-cite-author">${escapeHtml(ref.authorName || "")}</span>
@@ -4797,6 +4818,40 @@
     if (!size) return null;
     return clampPanelSize(size, viewport, margin);
   }
+  var CITE_GAP = 12;
+  function layoutCiteCard(input) {
+    const margin = input.margin ?? CITE_GAP;
+    const { panel, viewport } = input;
+    const spaceLeft = panel.left - margin * 2;
+    const wantWidth = Math.max(240, input.cardWidth);
+    const height = Math.max(
+      160,
+      Math.min(viewport.height - margin * 2, panel.height > 0 ? panel.height : viewport.height - margin * 2)
+    );
+    const top = Math.max(
+      margin,
+      Math.min(panel.top + (panel.height - height) / 2, viewport.height - height - margin)
+    );
+    if (spaceLeft >= Math.min(wantWidth, 280)) {
+      const width2 = Math.min(wantWidth, spaceLeft);
+      return {
+        side: "left",
+        width: width2,
+        // 弹层右边缘 = 主面板左边缘 - 间距
+        left: Math.max(margin, panel.left - margin - width2),
+        top,
+        height
+      };
+    }
+    const width = Math.min(wantWidth, Math.max(240, panel.width - margin * 2));
+    return {
+      side: "inside",
+      width,
+      left: Math.round(panel.left + (panel.width - width) / 2),
+      top,
+      height
+    };
+  }
 
   // src/ui/panel/mount.ts
   var HOST_ID = "douban-ai-analyzer-host";
@@ -4824,6 +4879,17 @@
     let currentPayload = null;
     let shownTopicId = topicId;
     let followupEnabled = true;
+    const BREATHE_KEY = "followupBreatheShown";
+    let breathePending = false;
+    let breatheTimer = 0;
+    function startBreathe(btn) {
+      if (!breathePending) return;
+      breathePending = false;
+      btn.classList.add("breathe");
+      window.clearTimeout(breatheTimer);
+      breatheTimer = window.setTimeout(() => btn.classList.remove("breathe"), 6e3);
+      void chrome.storage.local.set({ [BREATHE_KEY]: true }).catch(() => void 0);
+    }
     function setShownTopic(id) {
       shownTopicId = id;
     }
@@ -4929,6 +4995,12 @@
       }
       return true;
     }
+    void chrome.storage.local.get([BREATHE_KEY]).then((r) => {
+      breathePending = r[BREATHE_KEY] !== true;
+      if (breathePending && state.status === "result") {
+        paint();
+      }
+    }).catch(() => void 0);
     void chrome.storage.local.get([POS_KEY, SIZE_KEY]).then((r) => {
       savedRatio = normalizePosRatio(r[POS_KEY]);
       savedSize = normalizePanelSize(r[SIZE_KEY]);
@@ -5402,6 +5474,8 @@
       if (!bodyOwnedByBatch) {
         const view = state.status === "result" ? { ...state, payload: { ...state.payload, followupEnabled } } : state;
         body.innerHTML = renderBody(view);
+        const breatheBtn = body.querySelector('[data-role="followup-toggle"]');
+        if (breatheBtn) startBreathe(breatheBtn);
       }
       if (state.status === "idle" && !bodyOwnedByBatch && !lexHintLoaded) void refreshLexiconHint();
       if (state.status === "result") {
@@ -5671,6 +5745,9 @@
           openDigest();
           break;
         case "followup-toggle": {
+          target.classList.remove("breathe");
+          breathePending = false;
+          window.clearTimeout(breatheTimer);
           const bar = root.querySelector('[data-role="followup"]');
           if (bar) {
             bar.classList.toggle("open");
@@ -5708,6 +5785,22 @@
       if (!excerpt) return null;
       return { id: `floor-${floor}`, floor, authorName: "", text: excerpt };
     }
+    function positionCiteCard() {
+      const card = root.querySelector('[data-role="cite-card"]');
+      const backdrop = root.querySelector('[data-role="citation-card"]');
+      if (!card || !backdrop || !panel) return;
+      const rect = panel.getBoundingClientRect();
+      const layout = layoutCiteCard({
+        panel: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+        viewport: viewportSize(),
+        cardWidth: 360
+      });
+      card.style.left = `${Math.round(layout.left)}px`;
+      card.style.top = `${Math.round(layout.top)}px`;
+      card.style.width = `${Math.round(layout.width)}px`;
+      card.style.height = `${Math.round(layout.height)}px`;
+      backdrop.classList.toggle("inside", layout.side === "inside");
+    }
     function closeCitation() {
       root.querySelector('[data-role="citation-card"]')?.remove();
     }
@@ -5721,6 +5814,7 @@
       }
       closeCitation();
       root.insertAdjacentHTML("beforeend", renderCitationCard(ref, opts.url));
+      positionCiteCard();
     }
     async function viewLast() {
       const payload = await payloadFromHistory(topicId);
@@ -5790,6 +5884,7 @@
     });
     let resizeTimer = 0;
     const onWindowResize = () => {
+      positionCiteCard();
       clampSizeIntoView();
       const moved = clampIntoView();
       if (!moved) return;

@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   POS_MARGIN,
   clampPanelPos,
+  CITE_GAP,
   clampPanelSize,
   fromPanelSize,
+  layoutCiteCard,
   fromPosRatio,
   normalizePosRatio,
   toPosRatio,
@@ -134,5 +136,52 @@ describe('面板尺寸：像素 + 视口夹紧', () => {
       width: 544,
       height: 464,
     });
+  });
+});
+
+describe('引用弹层位置：贴主面板左侧，放不下才退回内侧', () => {
+  const PANEL_AT = { left: 600, top: 100, width: 440, height: 600 };
+  const VP = { width: 1280, height: 800 };
+
+  it('左侧空间够时：弹层右边缘 = 面板左边缘 − 间距', () => {
+    const out = layoutCiteCard({ panel: PANEL_AT, viewport: VP, cardWidth: 360 });
+    expect(out.side).toBe('left');
+    expect(out.width).toBe(360);
+    const right = out.left + out.width;
+    expect(right).toBe(PANEL_AT.left - CITE_GAP);
+    expect(out.left).toBeGreaterThanOrEqual(CITE_GAP);
+  });
+
+  it('左侧空间不足时退回面板内侧，不会跑到屏幕外', () => {
+    // 面板几乎贴着左边
+    const out = layoutCiteCard({
+      panel: { left: 40, top: 100, width: 440, height: 600 },
+      viewport: VP,
+      cardWidth: 360,
+    });
+    expect(out.side).toBe('inside');
+    expect(out.left).toBeGreaterThanOrEqual(0);
+    expect(out.left + out.width).toBeLessThanOrEqual(40 + 440);
+  });
+
+  it('高度不超过视口，也不超过面板高度', () => {
+    const out = layoutCiteCard({
+      panel: { left: 600, top: 100, width: 440, height: 300 },
+      viewport: VP,
+      cardWidth: 360,
+    });
+    expect(out.height).toBeLessThanOrEqual(300);
+    expect(out.top).toBeGreaterThanOrEqual(0);
+    expect(out.top + out.height).toBeLessThanOrEqual(VP.height);
+  });
+
+  it('窄窗口下宽度会被夹小，不会溢出屏幕', () => {
+    const out = layoutCiteCard({
+      panel: { left: 500, top: 50, width: 400, height: 400 },
+      viewport: { width: 900, height: 700 },
+      cardWidth: 360,
+    });
+    expect(out.left).toBeGreaterThanOrEqual(0);
+    expect(out.left + out.width).toBeLessThanOrEqual(500);
   });
 });

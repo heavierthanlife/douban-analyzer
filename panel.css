@@ -1120,6 +1120,28 @@
   opacity: 0.85;
 }
 .da-followup-bar.open .da-followup-hint { display: none; }
+/*
+ * 首次展示的「极轻呼吸」：只提示这里有东西可点，不抢阅读。
+ * 只在 .breathe 存在时生效（渲染时按 storage 判断），几秒后自动移除。
+ */
+.da-followup-toggle.breathe {
+  animation: da-breathe 1.9s ease-in-out 3;
+}
+@keyframes da-breathe {
+  0%, 100% {
+    box-shadow: 0 0 0 0 var(--da-accent-soft);
+    border-color: var(--da-accent-border);
+  }
+  50% {
+    box-shadow: 0 0 0 4px var(--da-accent-soft);
+    border-color: var(--da-accent);
+  }
+}
+/* 用户偏好减少动效时完全不动 */
+@media (prefers-reduced-motion: reduce) {
+  .da-followup-toggle.breathe { animation: none; }
+}
+
 /* 展开后的箭头朝向 */
 .da-followup-chevron { margin-left: auto; font-size: 12px; opacity: 0.8; }
 .da-followup-bar.open .da-followup-chevron { transform: rotate(180deg); }
@@ -1152,21 +1174,20 @@
 
 /* 引用原文弹层：盖在面板上，关掉就回到原来的结果位置 */
 .da-cite-backdrop {
-  /* fixed：不依赖任何祖先的定位上下文，永远盖在当前视口中间 */
+  /* 只负责"点外面关闭"的遮罩；卡片自己的位置由 JS 按主面板算 */
   position: fixed;
   inset: 0;
   z-index: 40;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  background: rgba(0, 0, 0, 0.35);
+  background: transparent;   /* 默认不压暗：弹层贴在面板外侧，遮住阅读不合适 */
   animation: da-fade-in 0.12s ease;
 }
+/* 贴在面板内侧时（窗口太窄放不下左侧）才压暗，明确"这是个浮层" */
+.da-cite-backdrop.inside {
+  background: rgba(0, 0, 0, 0.35);
+}
 .da-cite-card {
-  width: 100%;
-  max-width: 380px;
-  max-height: 100%;
+  position: fixed;
+  width: 360px;
   display: flex;
   flex-direction: column;
   border-radius: 12px;
