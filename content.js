@@ -4339,16 +4339,27 @@
       `;
     }
   }
+  function stripCategoryPrefix(title) {
+    const trimmed = title.trim();
+    const m = trimmed.match(/^([^｜|\n]{1,12}?)\s*[｜|]\s*(.+)$/);
+    if (!m) return trimmed;
+    const prefix = m[1].trim();
+    const rest = m[2].trim();
+    if (!prefix || rest.length < 2) return trimmed;
+    if (/[，。！？?!,.;；]/.test(prefix)) return trimmed;
+    return rest;
+  }
   function renderShell(ctx) {
     const group = ctx.mode === "group";
+    const displayTitle = ctx.mode === "topic" ? stripCategoryPrefix(ctx.title) : ctx.title;
     const dateMatch = String(ctx.postDate ?? "").match(/^(\d{4}-\d{2}-\d{2})/);
     const date = dateMatch?.[1] ?? "";
-    const fullTitle = date ? `${ctx.title} \xB7 ${date}` : ctx.title;
+    const fullTitle = date ? `${displayTitle} \xB7 ${date}` : displayTitle;
     return `
     <button class="da-btn" data-action="toggle" title="${group ? "\u6279\u91CF\u5206\u6790\u672C\u7EC4\u5E16\u5B50" : "\u5206\u6790\u5F53\u524D\u5E16\u5B50 (Ctrl+Shift+A)"}">${group ? "\u{1F3B5} \u6279\u91CF\u5206\u6790" : "\u{1F916} AI \u5206\u6790"}</button>
     <section class="da-panel" role="dialog" aria-label="\u8BA8\u8BBA\u5206\u6790">
       <header class="da-head">
-        <div class="da-title" data-role="title" title="${escapeHtml(fullTitle)}"><span class="da-title-text" data-role="title-text">${escapeHtml(ctx.title)}</span><span class="da-title-date" data-role="title-date"${date ? "" : " hidden"}>${escapeHtml(date)}</span></div>
+        <div class="da-title" data-role="title" title="${escapeHtml(fullTitle)}"><span class="da-title-text" data-role="title-text">${escapeHtml(displayTitle)}</span><span class="da-title-date" data-role="title-date"${date ? "" : " hidden"}>${escapeHtml(date)}</span></div>
         <div class="da-head-actions">
           <button class="da-icon wide" data-action="history" title="\u5386\u53F2\u8BB0\u5F55">\u{1F4DC} \u5386\u53F2</button>
           <button class="da-icon wide" data-action="lexicon" title="\u672C\u7EC4\u4EE3\u53F7\u8BCD\u5178">\u{1F4D6} \u8BCD\u5178</button>
@@ -5586,7 +5597,9 @@
       if (!titleEl) return;
       const textEl = root.querySelector('[data-role="title-text"]');
       const dateEl = root.querySelector('[data-role="title-date"]');
-      const nextTitle = state.status === "result" && state.payload.title.trim() ? state.payload.title.trim() : opts.title;
+      const rawTitle = state.status === "result" && state.payload.title.trim() ? state.payload.title.trim() : opts.title;
+      const isTopicView = opts.mode === "topic" || state.status === "result";
+      const nextTitle = isTopicView ? stripCategoryPrefix(rawTitle) : rawTitle;
       const nextDate = state.status === "result" ? normalizePostDate(state.payload.postDate) || (opts.mode === "topic" ? currentTopicPostDate : "") : opts.mode === "topic" ? currentTopicPostDate : "";
       if (textEl) textEl.textContent = nextTitle;
       else titleEl.textContent = nextTitle;

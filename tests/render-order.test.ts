@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { renderBody, renderShell, type AnalyzePayload } from '../src/ui/panel/render.js';
+import { renderBody, renderShell, stripCategoryPrefix, type AnalyzePayload } from '../src/ui/panel/render.js';
 import type { Stats } from '../src/shared/types.js';
 
 /** 最小统计对象：只填渲染会用到的字段 */
@@ -263,14 +263,22 @@ describe('标题栏布局：动态标题单独占上方一行，不跟按钮挤�
     expect(html.indexOf('da-head-actions')).toBeLessThan(html.indexOf('data-action="history"'));
   });
 
-  it('帖内传入 postDate 时在标题后附带 yyyy-mm-dd 开楼日期', () => {
+  it('帖内传入 postDate 时去掉分类前缀，在帖子名后附带 yyyy-mm-dd 开楼日期', () => {
     const html = renderShell({
       title: '生活水🍮｜我离不开音综闲聊楼',
       postDate: '2026-12-02 09:37:51',
       mode: 'topic',
     });
-    expect(html).toContain('title="生活水🍮｜我离不开音综闲聊楼 · 2026-12-02"');
-    expect(html).toContain('<span class="da-title-text" data-role="title-text">生活水🍮｜我离不开音综闲聊楼</span>');
+    expect(html).toContain('title="我离不开音综闲聊楼 · 2026-12-02"');
+    expect(html).toContain('<span class="da-title-text" data-role="title-text">我离不开音综闲聊楼</span>');
     expect(html).toContain('<span class="da-title-date" data-role="title-date">2026-12-02</span>');
+  });
+
+  it('stripCategoryPrefix 只去掉开头短分类名和分隔符，不误伤普通标题', () => {
+    expect(stripCategoryPrefix('生活水🍮｜我离不开音综闲聊楼')).toBe('我离不开音综闲聊楼');
+    expect(stripCategoryPrefix('讨论 | 今天舞台谁最稳')).toBe('今天舞台谁最稳');
+    expect(stripCategoryPrefix('吐槽｜上半场｜下半场记录')).toBe('上半场｜下半场记录');
+    expect(stripCategoryPrefix('太好笑了！｜全程高能')).toBe('太好笑了！｜全程高能');
+    expect(stripCategoryPrefix('第 12 期舞台谁最稳')).toBe('第 12 期舞台谁最稳');
   });
 });
