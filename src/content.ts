@@ -1,5 +1,5 @@
 import { mountPanel, type PanelHandle } from './ui/panel/mount.js';
-import { currentGroupId, currentGroupName } from './ui/panel/group-scan.js';
+import { currentGroupId, currentGroupName, extractTopicPostDate } from './ui/panel/group-scan.js';
 import { sendMsg } from './ui/panel/task-client.js';
 
 /**
@@ -54,6 +54,7 @@ function ensureMounted(): void {
     topicId: page.mode === 'topic' ? page.topicId : undefined,
     url: page.url,
     title: pageTitle(),
+    postDate: page.mode === 'topic' ? extractTopicPostDate() : '',
   });
   mountedFor = key;
 }

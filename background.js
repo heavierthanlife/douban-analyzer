@@ -7001,7 +7001,13 @@ async function lookupGroup(topicId, tabId) {
   if (cached) return cached;
   const client = new DoubanClient({ fetchImpl: doubanFetchVia(tabId) });
   const topic = await client.getTopic(topicId);
-  const info = { groupId: topic.groupId, groupName: topic.groupName, title: topic.title };
+  const dateMatch = String(topic.createTime ?? "").match(/^(\d{4}-\d{2}-\d{2})/);
+  const info = {
+    groupId: topic.groupId,
+    groupName: topic.groupName,
+    title: topic.title,
+    postDate: dateMatch?.[1] ?? ""
+  };
   groupCache.set(topicId, info);
   return info;
 }

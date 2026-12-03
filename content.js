@@ -160,13 +160,34 @@
 }
 
 .da-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
   width: 100%;
+  min-width: 0;
   font-weight: 600;
   font-size: 13.5px;
   line-height: 1.4;
+}
+
+.da-title-text {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.da-title-date {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--da-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.da-title-date[hidden] {
+  display: none;
 }
 
 .da-head-actions {
@@ -3479,6 +3500,70 @@
     }
     return out;
   }
+  function normalizePostDate(raw) {
+    const m = String(raw ?? "").match(/(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return "";
+    const month = Number(m[2]);
+    const day = Number(m[3]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return "";
+    return `${m[1]}-${m[2]}-${m[3]}`;
+  }
+  function extractTopicPostDate(doc = document) {
+    const inComments = (el) => Boolean(el.closest("#comments, .topic-reply, .comment-item, .comment-list, #douban-ai-analyzer-host"));
+    const matchDateTime = (text) => {
+      const m = text.match(/(\d{4}-\d{2}-\d{2})\s+\d{2}:\d{2}/);
+      return m?.[1] ? normalizePostDate(m[1]) : "";
+    };
+    const timeSelectors = [
+      ".topic-doc .create-time",
+      ".topic-doc .color-green",
+      ".topic-doc time",
+      ".topic-content .create-time",
+      ".topic-meta time",
+      ".topic-meta .timestamp",
+      ".note-header .pubtime",
+      "article header time"
+    ];
+    for (const sel of timeSelectors) {
+      const el = doc.querySelector(sel);
+      if (!el || inComments(el)) continue;
+      const raw = el.getAttribute("datetime") || el.textContent || "";
+      const got = matchDateTime(raw) || normalizePostDate(raw);
+      if (got) return got;
+    }
+    const metaSelectors = [
+      ".topic-doc h3",
+      ".topic-doc",
+      ".topic-meta",
+      ".topic-header",
+      ".author-info",
+      ".note-header"
+    ];
+    for (const sel of metaSelectors) {
+      const el = doc.querySelector(sel);
+      if (!el || inComments(el)) continue;
+      const got = matchDateTime(el.textContent ?? "");
+      if (got) return got;
+    }
+    for (const sel of ['meta[property="article:published_time"]', 'meta[name="pubdate"]', 'meta[itemprop="datePublished"]']) {
+      const content = doc.querySelector(sel)?.getAttribute("content");
+      const got = normalizePostDate(content ?? "");
+      if (got) return got;
+    }
+    const h1 = doc.querySelector("h1");
+    if (h1 && !inComments(h1)) {
+      let cur = h1.nextElementSibling;
+      for (let i = 0; i < 4 && cur; i += 1, cur = cur.nextElementSibling) {
+        if (inComments(cur)) break;
+        const got2 = matchDateTime(cur.textContent ?? "");
+        if (got2) return got2;
+      }
+      const parentText = h1.parentElement?.textContent ?? "";
+      const got = matchDateTime(parentText);
+      if (got) return got;
+    }
+    return "";
+  }
   function currentGroupId() {
     const m = window.location.pathname.match(/^\/group\/(\d+)/);
     return m?.[1] ?? "";
@@ -4256,11 +4341,14 @@
   }
   function renderShell(ctx) {
     const group = ctx.mode === "group";
+    const dateMatch = String(ctx.postDate ?? "").match(/^(\d{4}-\d{2}-\d{2})/);
+    const date = dateMatch?.[1] ?? "";
+    const fullTitle = date ? `${ctx.title} \xB7 ${date}` : ctx.title;
     return `
     <button class="da-btn" data-action="toggle" title="${group ? "\u6279\u91CF\u5206\u6790\u672C\u7EC4\u5E16\u5B50" : "\u5206\u6790\u5F53\u524D\u5E16\u5B50 (Ctrl+Shift+A)"}">${group ? "\u{1F3B5} \u6279\u91CF\u5206\u6790" : "\u{1F916} AI \u5206\u6790"}</button>
     <section class="da-panel" role="dialog" aria-label="\u8BA8\u8BBA\u5206\u6790">
       <header class="da-head">
-        <div class="da-title" data-role="title" title="${escapeHtml(ctx.title)}">${escapeHtml(ctx.title)}</div>
+        <div class="da-title" data-role="title" title="${escapeHtml(fullTitle)}"><span class="da-title-text" data-role="title-text">${escapeHtml(ctx.title)}</span><span class="da-title-date" data-role="title-date"${date ? "" : " hidden"}>${escapeHtml(date)}</span></div>
         <div class="da-head-actions">
           <button class="da-icon wide" data-action="history" title="\u5386\u53F2\u8BB0\u5F55">\u{1F4DC} \u5386\u53F2</button>
           <button class="da-icon wide" data-action="lexicon" title="\u672C\u7EC4\u4EE3\u53F7\u8BCD\u5178">\u{1F4D6} \u8BCD\u5178</button>
@@ -4878,7 +4966,8 @@
     shadow.appendChild(style);
     const root = document.createElement("div");
     root.className = "da-root";
-    root.innerHTML = renderShell({ title: opts.title, mode: opts.mode });
+    let currentTopicPostDate = opts.mode === "topic" ? normalizePostDate(opts.postDate) || extractTopicPostDate() : "";
+    root.innerHTML = renderShell({ title: opts.title, postDate: currentTopicPostDate, mode: opts.mode });
     shadow.appendChild(root);
     document.body.appendChild(host);
     const panel = root.querySelector(".da-panel");
@@ -5319,6 +5408,13 @@
     }
     function open() {
       panel?.classList.add("open");
+      if (opts.mode === "topic" && !currentTopicPostDate) {
+        const probed = extractTopicPostDate();
+        if (probed) {
+          currentTopicPostDate = probed;
+          syncPanelTitle();
+        }
+      }
       applySavedSize();
       applySavedPos();
       refreshHistoryBadge();
@@ -5450,6 +5546,10 @@
               type: "topic:group",
               topicId
             });
+            if (resolved.postDate && !currentTopicPostDate) {
+              currentTopicPostDate = normalizePostDate(resolved.postDate);
+              syncPanelTitle();
+            }
             if (resolved.groupId) {
               group = { groupId: resolved.groupId, groupName: resolved.groupName ?? "" };
             }
@@ -5484,9 +5584,17 @@
     function syncPanelTitle() {
       const titleEl = root.querySelector('[data-role="title"]');
       if (!titleEl) return;
+      const textEl = root.querySelector('[data-role="title-text"]');
+      const dateEl = root.querySelector('[data-role="title-date"]');
       const nextTitle = state.status === "result" && state.payload.title.trim() ? state.payload.title.trim() : opts.title;
-      titleEl.textContent = nextTitle;
-      titleEl.title = nextTitle;
+      const nextDate = state.status === "result" ? normalizePostDate(state.payload.postDate) || (opts.mode === "topic" ? currentTopicPostDate : "") : opts.mode === "topic" ? currentTopicPostDate : "";
+      if (textEl) textEl.textContent = nextTitle;
+      else titleEl.textContent = nextTitle;
+      if (dateEl) {
+        dateEl.textContent = nextDate;
+        dateEl.hidden = !nextDate;
+      }
+      titleEl.title = nextDate ? `${nextTitle} \xB7 ${nextDate}` : nextTitle;
     }
     function paint() {
       syncPanelTitle();
@@ -6037,7 +6145,8 @@
       mode: page.mode,
       topicId: page.mode === "topic" ? page.topicId : void 0,
       url: page.url,
-      title: pageTitle()
+      title: pageTitle(),
+      postDate: page.mode === "topic" ? extractTopicPostDate() : ""
     });
     mountedFor = key;
   }

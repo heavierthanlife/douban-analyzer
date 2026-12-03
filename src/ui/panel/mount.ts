@@ -3,7 +3,7 @@ import panelCss from './styles.css';
 import { openLexiconDrawer } from './lexicon-drawer.js';
 import { openHistoryPanel } from './history-panel.js';
 import { createBatchPanel, type BatchPanelHandle } from './batch-panel.js';
-import { currentGroupId, currentGroupName } from './group-scan.js';
+import { currentGroupId, currentGroupName, extractTopicPostDate, normalizePostDate } from './group-scan.js';
 import type { BatchSnapshot } from '../../background/batch.js';
 import type { TaskSnapshot } from '../../background/tasks.js';
 import {
@@ -46,6 +46,8 @@ export interface MountOptions {
   topicId?: string;
   url: string;
   title: string;
+  /** 帖子开楼日期（YYYY-MM-DD，仅帖内页面提供） */
+  postDate?: string;
 }
 
 export interface PanelHandle {
@@ -80,7 +82,8 @@ export function mountPanel(opts: MountOptions): PanelHandle {
 
   const root = document.createElement('div');
   root.className = 'da-root';
-  root.innerHTML = renderShell({ title: opts.title, mode: opts.mode });
+  let currentTopicPostDate = opts.mode === 'topic' ? normalizePostDate(opts.postDate) || extractTopicPostDate() : '';
+  root.innerHTML = renderShell({ title: opts.title, postDate: currentTopicPostDate, mode: opts.mode });
   shadow.appendChild(root);
   document.body.appendChild(host);
 
@@ -641,6 +644,13 @@ export function mountPanel(opts: MountOptions): PanelHandle {
 
   function open(): void {
     panel?.classList.add('open');
+    if (opts.mode === 'topic' && !currentTopicPostDate) {
+      const probed = extractTopicPostDate();
+      if (probed) {
+        currentTopicPostDate = probed;
+        syncPanelTitle();
+      }
+    }
     // 先还原尺寸再还原位置：位置夹紧要用面板真实宽高
     applySavedSize();
     applySavedPos();
@@ -795,10 +805,14 @@ export function mountPanel(opts: MountOptions): PanelHandle {
       let group: { groupId: string; groupName: string } | null = null;
       if (topicId) {
         try {
-          const resolved = await sendMsg<{ groupId?: string; groupName?: string }>({
+          const resolved = await sendMsg<{ groupId?: string; groupName?: string; postDate?: string }>({
             type: 'topic:group',
             topicId,
           });
+          if (resolved.postDate && !currentTopicPostDate) {
+            currentTopicPostDate = normalizePostDate(resolved.postDate);
+            syncPanelTitle();
+          }
           if (resolved.groupId) {
             group = { groupId: resolved.groupId, groupName: resolved.groupName ?? '' };
           }
@@ -841,12 +855,25 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   function syncPanelTitle(): void {
     const titleEl = root.querySelector<HTMLElement>('[data-role="title"]');
     if (!titleEl) return;
+    const textEl = root.querySelector<HTMLElement>('[data-role="title-text"]');
+    const dateEl = root.querySelector<HTMLElement>('[data-role="title-date"]');
     const nextTitle =
       state.status === 'result' && state.payload.title.trim()
         ? state.payload.title.trim()
         : opts.title;
-    titleEl.textContent = nextTitle;
-    titleEl.title = nextTitle;
+    const nextDate =
+      state.status === 'result'
+        ? normalizePostDate(state.payload.postDate) || (opts.mode === 'topic' ? currentTopicPostDate : '')
+        : opts.mode === 'topic'
+          ? currentTopicPostDate
+          : '';
+    if (textEl) textEl.textContent = nextTitle;
+    else titleEl.textContent = nextTitle;
+    if (dateEl) {
+      dateEl.textContent = nextDate;
+      dateEl.hidden = !nextDate;
+    }
+    titleEl.title = nextDate ? `${nextTitle} · ${nextDate}` : nextTitle;
   }
 
   function paint(): void {
