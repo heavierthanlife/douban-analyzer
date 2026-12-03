@@ -838,7 +838,19 @@ export function mountPanel(opts: MountOptions): PanelHandle {
     }
   }
 
+  function syncPanelTitle(): void {
+    const titleEl = root.querySelector<HTMLElement>('[data-role="title"]');
+    if (!titleEl) return;
+    const nextTitle =
+      state.status === 'result' && state.payload.title.trim()
+        ? state.payload.title.trim()
+        : opts.title;
+    titleEl.textContent = nextTitle;
+    titleEl.title = nextTitle;
+  }
+
   function paint(): void {
+    syncPanelTitle();
     if (!body) return;
     if (!bodyOwnedByBatch) {
       // 追问开关是运行期配置，不写进历史
