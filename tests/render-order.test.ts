@@ -255,9 +255,22 @@ describe('追问：结果区底部的常驻条', () => {
 describe('标题栏布局：动态标题单独占上方一行，不跟按钮挤在一起', () => {
   it('标题在 .da-head 第一行，所有功能按钮收在下面的 .da-head-actions 行', () => {
     const html = renderShell({ title: '我离不开音综小组', mode: 'group' });
-    expect(html).toContain('<div class="da-title" data-role="title" title="我离不开音综小组">我离不开音综小组</div>');
+    expect(html).toContain(
+      '<div class="da-title" data-role="title" title="我离不开音综小组"><span class="da-title-text" data-role="title-text">我离不开音综小组</span><span class="da-title-date" data-role="title-date" hidden></span></div>',
+    );
     expect(html).toContain('<div class="da-head-actions">');
     expect(html.indexOf('data-role="title"')).toBeLessThan(html.indexOf('da-head-actions'));
     expect(html.indexOf('da-head-actions')).toBeLessThan(html.indexOf('data-action="history"'));
+  });
+
+  it('帖内传入 postDate 时在标题后附带 yyyy-mm-dd 开楼日期', () => {
+    const html = renderShell({
+      title: '生活水🍮｜我离不开音综闲聊楼',
+      postDate: '2026-12-02 09:37:51',
+      mode: 'topic',
+    });
+    expect(html).toContain('title="生活水🍮｜我离不开音综闲聊楼 · 2026-12-02"');
+    expect(html).toContain('<span class="da-title-text" data-role="title-text">生活水🍮｜我离不开音综闲聊楼</span>');
+    expect(html).toContain('<span class="da-title-date" data-role="title-date">2026-12-02</span>');
   });
 });

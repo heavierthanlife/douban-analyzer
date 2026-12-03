@@ -63,6 +63,8 @@ export type PanelState =
 
 export interface RenderContext {
   title: string;
+  /** 帖子开楼日期（YYYY-MM-DD，仅帖内/看帖结果时展示） */
+  postDate?: string;
   /** topic = 帖子详情页；group = 小组主题列表页（批量分析入口） */
   mode?: 'topic' | 'group';
 }
@@ -499,13 +501,16 @@ export function renderBody(state: PanelState): string {
 
 export function renderShell(ctx: RenderContext): string {
   const group = ctx.mode === 'group';
+  const dateMatch = String(ctx.postDate ?? '').match(/^(\d{4}-\d{2}-\d{2})/);
+  const date = dateMatch?.[1] ?? '';
+  const fullTitle = date ? `${ctx.title} · ${date}` : ctx.title;
   return `
     <button class="da-btn" data-action="toggle" title="${group ? '批量分析本组帖子' : '分析当前帖子 (Ctrl+Shift+A)'}">${
       group ? '🎵 批量分析' : '🤖 AI 分析'
     }</button>
     <section class="da-panel" role="dialog" aria-label="讨论分析">
       <header class="da-head">
-        <div class="da-title" data-role="title" title="${escapeHtml(ctx.title)}">${escapeHtml(ctx.title)}</div>
+        <div class="da-title" data-role="title" title="${escapeHtml(fullTitle)}"><span class="da-title-text" data-role="title-text">${escapeHtml(ctx.title)}</span><span class="da-title-date" data-role="title-date"${date ? '' : ' hidden'}>${escapeHtml(date)}</span></div>
         <div class="da-head-actions">
           <button class="da-icon wide" data-action="history" title="历史记录">📜 历史</button>
           <button class="da-icon wide" data-action="lexicon" title="本组代号词典">📖 词典</button>

@@ -921,17 +921,23 @@ function doubanFetchVia(preferredTabId: number | undefined) {
   };
 }
 
-const groupCache = new Map<string, { groupId: string; groupName: string; title: string }>();
+const groupCache = new Map<string, { groupId: string; groupName: string; title: string; postDate: string }>();
 
 async function lookupGroup(
   topicId: string,
   tabId?: number,
-): Promise<{ groupId: string; groupName: string; title: string }> {
+): Promise<{ groupId: string; groupName: string; title: string; postDate: string }> {
   const cached = groupCache.get(topicId);
   if (cached) return cached;
   const client = new DoubanClient({ fetchImpl: doubanFetchVia(tabId) });
   const topic = await client.getTopic(topicId);
-  const info = { groupId: topic.groupId, groupName: topic.groupName, title: topic.title };
+  const dateMatch = String(topic.createTime ?? '').match(/^(\d{4}-\d{2}-\d{2})/);
+  const info = {
+    groupId: topic.groupId,
+    groupName: topic.groupName,
+    title: topic.title,
+    postDate: dateMatch?.[1] ?? '',
+  };
   groupCache.set(topicId, info);
   return info;
 }

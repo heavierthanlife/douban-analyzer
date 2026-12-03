@@ -57,6 +57,84 @@ export function scrapeThreadsFromDom(limit = 60): BatchThread[] {
   return out;
 }
 
+/** 把日期时间文本规范化为 YYYY-MM-DD；不是合法日期则返回空字符串 */
+export function normalizePostDate(raw?: string): string {
+  const m = String(raw ?? '').match(/(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return '';
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return '';
+  return `${m[1]}-${m[2]}-${m[3]}`;
+}
+
+/** 从帖子详情页 DOM 里读取楼主开楼日期（YYYY-MM-DD），只看主楼区域、不碰回复区 */
+export function extractTopicPostDate(doc: Document = document): string {
+  const inComments = (el: Element): boolean =>
+    Boolean(el.closest('#comments, .topic-reply, .comment-item, .comment-list, #douban-ai-analyzer-host'));
+  const matchDateTime = (text: string): string => {
+    const m = text.match(/(\d{4}-\d{2}-\d{2})\s+\d{2}:\d{2}/);
+    return m?.[1] ? normalizePostDate(m[1]) : '';
+  };
+
+  // 1) 豆瓣常见主楼时间节点（经典桌面版 .topic-doc .create-time / 移动版 time）
+  const timeSelectors = [
+    '.topic-doc .create-time',
+    '.topic-doc .color-green',
+    '.topic-doc time',
+    '.topic-content .create-time',
+    '.topic-meta time',
+    '.topic-meta .timestamp',
+    '.note-header .pubtime',
+    'article header time',
+  ];
+  for (const sel of timeSelectors) {
+    const el = doc.querySelector(sel);
+    if (!el || inComments(el)) continue;
+    const raw = el.getAttribute('datetime') || el.textContent || '';
+    const got = matchDateTime(raw) || normalizePostDate(raw);
+    if (got) return got;
+  }
+
+  // 2) 主楼元信息块（常见结构：作者名下一行 "2026-12-02 09:37:51 云南"）
+  const metaSelectors = [
+    '.topic-doc h3',
+    '.topic-doc',
+    '.topic-meta',
+    '.topic-header',
+    '.author-info',
+    '.note-header',
+  ];
+  for (const sel of metaSelectors) {
+    const el = doc.querySelector(sel);
+    if (!el || inComments(el)) continue;
+    const got = matchDateTime(el.textContent ?? '');
+    if (got) return got;
+  }
+
+  // 3) 页面 meta 标签
+  for (const sel of ['meta[property="article:published_time"]', 'meta[name="pubdate"]', 'meta[itemprop="datePublished"]']) {
+    const content = doc.querySelector(sel)?.getAttribute('content');
+    const got = normalizePostDate(content ?? '');
+    if (got) return got;
+  }
+
+  // 4) 兜底：从帖子大标题 h1 紧邻的下方兄弟节点找 "YYYY-MM-DD HH:MM"（适配新版/移动端改版类名）
+  const h1 = doc.querySelector('h1');
+  if (h1 && !inComments(h1)) {
+    let cur: Element | null = h1.nextElementSibling;
+    for (let i = 0; i < 4 && cur; i += 1, cur = cur.nextElementSibling) {
+      if (inComments(cur)) break;
+      const got = matchDateTime(cur.textContent ?? '');
+      if (got) return got;
+    }
+    const parentText = h1.parentElement?.textContent ?? '';
+    const got = matchDateTime(parentText);
+    if (got) return got;
+  }
+
+  return '';
+}
+
 /** 当前页的小组 id */
 export function currentGroupId(): string {
   const m = window.location.pathname.match(/^\/group\/(\d+)/);

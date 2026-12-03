@@ -2434,4 +2434,50 @@ describe('标题栏：在独立行显示动态标题，看历史结果时同步�
     expect(titleEl.textContent).toBe('第 12 期舞台谁最稳');
     expect(titleEl.title).toBe('第 12 期舞台谁最稳');
   });
+
+  it('帖子内页从主楼 DOM 读取开楼日期（yyyy-mm-dd）并显示在标题后，忽略回复区时间', async () => {
+    const h = boot('https://www.douban.com/group/topic/506773403/', undefined, {
+      html: `
+        <h1>生活水🍮｜我离不开音综闲聊楼</h1>
+        <div class="author-block">jsk74 超负责</div>
+        <div class="pub-line">2026-12-02 09:37:51 云南</div>
+        <ul id="comments"><li><span class="pubtime">2026-12-03 10:00:00</span>回复内容</li></ul>
+      `,
+    });
+    const dateEl = h.shadow.querySelector('[data-role="title-date"]') as HTMLElement;
+    const titleEl = h.shadow.querySelector('[data-role="title"]') as HTMLElement;
+    expect(dateEl.hidden).toBe(false);
+    expect(dateEl.textContent).toBe('2026-12-02');
+    expect(titleEl.title).toContain('2026-12-02');
+  });
+
+  it('帖子内页只读 #comments 里的时间不会误当成开楼日期；若后台 topic:group 带回 postDate 则自动补齐', async () => {
+    const h = boot(
+      'https://www.douban.com/group/topic/506773403/',
+      (msg) => {
+        if (msg['type'] === 'topic:group') {
+          return { ok: true, groupId: '749999', groupName: '我离不开音综', postDate: '2026-11-28' };
+        }
+        return undefined;
+      },
+      {
+        html: `<ul id="comments"><li><span>2026-12-03 10:00:00</span>只有回复</li></ul>`,
+      },
+    );
+    const dateEl = h.shadow.querySelector('[data-role="title-date"]') as HTMLElement;
+    // DOM 没抓到主楼时间时初始不显示（不会误把回复时间当开楼日期）
+    expect(dateEl.hidden).toBe(true);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(dateEl.hidden).toBe(false);
+    expect(dateEl.textContent).toBe('2026-11-28');
+  });
+
+  it('小组列表页不显示开楼日期（只有帖子内/看历史帖结果时才显示）', async () => {
+    const h = boot('https://www.douban.com/group/749999/', undefined, {
+      html: `<div class="topic-list"><span>2026-12-02 09:37:51</span></div>`,
+    });
+    const dateEl = h.shadow.querySelector('[data-role="title-date"]') as HTMLElement;
+    expect(dateEl.hidden).toBe(true);
+    expect(dateEl.textContent).toBe('');
+  });
 });

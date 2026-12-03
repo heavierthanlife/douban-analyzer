@@ -157,13 +157,34 @@
 }
 
 .da-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
   width: 100%;
+  min-width: 0;
   font-weight: 600;
   font-size: 13.5px;
   line-height: 1.4;
+}
+
+.da-title-text {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.da-title-date {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--da-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.da-title-date[hidden] {
+  display: none;
 }
 
 .da-head-actions {
