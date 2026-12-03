@@ -499,18 +499,34 @@ export function renderBody(state: PanelState): string {
   }
 }
 
+/**
+ * 豆瓣小组帖常带「分类名｜」或「分类名 | 」前缀（例如「生活水🍮｜我离不开音综闲聊楼」）。
+ * 面板标题栏空间有限，去掉开头的短分类前缀与分隔符，只保留真正的帖子名称。
+ */
+export function stripCategoryPrefix(title: string): string {
+  const trimmed = title.trim();
+  const m = trimmed.match(/^([^｜|\n]{1,12}?)\s*[｜|]\s*(.+)$/);
+  if (!m) return trimmed;
+  const prefix = m[1]!.trim();
+  const rest = m[2]!.trim();
+  if (!prefix || rest.length < 2) return trimmed;
+  if (/[，。！？?!,.;；]/.test(prefix)) return trimmed;
+  return rest;
+}
+
 export function renderShell(ctx: RenderContext): string {
   const group = ctx.mode === 'group';
+  const displayTitle = ctx.mode === 'topic' ? stripCategoryPrefix(ctx.title) : ctx.title;
   const dateMatch = String(ctx.postDate ?? '').match(/^(\d{4}-\d{2}-\d{2})/);
   const date = dateMatch?.[1] ?? '';
-  const fullTitle = date ? `${ctx.title} · ${date}` : ctx.title;
+  const fullTitle = date ? `${displayTitle} · ${date}` : displayTitle;
   return `
     <button class="da-btn" data-action="toggle" title="${group ? '批量分析本组帖子' : '分析当前帖子 (Ctrl+Shift+A)'}">${
       group ? '🎵 批量分析' : '🤖 AI 分析'
     }</button>
     <section class="da-panel" role="dialog" aria-label="讨论分析">
       <header class="da-head">
-        <div class="da-title" data-role="title" title="${escapeHtml(fullTitle)}"><span class="da-title-text" data-role="title-text">${escapeHtml(ctx.title)}</span><span class="da-title-date" data-role="title-date"${date ? '' : ' hidden'}>${escapeHtml(date)}</span></div>
+        <div class="da-title" data-role="title" title="${escapeHtml(fullTitle)}"><span class="da-title-text" data-role="title-text">${escapeHtml(displayTitle)}</span><span class="da-title-date" data-role="title-date"${date ? '' : ' hidden'}>${escapeHtml(date)}</span></div>
         <div class="da-head-actions">
           <button class="da-icon wide" data-action="history" title="历史记录">📜 历史</button>
           <button class="da-icon wide" data-action="lexicon" title="本组代号词典">📖 词典</button>

@@ -18,6 +18,7 @@ import {
   renderCitationCard,
   renderPlainText,
   renderShell,
+  stripCategoryPrefix,
   type AnalyzePayload,
   type PanelState,
 } from './render.js';
@@ -857,10 +858,12 @@ export function mountPanel(opts: MountOptions): PanelHandle {
     if (!titleEl) return;
     const textEl = root.querySelector<HTMLElement>('[data-role="title-text"]');
     const dateEl = root.querySelector<HTMLElement>('[data-role="title-date"]');
-    const nextTitle =
+    const rawTitle =
       state.status === 'result' && state.payload.title.trim()
         ? state.payload.title.trim()
         : opts.title;
+    const isTopicView = opts.mode === 'topic' || state.status === 'result';
+    const nextTitle = isTopicView ? stripCategoryPrefix(rawTitle) : rawTitle;
     const nextDate =
       state.status === 'result'
         ? normalizePostDate(state.payload.postDate) || (opts.mode === 'topic' ? currentTopicPostDate : '')

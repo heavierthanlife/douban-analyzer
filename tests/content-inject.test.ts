@@ -50,10 +50,10 @@ interface Booted {
 function boot(
   url = 'https://www.douban.com/group/topic/506773403/',
   respond?: (msg: Record<string, unknown>) => unknown,
-  env?: { html?: string; storage?: Record<string, unknown>; systemDark?: boolean },
+  env?: { html?: string; title?: string; storage?: Record<string, unknown>; systemDark?: boolean },
 ): Booted {
   const dom = new JSDOM(
-    `<!doctype html><html><body>${env?.html ?? '<div id="content"><a href="/group/728481/">小组</a></div>'}</body></html>`,
+    `<!doctype html><html><head><title>${env?.title ?? ''}</title></head><body>${env?.html ?? '<div id="content"><a href="/group/728481/">小组</a></div>'}</body></html>`,
     { url, runScripts: 'outside-only', pretendToBeVisual: true },
   );
   const { window } = dom;
@@ -2435,8 +2435,9 @@ describe('标题栏：在独立行显示动态标题，看历史结果时同步�
     expect(titleEl.title).toBe('第 12 期舞台谁最稳');
   });
 
-  it('帖子内页从主楼 DOM 读取开楼日期（yyyy-mm-dd）并显示在标题后，忽略回复区时间', async () => {
+  it('帖子内页从主楼 DOM 读取开楼日期（yyyy-mm-dd）并显示在标题后，去掉分类前缀且忽略回复区时间', async () => {
     const h = boot('https://www.douban.com/group/topic/506773403/', undefined, {
+      title: '生活水🍮｜我离不开音综闲聊楼 (豆瓣)',
       html: `
         <h1>生活水🍮｜我离不开音综闲聊楼</h1>
         <div class="author-block">jsk74 超负责</div>
@@ -2444,11 +2445,13 @@ describe('标题栏：在独立行显示动态标题，看历史结果时同步�
         <ul id="comments"><li><span class="pubtime">2026-12-03 10:00:00</span>回复内容</li></ul>
       `,
     });
+    const textEl = h.shadow.querySelector('[data-role="title-text"]') as HTMLElement;
     const dateEl = h.shadow.querySelector('[data-role="title-date"]') as HTMLElement;
     const titleEl = h.shadow.querySelector('[data-role="title"]') as HTMLElement;
+    expect(textEl.textContent).toBe('我离不开音综闲聊楼');
     expect(dateEl.hidden).toBe(false);
     expect(dateEl.textContent).toBe('2026-12-02');
-    expect(titleEl.title).toContain('2026-12-02');
+    expect(titleEl.title).toBe('我离不开音综闲聊楼 · 2026-12-02');
   });
 
   it('帖子内页只读 #comments 里的时间不会误当成开楼日期；若后台 topic:group 带回 postDate 则自动补齐', async () => {
