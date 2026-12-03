@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { renderBody, type AnalyzePayload } from '../src/ui/panel/render.js';
+import { renderBody, renderShell, type AnalyzePayload } from '../src/ui/panel/render.js';
 import type { Stats } from '../src/shared/types.js';
 
 /** 最小统计对象：只填渲染会用到的字段 */
@@ -249,5 +249,15 @@ describe('追问：结果区底部的常驻条', () => {
       payload: { ...payload(), followupEnabled: false },
     });
     expect(html).not.toContain('data-role="followup"');
+  });
+});
+
+describe('标题栏布局：动态标题单独占上方一行，不跟按钮挤在一起', () => {
+  it('标题在 .da-head 第一行，所有功能按钮收在下面的 .da-head-actions 行', () => {
+    const html = renderShell({ title: '我离不开音综小组', mode: 'group' });
+    expect(html).toContain('<div class="da-title" data-role="title" title="我离不开音综小组">我离不开音综小组</div>');
+    expect(html).toContain('<div class="da-head-actions">');
+    expect(html.indexOf('data-role="title"')).toBeLessThan(html.indexOf('da-head-actions'));
+    expect(html.indexOf('da-head-actions')).toBeLessThan(html.indexOf('data-action="history"'));
   });
 });

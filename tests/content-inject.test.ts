@@ -2372,3 +2372,66 @@ describe('候选词：手动填写对应意思并收录', () => {
     expect(shadow.querySelector('.da-drawer-backdrop')?.textContent).toContain('张杰');
   });
 });
+
+describe('标题栏：在独立行显示动态标题，看历史结果时同步切为该帖标题', () => {
+  it('初始显示页面标题，在小组页点开历史某帖后标题切为该帖标题，且标题行仍可拖拽', async () => {
+    const h = boot('https://www.douban.com/group/749999/', (msg) => {
+      const type = String(msg['type']);
+      if (type === 'history:list') {
+        return {
+          ok: true,
+          entries: [
+            {
+              topicId: '506773403',
+              title: '第 12 期舞台谁最稳',
+              url: 'https://www.douban.com/group/topic/506773403/',
+              groupId: '749999',
+              groupName: '我离不开音综',
+              analyzedAt: 1796000000000,
+              total: 1200,
+              headline: '这楼在聊舞台',
+              mode: 'chat',
+              topicCount: 0,
+              topEntities: [],
+              hotComments: [],
+              highlights: [],
+            },
+          ],
+        };
+      }
+      if (type === 'history:get') {
+        return {
+          ok: true,
+          entry: {
+            result: { mode: 'chat', headline: '这楼在聊舞台', topics: [], hotComments: [], highlights: [], caveats: [] },
+            stats: zeroStats(),
+            aliases: { groups: [] },
+            title: '第 12 期舞台谁最稳',
+            url: 'https://www.douban.com/group/topic/506773403/',
+            total: 1200,
+            analyzedAt: 1796000000000,
+          },
+        };
+      }
+      return undefined;
+    });
+    const titleEl = h.shadow.querySelector('[data-role="title"]') as HTMLElement;
+    const actionsRow = h.shadow.querySelector('.da-head-actions') as HTMLElement;
+    expect(titleEl.parentElement?.className).toBe('da-head');
+    expect(actionsRow.parentElement?.className).toBe('da-head');
+    expect(titleEl.closest('.da-head-actions')).toBeNull();
+
+    // 标题行本身在 .da-head 内且没有 data-action，按住可拖拽
+    expect(titleEl.closest('[data-action]')).toBeNull();
+
+    h.shadow.querySelector('.da-btn')?.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 40));
+    h.shadow.querySelector('[data-action="history"]')?.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    h.shadow.querySelector('[data-act="open"]')?.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 100));
+
+    expect(titleEl.textContent).toBe('第 12 期舞台谁最稳');
+    expect(titleEl.title).toBe('第 12 期舞台谁最稳');
+  });
+});

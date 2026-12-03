@@ -149,9 +149,10 @@
 
 .da-head {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 9px 12px 8px;
   background: var(--da-head-bg);
   border-bottom: 1px solid var(--da-border);
   cursor: grab;
@@ -159,12 +160,21 @@
 }
 
 .da-title {
-  flex: 1;
+  width: 100%;
   font-weight: 600;
-  font-size: 14px;
+  font-size: 13.5px;
+  line-height: 1.4;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.da-head-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 .da-icon {
   border: none;
@@ -4250,15 +4260,17 @@
     <button class="da-btn" data-action="toggle" title="${group ? "\u6279\u91CF\u5206\u6790\u672C\u7EC4\u5E16\u5B50" : "\u5206\u6790\u5F53\u524D\u5E16\u5B50 (Ctrl+Shift+A)"}">${group ? "\u{1F3B5} \u6279\u91CF\u5206\u6790" : "\u{1F916} AI \u5206\u6790"}</button>
     <section class="da-panel" role="dialog" aria-label="\u8BA8\u8BBA\u5206\u6790">
       <header class="da-head">
-        <span class="da-title" data-role="title">${escapeHtml(ctx.title)}</span>
-        <button class="da-icon wide" data-action="history" title="\u5386\u53F2\u8BB0\u5F55">\u{1F4DC} \u5386\u53F2</button>
-        <button class="da-icon wide" data-action="lexicon" title="\u672C\u7EC4\u4EE3\u53F7\u8BCD\u5178">\u{1F4D6} \u8BCD\u5178</button>
-        <button class="da-icon" data-action="export-corpus" title="\u5BFC\u51FA\u672C\u7EC4\u8BED\u6599\uFF08\u5EFA\u8BCD\u5178\u7528\uFF09">\u{1F4E4}</button>
-        ${group ? '<button class="da-icon" data-action="digest" title="\u7EC4\u5185\u8FD1\u671F\u6C47\u603B\uFF08\u53EA\u6C47\u603B\u5DF2\u6709\u5206\u6790\uFF0C\u4E0D\u8C03\u7528\u6A21\u578B\uFF09">\u{1F4C5}</button>' : ""}
-        <button class="da-icon" data-action="thinking" title="\u601D\u8003\u6863\u4F4D\uFF1A\u{1F4A4} \u5173\u95ED / \u{1F4A1} \u4F4E / \u{1F9E0} \u9AD8\uFF08\u8D8A\u9AD8\u8D8A\u51C6\u4E5F\u8D8A\u8D35\uFF09">\u{1F4A4}</button>
-        <button class="da-icon" data-action="dark" title="\u5207\u6362\u6DF1/\u6D45\u8272">\u{1F319}</button>
-        <button class="da-icon" data-action="minimize" title="\u6700\u5C0F\u5316">\u2014</button>
-        <button class="da-icon" data-action="close" title="\u5173\u95ED">\u2715</button>
+        <div class="da-title" data-role="title" title="${escapeHtml(ctx.title)}">${escapeHtml(ctx.title)}</div>
+        <div class="da-head-actions">
+          <button class="da-icon wide" data-action="history" title="\u5386\u53F2\u8BB0\u5F55">\u{1F4DC} \u5386\u53F2</button>
+          <button class="da-icon wide" data-action="lexicon" title="\u672C\u7EC4\u4EE3\u53F7\u8BCD\u5178">\u{1F4D6} \u8BCD\u5178</button>
+          <button class="da-icon" data-action="export-corpus" title="\u5BFC\u51FA\u672C\u7EC4\u8BED\u6599\uFF08\u5EFA\u8BCD\u5178\u7528\uFF09">\u{1F4E4}</button>
+          ${group ? '<button class="da-icon" data-action="digest" title="\u7EC4\u5185\u8FD1\u671F\u6C47\u603B\uFF08\u53EA\u6C47\u603B\u5DF2\u6709\u5206\u6790\uFF0C\u4E0D\u8C03\u7528\u6A21\u578B\uFF09">\u{1F4C5}</button>' : ""}
+          <button class="da-icon" data-action="thinking" title="\u601D\u8003\u6863\u4F4D\uFF1A\u{1F4A4} \u5173\u95ED / \u{1F4A1} \u4F4E / \u{1F9E0} \u9AD8\uFF08\u8D8A\u9AD8\u8D8A\u51C6\u4E5F\u8D8A\u8D35\uFF09">\u{1F4A4}</button>
+          <button class="da-icon" data-action="dark" title="\u5207\u6362\u6DF1/\u6D45\u8272">\u{1F319}</button>
+          <button class="da-icon" data-action="minimize" title="\u6700\u5C0F\u5316">\u2014</button>
+          <button class="da-icon" data-action="close" title="\u5173\u95ED">\u2715</button>
+        </div>
       </header>
       <div class="da-body" data-role="body"></div>
       <div class="da-resize" data-role="resize" title="\u62D6\u52A8\u8C03\u6574\u9762\u677F\u5927\u5C0F"></div>
@@ -5469,7 +5481,15 @@
         lexHintLoading = false;
       }
     }
+    function syncPanelTitle() {
+      const titleEl = root.querySelector('[data-role="title"]');
+      if (!titleEl) return;
+      const nextTitle = state.status === "result" && state.payload.title.trim() ? state.payload.title.trim() : opts.title;
+      titleEl.textContent = nextTitle;
+      titleEl.title = nextTitle;
+    }
     function paint() {
+      syncPanelTitle();
       if (!body) return;
       if (!bodyOwnedByBatch) {
         const view = state.status === "result" ? { ...state, payload: { ...state.payload, followupEnabled } } : state;

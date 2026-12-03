@@ -146,9 +146,10 @@
 
 .da-head {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 9px 12px 8px;
   background: var(--da-head-bg);
   border-bottom: 1px solid var(--da-border);
   cursor: grab;
@@ -156,12 +157,21 @@
 }
 
 .da-title {
-  flex: 1;
+  width: 100%;
   font-weight: 600;
-  font-size: 14px;
+  font-size: 13.5px;
+  line-height: 1.4;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.da-head-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 .da-icon {
   border: none;
