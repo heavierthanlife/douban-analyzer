@@ -1815,6 +1815,68 @@ describe('追问条：常驻、可收起展开', () => {
   });
 });
 
+describe('追问条的首次呼吸提示', () => {
+  async function openResult(storage?: Record<string, unknown>): Promise<ReturnType<typeof boot>> {
+    const h = boot(
+      'https://www.douban.com/group/topic/506773403/',
+      (msg) => {
+        const type = String(msg['type']);
+        if (type === 'history:peek') {
+          return { ok: true, exists: true, total: 100, analyzedAt: 1796000000000, title: '楼' };
+        }
+        if (type === 'history:get') {
+          return {
+            ok: true,
+            entry: {
+              result: { mode: 'chat', headline: '结论', topics: [], hotComments: [], highlights: [], caveats: [] },
+              stats: zeroStats(),
+              aliases: { groups: [] },
+              title: '楼',
+              url: 'https://www.douban.com/group/topic/506773403/',
+              total: 100,
+              analyzedAt: 1796000000000,
+            },
+          };
+        }
+        return undefined;
+      },
+      { storage },
+    );
+    await new Promise((r) => setTimeout(r, 80));
+    h.shadow.querySelector('.da-btn')?.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    h.shadow.querySelector('[data-action="view-last"]')?.dispatchEvent(
+      new h.window.MouseEvent('click', { bubbles: true }),
+    );
+    await new Promise((r) => setTimeout(r, 150));
+    return h;
+  }
+
+  it('第一次看到追问条时加 .breathe 并记住已提示', async () => {
+    const h = await openResult();
+    const btn = h.shadow.querySelector('[data-role="followup-toggle"]') as HTMLElement;
+    expect(btn.classList.contains('breathe')).toBe(true);
+    expect(h.store['followupBreatheShown']).toBe(true);
+  });
+
+  it('已经提示过就不再呼吸', async () => {
+    const h = await openResult({ followupBreatheShown: true });
+    const btn = h.shadow.querySelector('[data-role="followup-toggle"]') as HTMLElement;
+    expect(btn.classList.contains('breathe')).toBe(false);
+  });
+
+  it('用户点开追问后立即停止动画', async () => {
+    const h = await openResult();
+    const btn = h.shadow.querySelector('[data-role="followup-toggle"]') as HTMLElement;
+    expect(btn.classList.contains('breathe')).toBe(true);
+    h.shadow.querySelector('[data-action="followup-toggle"]')?.dispatchEvent(
+      new h.window.MouseEvent('click', { bubbles: true }),
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    expect(btn.classList.contains('breathe')).toBe(false);
+  });
+});
+
 describe('组内汇总：手动生成（不调用模型）', () => {
   const groupHtml = `<div id="content"><a href="/group/728481/">小组</a>
     <ul>

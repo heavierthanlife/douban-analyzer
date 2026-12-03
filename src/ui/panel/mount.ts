@@ -30,6 +30,7 @@ import { copyTextToClipboard } from './clipboard.js';
 import {
   clampPanelPos,
   clampPanelSize,
+  layoutCiteCard,
   fromPanelSize,
   fromPosRatio,
   normalizePanelSize,
@@ -102,6 +103,19 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   let shownTopicId = topicId;
   /** 追问开关：读取配置一次，结果页据此决定是否显示追问区 */
   let followupEnabled = true;
+  /** 「极轻呼吸」只在第一次看到追问条时提示一次，之后永不打扰 */
+  const BREATHE_KEY = 'followupBreatheShown';
+  let breathePending = false;
+  let breatheTimer = 0;
+
+  function startBreathe(btn: HTMLElement): void {
+    if (!breathePending) return;
+    breathePending = false;
+    btn.classList.add('breathe');
+    window.clearTimeout(breatheTimer);
+    breatheTimer = window.setTimeout(() => btn.classList.remove('breathe'), 6000);
+    void chrome.storage.local.set({ [BREATHE_KEY]: true }).catch(() => undefined);
+  }
   function setShownTopic(id: string): void {
     shownTopicId = id;
   }
@@ -236,6 +250,17 @@ export function mountPanel(opts: MountOptions): PanelHandle {
     }
     return true;
   }
+
+  void chrome.storage.local
+    .get([BREATHE_KEY])
+    .then((r) => {
+      breathePending = r[BREATHE_KEY] !== true;
+      // 首次标记还没读过就先把结果画出来了：补一次呼吸
+      if (breathePending && state.status === 'result') {
+        paint();
+      }
+    })
+    .catch(() => undefined);
 
   void chrome.storage.local
     .get([POS_KEY, SIZE_KEY])
@@ -822,6 +847,8 @@ export function mountPanel(opts: MountOptions): PanelHandle {
           ? { ...state, payload: { ...state.payload, followupEnabled } }
           : state;
       body.innerHTML = renderBody(view);
+      const breatheBtn = body.querySelector<HTMLElement>('[data-role="followup-toggle"]');
+      if (breatheBtn) startBreathe(breatheBtn);
     }
     if (state.status === 'idle' && !bodyOwnedByBatch && !lexHintLoaded) void refreshLexiconHint();
     if (state.status === 'result') {
@@ -1117,6 +1144,10 @@ export function mountPanel(opts: MountOptions): PanelHandle {
         openDigest();
         break;
       case 'followup-toggle': {
+        // 用户已经找到了，不用再提示
+        target.classList.remove('breathe');
+        breathePending = false;
+        window.clearTimeout(breatheTimer);
         const bar = root.querySelector<HTMLElement>('[data-role="followup"]');
         if (bar) {
           bar.classList.toggle('open');
@@ -1159,6 +1190,27 @@ export function mountPanel(opts: MountOptions): PanelHandle {
     return { id: `floor-${floor}`, floor, authorName: '', text: excerpt };
   }
 
+  /**
+   * 把引用弹层放到「右边缘贴着分析面板左边缘」的位置。
+   * 窗口太窄、左侧放不下时退回面板内侧居中（layoutCiteCard 决定）。
+   */
+  function positionCiteCard(): void {
+    const card = root.querySelector<HTMLElement>('[data-role="cite-card"]');
+    const backdrop = root.querySelector<HTMLElement>('[data-role="citation-card"]');
+    if (!card || !backdrop || !panel) return;
+    const rect = panel.getBoundingClientRect();
+    const layout = layoutCiteCard({
+      panel: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+      viewport: viewportSize(),
+      cardWidth: 360,
+    });
+    card.style.left = `${Math.round(layout.left)}px`;
+    card.style.top = `${Math.round(layout.top)}px`;
+    card.style.width = `${Math.round(layout.width)}px`;
+    card.style.height = `${Math.round(layout.height)}px`;
+    backdrop.classList.toggle('inside', layout.side === 'inside');
+  }
+
   /** 关掉引用弹层（点 ✕ / 点遮罩 / 按 Esc 都走这里，结果区原样恢复） */
   function closeCitation(): void {
     root.querySelector('[data-role="citation-card"]')?.remove();
@@ -1174,6 +1226,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
     }
     closeCitation();
     root.insertAdjacentHTML('beforeend', renderCitationCard(ref, opts.url));
+    positionCiteCard();
   }
 
   async function viewLast(): Promise<void> {
@@ -1255,6 +1308,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   // 窗口变小：夹回可见区，并把夹紧后的位置记下来，下次刷新不会又甩到屏幕外
   let resizeTimer = 0;
   const onWindowResize = (): void => {
+    positionCiteCard();
     clampSizeIntoView();
     const moved = clampIntoView();
     if (!moved) return;

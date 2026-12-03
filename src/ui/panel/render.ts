@@ -534,7 +534,7 @@ export function renderCitationCard(ref: CitationRef, topicUrl: string): string {
   const link = `${topicUrl.split('?')[0]}?start=${start}`;
   const text = ref.text.length > 300 ? `${ref.text.slice(0, 300)}…` : ref.text;
   return `<div class="da-cite-backdrop" data-role="citation-card">
-    <div class="da-cite-card" role="dialog" aria-label="第 ${ref.floor} 层原文">
+    <div class="da-cite-card" data-role="cite-card" role="dialog" aria-label="第 ${ref.floor} 层原文">
       <div class="da-cite-head">
         <span class="da-cite-floor">#${ref.floor}</span>
         <span class="da-cite-author">${escapeHtml(ref.authorName || '')}</span>
