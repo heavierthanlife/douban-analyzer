@@ -239,7 +239,7 @@ describe('追问：结果区底部的常驻条', () => {
     const html = renderBody({ status: 'result', payload: payload() });
     expect(html).toContain('data-action="followup-toggle"');
     // 显眼的入口 + 标语
-    expect(html).toContain('没看懂？来问我！');
+    expect(html).toContain('有疑问？来问我！');
     expect(html).toContain('💬 追问');
   });
 
