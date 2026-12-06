@@ -40,6 +40,13 @@ import {
   type Pos,
   type PosRatio,
 } from './panel-position.js';
+import {
+  exceedsTouchSlop,
+  isMobileViewport,
+  isSwipeDownDismiss,
+  mobileButtonInset,
+  viewportSizeFrom,
+} from './viewport.js';
 
 export interface MountOptions {
   /** topic = 帖子详情页；group = 小组主题列表页 */
@@ -91,6 +98,42 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   const panel = root.querySelector<HTMLElement>('.da-panel');
   const body = root.querySelector<HTMLElement>('[data-role="body"]');
   const triggerBtn = root.querySelector<HTMLButtonElement>('.da-btn');
+
+  /**
+   * 移动端判定：窄视口即手机布局。
+   * 地址栏伸缩、软键盘弹出都会改 visualViewport，所以尺寸一律从它取。
+   */
+  let mobile = false;
+
+  /**
+   * 同步移动端布局状态。首帧调用一次，之后窗口/resize 时再调。
+   * 返回是否发生了变化。
+   */
+  function syncMobileMode(): boolean {
+    const vp = viewportSize();
+    const next = isMobileViewport({ width: vp.width, height: vp.height });
+    if (next === mobile) return false;
+    mobile = next;
+    root.classList.toggle('mobile', mobile);
+    if (!panel) return true;
+    if (mobile) {
+      // 手机上是全屏抽屉：位置与尺寸全交 CSS，冲掉桌面留下的内联值
+      panel.style.removeProperty('left');
+      panel.style.removeProperty('top');
+      panel.style.right = '';
+      panel.style.bottom = '';
+      panel.style.removeProperty('width');
+      panel.style.removeProperty('height');
+      panel.style.maxHeight = 'none';
+    } else {
+      applySavedSize();
+      applySavedPos();
+    }
+    return true;
+  }
+
+  // 首帧就定布局，避免手机上先闪一下桌面样式的 440px 面板
+  syncMobileMode();
 
   const isGroup = opts.mode === 'group';
   const topicId = opts.topicId ?? '';
@@ -149,10 +192,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   }
 
   function viewportSize(): { width: number; height: number } {
-    return {
-      width: window.innerWidth || document.documentElement.clientWidth || 0,
-      height: window.innerHeight || document.documentElement.clientHeight || 0,
-    };
+    return viewportSizeFrom(window);
   }
 
   function applyInlinePos(pos: Pos): void {
@@ -185,7 +225,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
 
   /** 把存下来的比例还原成像素；面板还没布局（宽高为 0）时先不动，等下次 open */
   function applySavedPos(): void {
-    if (!savedRatio) return;
+    if (mobile || !savedRatio) return;
     const size = panelSize();
     if (!size) return;
     const pos = fromPosRatio(savedRatio, size, viewportSize());
@@ -194,6 +234,8 @@ export function mountPanel(opts: MountOptions): PanelHandle {
 
   /** 拖动结束后记位置：存比例，不存像素 */
   function savePosRatio(): void {
+    // 手机面板是全屏的，没有位置可记（也不要冲掉桌面端的位置）
+    if (mobile) return;
     const pos = currentInlinePos();
     const size = panelSize();
     if (!pos || !size) return;
@@ -226,7 +268,8 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   }
 
   function applySavedSize(): void {
-    if (!savedSize || !panel) return;
+    // 手机是全屏抽屉，尺寸由 CSS 决定；记住的桌面像素尺寸在这里会溢出
+    if (mobile || !savedSize || !panel) return;
     const size = fromPanelSize(savedSize, viewportSize());
     if (!size) return;
     panel.style.width = `${size.width}px`;
@@ -236,6 +279,8 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   }
 
   function savePanelSize(): void {
+    // 移动端没有 resize 把手，也不覆盖桌面端记住的尺寸
+    if (mobile) return;
     const size = currentPanelSize();
     if (!panel || !size) return;
     savedSize = size;
@@ -244,6 +289,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
 
   /** 窗口变小后把面板尺寸夹回视口内 */
   function clampSizeIntoView(): boolean {
+    if (mobile) return false;
     const size = currentPanelSize();
     if (!size) return false;
     const fixed = clampPanelSize(size, viewportSize());
@@ -645,6 +691,9 @@ export function mountPanel(opts: MountOptions): PanelHandle {
 
   function open(): void {
     panel?.classList.add('open');
+    if (mobile && triggerBtn) {
+      triggerBtn.style.bottom = `${mobileButtonInset(viewportSize())}px`;
+    }
     if (opts.mode === 'topic' && !currentTopicPostDate) {
       const probed = extractTopicPostDate();
       if (probed) {
@@ -1239,7 +1288,17 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   function positionCiteCard(): void {
     const card = root.querySelector<HTMLElement>('[data-role="cite-card"]');
     const backdrop = root.querySelector<HTMLElement>('[data-role="citation-card"]');
-    if (!card || !backdrop || !panel) return;
+    if (!card || !backdrop) return;
+    // 手机上主面板就是全屏的，左侧没有任何空间：弹层直接覆盖整个面板
+    if (mobile) {
+      card.style.left = '';
+      card.style.top = '';
+      card.style.width = '';
+      card.style.height = '';
+      backdrop.classList.add('inside');
+      return;
+    }
+    if (!panel) return;
     const rect = panel.getBoundingClientRect();
     const layout = layoutCiteCard({
       panel: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
@@ -1314,8 +1373,17 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   /** 按下后真的移动过才算「拖动」，只是点一下标题栏不改位置 */
   let hasDragged = false;
   const head = root.querySelector<HTMLElement>('.da-head');
+  /**
+   * 触摸起止点：手机上「按住标题栏往下拖」应该关闭面板，而不是移动一个全屏抽屉。
+   * 这段只在 mobile 分支里用；桌面沿用原来的拖拽逻辑。
+   */
+  let touchStart = { x: 0, y: 0, at: 0 };
   const onPointerDown = (ev: PointerEvent): void => {
     if ((ev.target as HTMLElement).closest('[data-action]')) return;
+    if (mobile) {
+      touchStart = { x: ev.clientX, y: ev.clientY, at: Date.now() };
+      return;
+    }
     dragging = true;
     hasDragged = false;
     const rect = panel?.getBoundingClientRect();
@@ -1324,6 +1392,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
     head?.setPointerCapture?.(ev.pointerId);
   };
   const onPointerMove = (ev: PointerEvent): void => {
+    if (mobile) return; // 手机上不移动面板，只认「下滑关闭」
     if (!dragging || !panel) return;
     hasDragged = true;
     const raw = { left: ev.clientX - dragX, top: ev.clientY - dragY };
@@ -1332,6 +1401,17 @@ export function mountPanel(opts: MountOptions): PanelHandle {
     applyInlinePos(size ? clampPanelPos(raw, size, viewportSize()) : raw);
   };
   const onPointerUp = (ev: PointerEvent): void => {
+    if (mobile) {
+      const dx = ev.clientX - touchStart.x;
+      const dy = ev.clientY - touchStart.y;
+      // 往下滑一段就收起面板（面板本身是全屏的，不需要"移动"它）
+      if (isSwipeDownDismiss({ startX: touchStart.x, startY: touchStart.y, endX: ev.clientX, endY: ev.clientY })) {
+        minimize();
+      } else if (exceedsTouchSlop(dx, dy)) {
+        // 横向或向上乱滑：不做事，只是别误触发页面的点击
+      }
+      return;
+    }
     const wasDragging = dragging;
     dragging = false;
     head?.releasePointerCapture?.(ev.pointerId);
@@ -1350,6 +1430,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   // 窗口变小：夹回可见区，并把夹紧后的位置记下来，下次刷新不会又甩到屏幕外
   let resizeTimer = 0;
   const onWindowResize = (): void => {
+    syncMobileMode();
     positionCiteCard();
     clampSizeIntoView();
     const moved = clampIntoView();
@@ -1358,6 +1439,9 @@ export function mountPanel(opts: MountOptions): PanelHandle {
     resizeTimer = window.setTimeout(() => savePosRatio(), 250);
   };
   window.addEventListener('resize', onWindowResize);
+  // 移动端地址栏收起、软键盘弹出都不一定触发 window.resize，得单独听 visualViewport
+  window.visualViewport?.addEventListener('resize', onWindowResize);
+  window.visualViewport?.addEventListener('scroll', onWindowResize);
 
   // 右下角把手：拖拽改面板宽高（松手才落库，拖动过程不写 storage）
   const resizeHandle = root.querySelector<HTMLElement>('[data-role="resize"]');
@@ -1445,6 +1529,8 @@ export function mountPanel(opts: MountOptions): PanelHandle {
       document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('click', onDocClick, true);
       window.removeEventListener('resize', onWindowResize);
+      window.visualViewport?.removeEventListener('resize', onWindowResize);
+      window.visualViewport?.removeEventListener('scroll', onWindowResize);
       window.clearTimeout(resizeTimer);
       resizeObserver?.disconnect();
       followupPort?.disconnect();

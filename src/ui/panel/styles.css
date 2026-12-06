@@ -1256,3 +1256,163 @@
   from { opacity: 0; }
   to { opacity: 1; }
 }
+
+/* ───────────────── 移动端（Quetta / Android 扩展） ───────────────── */
+/*
+ * 手机上主面板改成整屏抽屉：
+ *  - 440px 的悬浮窗在 360~430 的竖屏里根本放不下，会横溢出屏幕
+ *  - 全屏后阅读区更大，也更符合手机"从下往上抽"的心理模型
+ *  - 一切可点区域 ≥44px（Material/HIG 的触控最小尺寸）
+ */
+.da-root.mobile .da-panel {
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: auto;
+  height: auto;
+  max-height: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* 面板顶部留出状态栏：充电、信号那一行不该被标题压住 */
+.da-root.mobile .da-head {
+  padding-top: calc(10px + env(safe-area-inset-top, 0px));
+  cursor: default;
+  /* 下拉关闭需要浏览器把手势交给我们，否则会触发页面的下拉刷新 */
+  touch-action: pan-x;
+}
+
+.da-root.mobile .da-title {
+  font-size: 15px;
+}
+
+/* 操作按钮整排可滚动，不再折行把标题挤没 */
+.da-root.mobile .da-head-actions {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  justify-content: flex-start;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.da-root.mobile .da-head-actions::-webkit-scrollbar {
+  display: none;
+}
+
+.da-root.mobile .da-icon {
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+  flex: 0 0 auto;
+}
+
+.da-root.mobile .da-body {
+  padding: 12px 14px calc(20px + env(safe-area-inset-bottom, 0px));
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 浮动按钮：拇指区，并让开系统手势条 */
+.da-root.mobile .da-btn {
+  transition: opacity 0.15s ease;
+}
+
+/* 手机上不需要拖拽改尺寸的把手（面板已经是全屏） */
+.da-root.mobile .da-resize {
+  display: none;
+}
+
+/* 引用弹层：整屏覆盖，字号放大便于小屏阅读 */
+.da-root.mobile .da-cite-card {
+  position: fixed;
+  left: 0 !important;
+  top: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-height: none;
+  border-radius: 0;
+}
+.da-root.mobile .da-cite-body {
+  font-size: 16px;
+  line-height: 1.75;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 抽屉（历史 / 词典 / 组内汇总）：底部弹出更方便单手够到 */
+.da-root.mobile .da-drawer-backdrop {
+  padding: 0;
+  align-items: flex-end;
+}
+.da-root.mobile .da-drawer {
+  width: 100%;
+  max-height: 88vh;
+  border-radius: 16px 16px 0 0;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.da-root.mobile .da-drawer-head {
+  padding: 12px 14px;
+  position: sticky;
+  top: 0;
+  background: var(--da-bg);
+  z-index: 2;
+}
+.da-root.mobile .da-drawer-body {
+  padding: 12px 14px 20px;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 抽屉里的次要按钮也放大到可点区域 */
+.da-root.mobile .da-mini {
+  min-height: 40px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+.da-root.mobile .da-action {
+  min-height: 44px;
+  padding: 8px 16px;
+}
+
+/* 复选框在小屏上本身很小，给它一圈命中区 */
+.da-root.mobile .da-check {
+  width: 18px;
+  height: 18px;
+}
+
+/* 追问条：避开底部安全区，别被手势条盖住 */
+.da-root.mobile .da-followup-bar {
+  bottom: 0;
+  padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+}
+.da-root.mobile .da-followup-q {
+  font-size: 16px; /* iOS 上小于 16px 会触发自动放大 */
+  min-height: 64px;
+}
+.da-root.mobile .da-followup-answer {
+  max-height: 40vh;
+}
+.da-root.mobile .da-followup-cites .da-cite {
+  min-height: 36px;
+  padding: 4px 10px;
+}
+
+/* 正文里的引用按钮也放大，手指点得中 */
+.da-root.mobile .da-cite {
+  min-height: 34px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+/* 历史列表行：给整行留足够高度，避免误点到删除 */
+.da-root.mobile .da-history-row {
+  padding: 10px;
+  gap: 10px;
+}
+
+/* 输入框统一 16px 防自动缩放 */
+.da-root.mobile .da-input,
+.da-root.mobile textarea {
+  font-size: 16px;
+}
