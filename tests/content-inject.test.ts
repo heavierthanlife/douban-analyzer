@@ -50,13 +50,31 @@ interface Booted {
 function boot(
   url = 'https://www.douban.com/group/topic/506773403/',
   respond?: (msg: Record<string, unknown>) => unknown,
-  env?: { html?: string; title?: string; storage?: Record<string, unknown>; systemDark?: boolean },
+  env?: {
+    html?: string;
+    title?: string;
+    storage?: Record<string, unknown>;
+    systemDark?: boolean;
+    /** 视口尺寸（默认 jsdom 的 1024×768；测移动端时传手机尺寸） */
+    viewport?: { width: number; height: number };
+  },
 ): Booted {
   const dom = new JSDOM(
     `<!doctype html><html><head><title>${env?.title ?? ''}</title></head><body>${env?.html ?? '<div id="content"><a href="/group/728481/">小组</a></div>'}</body></html>`,
     { url, runScripts: 'outside-only', pretendToBeVisual: true },
   );
   const { window } = dom;
+  if (env?.viewport) {
+    const { width, height } = env.viewport;
+    Object.defineProperty(window, 'innerWidth', { value: width, configurable: true, writable: true });
+    Object.defineProperty(window, 'innerHeight', { value: height, configurable: true, writable: true });
+    (window as unknown as { visualViewport: unknown }).visualViewport = {
+      width,
+      height,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+  }
   const sent: string[] = [];
   const sentMessages: Record<string, unknown>[] = [];
   const followupSent: Record<string, unknown>[] = [];
@@ -849,6 +867,138 @@ describe('分析窗口位置：记忆 + 夹紧（刷新不漂移）', () => {
     expect(panel.style.left).toBe('');
     expect(panel.style.top).toBe('');
     expect(store['panelPosRatio']).toBeUndefined();
+  });
+});
+
+describe('手机端适配（Quetta / Android，窄视口全屏抽屉）', () => {
+  it('iPhone 竖屏下 .da-root 带 mobile 类（全屏抽屉样式由此生效）', () => {
+    const h = boot(undefined, undefined, { viewport: { width: 390, height: 844 } });
+    expect(h.shadow.querySelector('.da-root')?.classList.contains('mobile')).toBe(true);
+  });
+
+  it('桌面宽度不套用手机布局', () => {
+    const h = boot(undefined, undefined, { viewport: { width: 1440, height: 900 } });
+    expect(h.shadow.querySelector('.da-root')?.classList.contains('mobile')).toBe(false);
+  });
+
+  it('手机端不使用桌面记住的像素宽高（否则会横向溢出屏幕）', async () => {
+    const h = boot(undefined, undefined, {
+      viewport: { width: 390, height: 844 },
+      storage: { panelSizePx: { width: 900, height: 700 } },
+    });
+    h.shadow.querySelector('.da-btn')?.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    const panel = h.shadow.querySelector('.da-panel') as HTMLElement;
+    expect(panel.style.width).toBe('');
+    expect(panel.style.height).toBe('');
+  });
+
+  it('手机端不恢复桌面记住的面板位置（全屏抽屉不该被 left/top 钉住）', async () => {
+    const h = boot(undefined, undefined, {
+      viewport: { width: 390, height: 844 },
+      storage: { panelPosRatio: { x: 0.9, y: 0.9 } },
+    });
+    h.shadow.querySelector('.da-btn')?.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    const panel = h.shadow.querySelector('.da-panel') as HTMLElement;
+    expect(panel.style.left).toBe('');
+    expect(panel.style.top).toBe('');
+  });
+
+  it('标题栏下拉滑动可关闭面板', async () => {
+    const h = boot(undefined, undefined, { viewport: { width: 390, height: 844 } });
+    h.shadow.querySelector('.da-btn')?.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    const panel = h.shadow.querySelector('.da-panel') as HTMLElement;
+    expect(panel.classList.contains('open')).toBe(true);
+    const head = h.shadow.querySelector('.da-head') as HTMLElement;
+    head.dispatchEvent(new h.window.PointerEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 50 }));
+    head.dispatchEvent(new h.window.PointerEvent('pointerup', { bubbles: true, clientX: 103, clientY: 160 }));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(panel.classList.contains('open')).toBe(false);
+  });
+
+  it('标题栏轻点不会关闭面板', async () => {
+    const h = boot(undefined, undefined, { viewport: { width: 390, height: 844 } });
+    h.shadow.querySelector('.da-btn')?.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    const panel = h.shadow.querySelector('.da-panel') as HTMLElement;
+    const head = h.shadow.querySelector('.da-head') as HTMLElement;
+    head.dispatchEvent(new h.window.PointerEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 50 }));
+    head.dispatchEvent(new h.window.PointerEvent('pointerup', { bubbles: true, clientX: 102, clientY: 53 }));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(panel.classList.contains('open')).toBe(true);
+  });
+
+  it('手机端横向拖动不会移动面板', async () => {
+    const h = boot(undefined, undefined, { viewport: { width: 390, height: 844 } });
+    h.shadow.querySelector('.da-btn')?.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    const panel = h.shadow.querySelector('.da-panel') as HTMLElement;
+    const head = h.shadow.querySelector('.da-head') as HTMLElement;
+    head.dispatchEvent(new h.window.PointerEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 50 }));
+    head.dispatchEvent(new h.window.PointerEvent('pointermove', { bubbles: true, clientX: 300, clientY: 60 }));
+    head.dispatchEvent(new h.window.PointerEvent('pointerup', { bubbles: true, clientX: 300, clientY: 60 }));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(panel.style.left).toBe('');
+    expect(panel.style.top).toBe('');
+    expect(panel.classList.contains('open')).toBe(true);
+  });
+
+  it('手机端弹层直接铺满（不再算左侧空间）', async () => {
+    const h = boot('https://www.douban.com/group/topic/506773403/', (msg) => {
+      if (msg['type'] === 'history:peek') {
+        return { ok: true, exists: true, total: 1200, analyzedAt: 1796000000000, title: '闲聊楼' };
+      }
+      if (msg['type'] === 'history:get') {
+        return {
+          ok: true,
+          entry: {
+            result: {
+              mode: 'chat',
+              headline: '结论',
+              topics: [{ entity: '周可可', description: '常被提到', hotness: '🔥', sentiment: 'mixed', citations: ['c1'] }],
+              hotComments: [],
+              highlights: [],
+              caveats: [],
+            },
+            stats: zeroStats(),
+            aliases: { groups: [] },
+            title: '闲聊楼',
+            url: 'https://www.douban.com/group/topic/506773403/',
+            total: 1200,
+            analyzedAt: 1796000000000,
+            citations: [{ id: 'c1', floor: 812, authorName: '甲', text: '原文内容' }],
+          },
+        };
+      }
+      return undefined;
+    }, { viewport: { width: 390, height: 844 } });
+    await new Promise((r) => setTimeout(r, 60));
+    h.shadow.querySelector('.da-btn')?.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    h.shadow.querySelector('[data-action="view-last"]')?.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 100));
+    h.shadow.querySelector('[data-action="cite"][data-id="c1"]')?.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 50));
+    const card = h.shadow.querySelector('[data-role="cite-card"]') as HTMLElement;
+    expect(card.style.left).toBe('');
+    expect(card.style.width).toBe('');
+    expect(h.shadow.querySelector('[data-role="citation-card"]')?.classList.contains('inside')).toBe(true);
+  });
+
+  it('横竖屏切换时重新判定移动端模式', async () => {
+    const h = boot(undefined, undefined, { viewport: { width: 390, height: 844 } });
+    const rootEl = h.shadow.querySelector('.da-root') as HTMLElement;
+    expect(rootEl.classList.contains('mobile')).toBe(true);
+    Object.defineProperty(h.window, 'innerWidth', { value: 844, configurable: true, writable: true });
+    Object.defineProperty(h.window, 'innerHeight', { value: 390, configurable: true, writable: true });
+    // 转屏时 visualViewport 也会跟着变（这里同步桩，模拟真实行为）
+    (h.window as unknown as { visualViewport: { width: number; height: number } }).visualViewport.width = 844;
+    (h.window as unknown as { visualViewport: { width: number; height: number } }).visualViewport.height = 390;
+    h.window.dispatchEvent(new h.window.Event('resize'));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(rootEl.classList.contains('mobile')).toBe(false);
   });
 });
 

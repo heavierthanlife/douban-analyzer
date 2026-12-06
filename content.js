@@ -1259,6 +1259,166 @@
   from { opacity: 0; }
   to { opacity: 1; }
 }
+
+/* \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u79FB\u52A8\u7AEF\uFF08Quetta / Android \u6269\u5C55\uFF09 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */
+/*
+ * \u624B\u673A\u4E0A\u4E3B\u9762\u677F\u6539\u6210\u6574\u5C4F\u62BD\u5C49\uFF1A
+ *  - 440px \u7684\u60AC\u6D6E\u7A97\u5728 360~430 \u7684\u7AD6\u5C4F\u91CC\u6839\u672C\u653E\u4E0D\u4E0B\uFF0C\u4F1A\u6A2A\u6EA2\u51FA\u5C4F\u5E55
+ *  - \u5168\u5C4F\u540E\u9605\u8BFB\u533A\u66F4\u5927\uFF0C\u4E5F\u66F4\u7B26\u5408\u624B\u673A"\u4ECE\u4E0B\u5F80\u4E0A\u62BD"\u7684\u5FC3\u7406\u6A21\u578B
+ *  - \u4E00\u5207\u53EF\u70B9\u533A\u57DF \u226544px\uFF08Material/HIG \u7684\u89E6\u63A7\u6700\u5C0F\u5C3A\u5BF8\uFF09
+ */
+.da-root.mobile .da-panel {
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: auto;
+  height: auto;
+  max-height: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* \u9762\u677F\u9876\u90E8\u7559\u51FA\u72B6\u6001\u680F\uFF1A\u5145\u7535\u3001\u4FE1\u53F7\u90A3\u4E00\u884C\u4E0D\u8BE5\u88AB\u6807\u9898\u538B\u4F4F */
+.da-root.mobile .da-head {
+  padding-top: calc(10px + env(safe-area-inset-top, 0px));
+  cursor: default;
+  /* \u4E0B\u62C9\u5173\u95ED\u9700\u8981\u6D4F\u89C8\u5668\u628A\u624B\u52BF\u4EA4\u7ED9\u6211\u4EEC\uFF0C\u5426\u5219\u4F1A\u89E6\u53D1\u9875\u9762\u7684\u4E0B\u62C9\u5237\u65B0 */
+  touch-action: pan-x;
+}
+
+.da-root.mobile .da-title {
+  font-size: 15px;
+}
+
+/* \u64CD\u4F5C\u6309\u94AE\u6574\u6392\u53EF\u6EDA\u52A8\uFF0C\u4E0D\u518D\u6298\u884C\u628A\u6807\u9898\u6324\u6CA1 */
+.da-root.mobile .da-head-actions {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  justify-content: flex-start;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.da-root.mobile .da-head-actions::-webkit-scrollbar {
+  display: none;
+}
+
+.da-root.mobile .da-icon {
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+  flex: 0 0 auto;
+}
+
+.da-root.mobile .da-body {
+  padding: 12px 14px calc(20px + env(safe-area-inset-bottom, 0px));
+  -webkit-overflow-scrolling: touch;
+}
+
+/* \u6D6E\u52A8\u6309\u94AE\uFF1A\u62C7\u6307\u533A\uFF0C\u5E76\u8BA9\u5F00\u7CFB\u7EDF\u624B\u52BF\u6761 */
+.da-root.mobile .da-btn {
+  transition: opacity 0.15s ease;
+}
+
+/* \u624B\u673A\u4E0A\u4E0D\u9700\u8981\u62D6\u62FD\u6539\u5C3A\u5BF8\u7684\u628A\u624B\uFF08\u9762\u677F\u5DF2\u7ECF\u662F\u5168\u5C4F\uFF09 */
+.da-root.mobile .da-resize {
+  display: none;
+}
+
+/* \u5F15\u7528\u5F39\u5C42\uFF1A\u6574\u5C4F\u8986\u76D6\uFF0C\u5B57\u53F7\u653E\u5927\u4FBF\u4E8E\u5C0F\u5C4F\u9605\u8BFB */
+.da-root.mobile .da-cite-card {
+  position: fixed;
+  left: 0 !important;
+  top: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-height: none;
+  border-radius: 0;
+}
+.da-root.mobile .da-cite-body {
+  font-size: 16px;
+  line-height: 1.75;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* \u62BD\u5C49\uFF08\u5386\u53F2 / \u8BCD\u5178 / \u7EC4\u5185\u6C47\u603B\uFF09\uFF1A\u5E95\u90E8\u5F39\u51FA\u66F4\u65B9\u4FBF\u5355\u624B\u591F\u5230 */
+.da-root.mobile .da-drawer-backdrop {
+  padding: 0;
+  align-items: flex-end;
+}
+.da-root.mobile .da-drawer {
+  width: 100%;
+  max-height: 88vh;
+  border-radius: 16px 16px 0 0;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.da-root.mobile .da-drawer-head {
+  padding: 12px 14px;
+  position: sticky;
+  top: 0;
+  background: var(--da-bg);
+  z-index: 2;
+}
+.da-root.mobile .da-drawer-body {
+  padding: 12px 14px 20px;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* \u62BD\u5C49\u91CC\u7684\u6B21\u8981\u6309\u94AE\u4E5F\u653E\u5927\u5230\u53EF\u70B9\u533A\u57DF */
+.da-root.mobile .da-mini {
+  min-height: 40px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+.da-root.mobile .da-action {
+  min-height: 44px;
+  padding: 8px 16px;
+}
+
+/* \u590D\u9009\u6846\u5728\u5C0F\u5C4F\u4E0A\u672C\u8EAB\u5F88\u5C0F\uFF0C\u7ED9\u5B83\u4E00\u5708\u547D\u4E2D\u533A */
+.da-root.mobile .da-check {
+  width: 18px;
+  height: 18px;
+}
+
+/* \u8FFD\u95EE\u6761\uFF1A\u907F\u5F00\u5E95\u90E8\u5B89\u5168\u533A\uFF0C\u522B\u88AB\u624B\u52BF\u6761\u76D6\u4F4F */
+.da-root.mobile .da-followup-bar {
+  bottom: 0;
+  padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+}
+.da-root.mobile .da-followup-q {
+  font-size: 16px; /* iOS \u4E0A\u5C0F\u4E8E 16px \u4F1A\u89E6\u53D1\u81EA\u52A8\u653E\u5927 */
+  min-height: 64px;
+}
+.da-root.mobile .da-followup-answer {
+  max-height: 40vh;
+}
+.da-root.mobile .da-followup-cites .da-cite {
+  min-height: 36px;
+  padding: 4px 10px;
+}
+
+/* \u6B63\u6587\u91CC\u7684\u5F15\u7528\u6309\u94AE\u4E5F\u653E\u5927\uFF0C\u624B\u6307\u70B9\u5F97\u4E2D */
+.da-root.mobile .da-cite {
+  min-height: 34px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+/* \u5386\u53F2\u5217\u8868\u884C\uFF1A\u7ED9\u6574\u884C\u7559\u8DB3\u591F\u9AD8\u5EA6\uFF0C\u907F\u514D\u8BEF\u70B9\u5230\u5220\u9664 */
+.da-root.mobile .da-history-row {
+  padding: 10px;
+  gap: 10px;
+}
+
+/* \u8F93\u5165\u6846\u7EDF\u4E00 16px \u9632\u81EA\u52A8\u7F29\u653E */
+.da-root.mobile .da-input,
+.da-root.mobile textarea {
+  font-size: 16px;
+}
 `;
 
   // src/shared/text.ts
@@ -4964,6 +5124,32 @@
     };
   }
 
+  // src/ui/panel/viewport.ts
+  var MOBILE_MAX_WIDTH = 480;
+  var TOUCH_SLOP = 8;
+  function isMobileViewport(info) {
+    if (!(info.width > 0)) return false;
+    return info.width <= MOBILE_MAX_WIDTH;
+  }
+  function mobileButtonInset(viewport) {
+    return viewport.height < 420 ? 12 : 18;
+  }
+  function isSwipeDownDismiss(input, slop = TOUCH_SLOP * 6) {
+    const dx = input.endX - input.startX;
+    const dy = input.endY - input.startY;
+    return dy > slop && dy > Math.abs(dx) * 1.5;
+  }
+  function exceedsTouchSlop(dx, dy, slop = TOUCH_SLOP) {
+    return Math.abs(dx) > slop || Math.abs(dy) > slop;
+  }
+  function viewportSizeFrom(win) {
+    const vv = win.visualViewport;
+    const doc = win.document?.documentElement;
+    const width = Math.round(vv?.width || win.innerWidth || doc?.clientWidth || 0);
+    const height = Math.round(vv?.height || win.innerHeight || doc?.clientHeight || 0);
+    return { width, height };
+  }
+
   // src/ui/panel/mount.ts
   var HOST_ID = "douban-ai-analyzer-host";
   function mountPanel(opts) {
@@ -4984,6 +5170,29 @@
     const panel = root.querySelector(".da-panel");
     const body = root.querySelector('[data-role="body"]');
     const triggerBtn = root.querySelector(".da-btn");
+    let mobile = false;
+    function syncMobileMode() {
+      const vp = viewportSize();
+      const next = isMobileViewport({ width: vp.width, height: vp.height });
+      if (next === mobile) return false;
+      mobile = next;
+      root.classList.toggle("mobile", mobile);
+      if (!panel) return true;
+      if (mobile) {
+        panel.style.removeProperty("left");
+        panel.style.removeProperty("top");
+        panel.style.right = "";
+        panel.style.bottom = "";
+        panel.style.removeProperty("width");
+        panel.style.removeProperty("height");
+        panel.style.maxHeight = "none";
+      } else {
+        applySavedSize();
+        applySavedPos();
+      }
+      return true;
+    }
+    syncMobileMode();
     const isGroup = opts.mode === "group";
     const topicId = opts.topicId ?? "";
     const groupId = isGroup ? currentGroupId() : "";
@@ -5021,10 +5230,7 @@
       return { width: rect.width, height: rect.height };
     }
     function viewportSize() {
-      return {
-        width: window.innerWidth || document.documentElement.clientWidth || 0,
-        height: window.innerHeight || document.documentElement.clientHeight || 0
-      };
+      return viewportSizeFrom(window);
     }
     function applyInlinePos(pos) {
       if (!panel) return;
@@ -5050,13 +5256,14 @@
       return true;
     }
     function applySavedPos() {
-      if (!savedRatio) return;
+      if (mobile || !savedRatio) return;
       const size = panelSize();
       if (!size) return;
       const pos = fromPosRatio(savedRatio, size, viewportSize());
       if (pos) applyInlinePos(pos);
     }
     function savePosRatio() {
+      if (mobile) return;
       const pos = currentInlinePos();
       const size = panelSize();
       if (!pos || !size) return;
@@ -5083,7 +5290,7 @@
       return panelSize();
     }
     function applySavedSize() {
-      if (!savedSize || !panel) return;
+      if (mobile || !savedSize || !panel) return;
       const size = fromPanelSize(savedSize, viewportSize());
       if (!size) return;
       panel.style.width = `${size.width}px`;
@@ -5091,12 +5298,14 @@
       panel.style.maxHeight = "none";
     }
     function savePanelSize() {
+      if (mobile) return;
       const size = currentPanelSize();
       if (!panel || !size) return;
       savedSize = size;
       void chrome.storage.local.set({ [SIZE_KEY]: size }).catch(() => void 0);
     }
     function clampSizeIntoView() {
+      if (mobile) return false;
       const size = currentPanelSize();
       if (!size) return false;
       const fixed = clampPanelSize(size, viewportSize());
@@ -5419,6 +5628,9 @@
     }
     function open() {
       panel?.classList.add("open");
+      if (mobile && triggerBtn) {
+        triggerBtn.style.bottom = `${mobileButtonInset(viewportSize())}px`;
+      }
       if (opts.mode === "topic" && !currentTopicPostDate) {
         const probed = extractTopicPostDate();
         if (probed) {
@@ -5929,7 +6141,16 @@
     function positionCiteCard() {
       const card = root.querySelector('[data-role="cite-card"]');
       const backdrop = root.querySelector('[data-role="citation-card"]');
-      if (!card || !backdrop || !panel) return;
+      if (!card || !backdrop) return;
+      if (mobile) {
+        card.style.left = "";
+        card.style.top = "";
+        card.style.width = "";
+        card.style.height = "";
+        backdrop.classList.add("inside");
+        return;
+      }
+      if (!panel) return;
       const rect = panel.getBoundingClientRect();
       const layout = layoutCiteCard({
         panel: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
@@ -5993,8 +6214,13 @@
     let dragging = false;
     let hasDragged = false;
     const head = root.querySelector(".da-head");
+    let touchStart = { x: 0, y: 0, at: 0 };
     const onPointerDown = (ev) => {
       if (ev.target.closest("[data-action]")) return;
+      if (mobile) {
+        touchStart = { x: ev.clientX, y: ev.clientY, at: Date.now() };
+        return;
+      }
       dragging = true;
       hasDragged = false;
       const rect = panel?.getBoundingClientRect();
@@ -6003,6 +6229,7 @@
       head?.setPointerCapture?.(ev.pointerId);
     };
     const onPointerMove = (ev) => {
+      if (mobile) return;
       if (!dragging || !panel) return;
       hasDragged = true;
       const raw = { left: ev.clientX - dragX, top: ev.clientY - dragY };
@@ -6010,6 +6237,15 @@
       applyInlinePos(size ? clampPanelPos(raw, size, viewportSize()) : raw);
     };
     const onPointerUp = (ev) => {
+      if (mobile) {
+        const dx = ev.clientX - touchStart.x;
+        const dy = ev.clientY - touchStart.y;
+        if (isSwipeDownDismiss({ startX: touchStart.x, startY: touchStart.y, endX: ev.clientX, endY: ev.clientY })) {
+          minimize();
+        } else if (exceedsTouchSlop(dx, dy)) {
+        }
+        return;
+      }
       const wasDragging = dragging;
       dragging = false;
       head?.releasePointerCapture?.(ev.pointerId);
@@ -6025,6 +6261,7 @@
     });
     let resizeTimer = 0;
     const onWindowResize = () => {
+      syncMobileMode();
       positionCiteCard();
       clampSizeIntoView();
       const moved = clampIntoView();
@@ -6033,6 +6270,8 @@
       resizeTimer = window.setTimeout(() => savePosRatio(), 250);
     };
     window.addEventListener("resize", onWindowResize);
+    window.visualViewport?.addEventListener("resize", onWindowResize);
+    window.visualViewport?.addEventListener("scroll", onWindowResize);
     const resizeHandle = root.querySelector('[data-role="resize"]');
     let resizing = false;
     let resizeStart = { x: 0, y: 0, width: 0, height: 0 };
@@ -6111,6 +6350,8 @@
         document.removeEventListener("keydown", onKey, true);
         document.removeEventListener("click", onDocClick, true);
         window.removeEventListener("resize", onWindowResize);
+        window.visualViewport?.removeEventListener("resize", onWindowResize);
+        window.visualViewport?.removeEventListener("scroll", onWindowResize);
         window.clearTimeout(resizeTimer);
         resizeObserver?.disconnect();
         followupPort?.disconnect();
