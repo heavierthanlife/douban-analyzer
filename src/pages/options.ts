@@ -31,11 +31,8 @@ import {
   describeBundle,
   diagnosticFileName,
 } from '../shared/diagnose.js';
-import {
-  hasSeenOnboarding,
-  markOnboardingSeen,
-  openOnboarding,
-} from './onboarding.js';
+import { hasSeenTour, markTourSeen, openTour } from '../shared/tutorial.js';
+import { FREE_PRESET_NOTE, TOUR_CATALOG, tourFor, type TourScope } from '../shared/tutorial-steps.js';
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -619,48 +616,85 @@ async function deleteSavedTarget(id: string): Promise<void> {
 }
 
 /**
- * 顶部那一条「三分钟上手」。
+ * 设置页顶部的「教程」卡片。
  *
- * 刻意做成一条 40 来像素高的横条而不是大卡片：老手看过一次就不再关心，
- * 它不该长期占着设置页最贵的首屏位置。向导本体在浮层里。
+ * 三套教程（设置页 / 论坛页 / 楼内页）都从这里重看。做成三行而不是三张卡：
+ * 它就是一张目录，占一屏太贵了；但放在首屏第一块，找不到才是问题。
  */
-function renderOnboardBanner(): void {
-  const slot = document.getElementById('onboard-banner');
+function renderTutorialHub(): void {
+  const slot = document.getElementById('tutorial-hub');
   if (!slot) return;
   slot.innerHTML = `
-    <div class="ob-banner">
-      <span class="ob-banner-ico">🚀</span>
-      <span class="ob-banner-text">
-        <b>三分钟上手</b>
-        <span class="ob-banner-sub"> · 没配过 AI 的话，先看这个再往下翻</span>
-      </span>
-      <button id="ob-open">看一遍</button>
+    <div class="tour-hub">
+      <div class="tour-hub-head">
+        <strong>📖 教程</strong>
+        <span class="hint">三套分开讲，各在各的页面自动出现一次 · 看过也能在这重看</span>
+      </div>
+      ${TOUR_CATALOG.map(
+        (t) => `
+        <button class="tour-row" data-tour-scope="${t.scope}">
+          <span class="tour-row-main">
+            <span class="tour-row-title">${escapeHtml(t.title)}</span>
+            <span class="tour-row-desc">${escapeHtml(t.desc)}</span>
+          </span>
+          <span class="tour-row-btn">重看</span>
+        </button>`,
+      ).join('')}
     </div>`;
-  document.getElementById('ob-open')?.addEventListener('click', () => openWizard());
+  slot.querySelectorAll<HTMLElement>('[data-tour-scope]').forEach((row) => {
+    row.addEventListener('click', () => {
+      const scope = row.dataset['tourScope'];
+      if (scope === 'options' || scope === 'group' || scope === 'topic') openScopeTour(scope);
+    });
+  });
 }
 
-/** 打开向导；「去选供应商」把左边列表滚进视野并聚焦搜索框 */
-function openWizard(): void {
+/** 当前是不是在跑内置免费预设 —— 决定教程里要不要插那段"要轻蹬"的警告 */
+function onFreePreset(): boolean {
   const config = state.config;
-  openOnboarding({
-    // 已经换了自己 Key 的人不该再看到"你在用免费预设"这段话
-    freePresetActive: Boolean(config && activeTargetId(config) === FREE_PRESET.targetId),
-    onPickProvider: () => {
-      const list = document.getElementById('pv-list');
-      list?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      document.getElementById('pv-search')?.focus();
-    },
+  return Boolean(config && activeTargetId(config) === FREE_PRESET.targetId);
+}
+
+/**
+ * 打开某一套教程。
+ *
+ * 三套都能在设置页读，因为教程内容本身就是文字说明 —— 但论坛页和楼内页的操作
+ * 只能在那两个页面上做，所以顶上加一句指路，别让人在设置页里找按钮。
+ */
+function openScopeTour(scope: TourScope): void {
+  const steps = tourFor(scope).map((step) => {
+    // 免费预设警告只出现在设置页那套的第 3 步（填 Key）
+    if (scope === 'options' && step.title.includes('填 Key') && onFreePreset()) {
+      return { ...step, body: FREE_PRESET_NOTE + step.body };
+    }
+    // 在设置页看别的页面的教程时，锚点元素根本不存在 —— 去掉锚点，改为居中
+    if (scope !== 'options') return { ...step, anchor: undefined };
+    return step;
+  });
+  const tip =
+    scope === 'options'
+      ? ''
+      : `<div class="tour-tip">这一套讲的是<b>${
+          scope === 'group' ? '论坛页（小组列表）' : '楼内页（帖子）'
+        }</b>上的操作。下面只是说明，要动手请回到那个页面，右下角会有对应按钮。</div>`;
+  if (tip) steps[0] = { ...steps[0]!, body: tip + steps[0]!.body };
+
+  openTour({
+    scope,
+    steps,
+    mount: document.body,
+    queryRoot: document,
+    dark: document.body.classList.contains('dark'),
     onClose: () => {
-      void markOnboardingSeen();
+      void markTourSeen(scope);
     },
   });
 }
 
-/** 第一次真的打开设置页才自动弹；之后靠横条上的按钮回放 */
-async function maybeAutoOpenOnboarding(): Promise<void> {
-  const forced = location.hash === '#onboarding';
-  if (!forced && (await hasSeenOnboarding())) return;
-  openWizard();
+/** 第一次打开设置页自动弹设置页那套；之后靠「教程」卡片回放 */
+async function maybeAutoOpenTutorial(): Promise<void> {
+  if (location.hash !== '#tutorial' && (await hasSeenTour('options'))) return;
+  openScopeTour('options');
 }
 
 function renderFreePresetBanner(): void {
@@ -1811,8 +1845,8 @@ async function init(): Promise<void> {
   void refreshDataCount();
   void renderStatus();
   renderFreePresetBanner();
-  renderOnboardBanner();
-  void maybeAutoOpenOnboarding();
+  renderTutorialHub();
+  void maybeAutoOpenTutorial();
   bindDiagnostics();
   bindLexGroups();
   bindLexPresets();

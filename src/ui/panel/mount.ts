@@ -2,6 +2,8 @@ import type { ProgressStage } from '../../shared/types.js';
 import panelCss from './styles.css';
 import { openLexiconDrawer } from './lexicon-drawer.js';
 import { openHistoryPanel } from './history-panel.js';
+import { hasSeenTour, markTourSeen, openTour } from '../../shared/tutorial.js';
+import { tourFor, type TourScope } from '../../shared/tutorial-steps.js';
 import { createBatchPanel, type BatchPanelHandle } from './batch-panel.js';
 import { currentGroupId, currentGroupName, extractTopicPostDate, normalizePostDate } from './group-scan.js';
 import type { BatchSnapshot } from '../../background/batch.js';
@@ -1079,7 +1081,44 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   }
 
   /** 浮动按钮：先把面板打开，空态给出「开始分析 / 词典 / 历史 / 语料」入口 */
+  /** 这一页属于哪套教程：小组列表页 / 帖子页 */
+  const tourScope: TourScope = isGroup ? 'group' : 'topic';
+
+  /**
+   * 打开本页教程。
+   *
+   * 锚点都在面板内部（Shadow DOM）里，所以 queryRoot 传 root —— 用 document 会找不到。
+   */
+  function openPageTour(): void {
+    openTour({
+      scope: tourScope,
+      steps: tourFor(tourScope),
+      mount: root,
+      queryRoot: root,
+      dark: root.classList.contains('dark'),
+      onClose: () => {
+        void markTourSeen(tourScope);
+      },
+    });
+  }
+
+  /** 每页第一次打开面板时自动弹一次；看过（或直接关掉）就不再打扰 */
+  let tutorialChecked = false;
+  function maybeAutoTour(): void {
+    if (tutorialChecked) return;
+    tutorialChecked = true;
+    void hasSeenTour(tourScope).then((seen) => {
+      if (seen || disposed) return;
+      // 等面板把尺寸/位置都摆好再弹，否则高亮圈会落在旧坐标上
+      setTimeout(() => {
+        if (!disposed && isPanelOpen()) openPageTour();
+      }, 260);
+    });
+  }
+
   function openFromButton(): void {
+    open();
+    maybeAutoTour();
     open();
     if (isGroup) {
       openBatch();
@@ -1214,8 +1253,12 @@ export function mountPanel(opts: MountOptions): PanelHandle {
       case 'open-options':
         void chrome.runtime.openOptionsPage();
         break;
+      case 'tutorial':
+        openPageTour();
+        break;
       case 'open-onboarding':
-        void sendMsg({ type: 'options:open', hash: 'onboarding' });
+        // 面板里点「教程」：去设置页的教程中心，那里三套都能挑
+        void sendMsg({ type: 'options:open', hash: 'tutorial' });
         break;
       case 'copy': {
         if (currentPayload) void copyText(renderPlainText(currentPayload));

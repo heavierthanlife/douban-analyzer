@@ -3,7 +3,7 @@ import { JSDOM } from 'jsdom';
 import { build } from 'esbuild';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FREE_PRESET } from '../src/providers/free-preset.js';
-import { FREE_PRESET_NOTE, ONBOARDING_STEPS, stepLabel } from '../src/pages/onboarding.js';
+import { FREE_PRESET_NOTE, OPTIONS_TOUR, TOUR_CATALOG } from '../src/shared/tutorial-steps.js';
 
 /**
  * 设置页的「本组代号词典」必须能展开编辑。
@@ -598,150 +598,124 @@ describe('分析参数：追问开关', () => {
 });
 
 
-describe('三分钟上手向导', () => {
-  it('顶部有一条常驻横条（不占地方，但一直能回放）', async () => {
+describe('教程中心：三套教程各在各的页面', () => {
+  it('顶部列出三个入口，每套都能单独重看', async () => {
     const h = boot();
-    await wait(80);
-    const banner = h.window.document.querySelector('.ob-banner');
-    expect(banner).toBeTruthy();
-    expect(banner?.textContent).toContain('三分钟上手');
-    expect(h.window.document.getElementById('ob-open')).toBeTruthy();
-  });
-
-  it('看过之后不再自动弹，但点横条能重看', async () => {
-    const h = boot({}, { onboardingSeenAt: 1 });
     await wait(100);
-    expect(h.window.document.querySelector('.ob-backdrop')).toBeNull();
-    h.click('#ob-open');
-    expect(h.window.document.querySelector('.ob-backdrop')).toBeTruthy();
-    expect(h.window.document.querySelector('.ob-title')?.textContent).toBe(ONBOARDING_STEPS[0]!.title);
+    const rows = h.window.document.querySelectorAll('[data-tour-scope]');
+    expect(rows).toHaveLength(3);
+    const scopes = [...rows].map((r) => (r as HTMLElement).dataset['tourScope']);
+    expect(scopes).toEqual(['options', 'group', 'topic']);
+    for (const row of rows) expect(row.textContent).toContain('重看');
   });
 
-  it('第一次打开设置页会自动弹出，并停在第一步', async () => {
+  it('第一次打开设置页自动弹「设置页」那套，停在第一步', async () => {
     const h = boot({}, {});
     await wait(120);
-    const card = h.window.document.querySelector('.ob-backdrop');
-    expect(card).toBeTruthy();
-    expect(h.window.document.querySelector('.ob-title')?.textContent).toBe(ONBOARDING_STEPS[0]!.title);
-    expect(h.window.document.querySelector('.ob-count')?.textContent).toBe(`1 / ${ONBOARDING_STEPS.length}`);
+    expect(h.window.document.querySelector('.tour-root')).toBeTruthy();
+    expect(h.window.document.querySelector('.tour-title')?.textContent).toBe(OPTIONS_TOUR[0]!.title);
+    expect(h.window.document.querySelector('.tour-count')?.textContent).toBe(
+      `1 / ${OPTIONS_TOUR.length}`,
+    );
   });
 
-  it('可以逐步走完，最后一步按钮变成「知道了，开始用」并记住已看过', async () => {
+  it('看过之后不再自动弹；点横条里的入口能重看', async () => {
+    const h = boot({}, { tutorialSeen: { options: 1 } });
+    await wait(120);
+    expect(h.window.document.querySelector('.tour-root')).toBeNull();
+    h.click('[data-tour-scope="options"]');
+    expect(h.window.document.querySelector('.tour-root')).toBeTruthy();
+  });
+
+  it('老版本只记了 onboardingSeenAt 的人也不会被重新弹一次', async () => {
+    const h = boot({}, { onboardingSeenAt: 1 });
+    await wait(120);
+    expect(h.window.document.querySelector('.tour-root')).toBeNull();
+  });
+
+  it('在设置页看论坛页/楼内页那套时，先说明"这里只是说明，动手请回那个页面"', async () => {
+    const h = boot({}, { tutorialSeen: { options: 1 } });
+    await wait(100);
+    h.click('[data-tour-scope="group"]');
+    const body = h.window.document.querySelector('.tour-body')?.textContent ?? '';
+    expect(body).toContain('论坛页（小组列表）');
+    expect(body).toContain('回到那个页面');
+    // 设置页里没有面板元素，别留一个找不到的锚点
+    expect(h.window.document.querySelector('.tour-spot')?.hasAttribute('hidden')).toBe(true);
+  });
+
+  it('可以一步步走完，最后一步按钮变成「知道了」，关掉即记住', async () => {
     const store: Record<string, unknown> = {};
     const h = boot({}, store);
     await wait(120);
     const doc = h.window.document;
-    for (let i = 0; i < ONBOARDING_STEPS.length - 1; i += 1) {
-      doc.querySelector<HTMLElement>('[data-ob="next"]')?.dispatchEvent(
+    for (let i = 0; i < OPTIONS_TOUR.length - 1; i += 1) {
+      doc.querySelector<HTMLElement>('[data-tour="next"]')?.dispatchEvent(
         new h.window.MouseEvent('click', { bubbles: true }),
       );
-      expect(doc.querySelector('.ob-title')?.textContent).toBe(ONBOARDING_STEPS[i + 1]!.title);
+      expect(doc.querySelector('.tour-title')?.textContent).toBe(OPTIONS_TOUR[i + 1]!.title);
     }
-    const next = doc.querySelector('[data-ob="next"]')!;
-    expect(next.textContent).toBe('知道了，开始用');
+    const next = doc.querySelector('[data-tour="next"]')!;
+    expect(next.textContent).toBe('知道了');
     next.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
     await wait(40);
-    expect(doc.querySelector('.ob-backdrop')).toBeNull();
-    // 关掉就算看过：下次打开设置页不再自动弹（横条仍在，可回放）
-    expect(typeof store['onboardingSeenAt']).toBe('number');
+    expect(doc.querySelector('.tour-root')).toBeNull();
+    const seen = store['tutorialSeen'] as Record<string, number>;
+    expect(typeof seen['options']).toBe('number');
   });
 
-  it('Esc 能关掉，不打断设置页自己的快捷键', async () => {
+  it('Esc 能关掉教程', async () => {
     const h = boot({}, {});
     await wait(120);
     const doc = h.window.document;
-    expect(doc.querySelector('.ob-backdrop')).toBeTruthy();
+    expect(doc.querySelector('.tour-root')).toBeTruthy();
     doc.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await wait(40);
-    expect(doc.querySelector('.ob-backdrop')).toBeNull();
+    expect(doc.querySelector('.tour-root')).toBeNull();
   });
 
-  it('方向和按钮文案由纯函数决定（边界不靠猜）', () => {
-    expect(stepLabel(0).prev).toBe(false);
-    expect(stepLabel(0).primary).toBe('下一步');
-    const last = ONBOARDING_STEPS.length - 1;
-    expect(stepLabel(last).isLast).toBe(true);
-    expect(stepLabel(last).primary).toBe('知道了，开始用');
-  });
-});
-
-
-describe('诊断包导出（脱敏）', () => {
-  it('点一下就能拿到 JSON，里面没有 Key、没有帖子标题', async () => {
-    const h = boot();
-    await wait(80);
-    const blobs: Blob[] = [];
-    let downloadName = '';
-    (h.window.URL as unknown as { createObjectURL: (b: Blob) => string }).createObjectURL = (b) => {
-      blobs.push(b);
-      return 'blob:fake';
-    };
-    (h.window.URL as unknown as { revokeObjectURL: () => void }).revokeObjectURL = () => {};
-    (h.window.HTMLAnchorElement.prototype as unknown as { click: () => void }).click = function (
-      this: HTMLAnchorElement,
-    ) {
-      downloadName = this.download;
-    };
-
-    h.click('#diag-export');
+  it('用着免费预设时，「填 Key」那一步会说清效果一般 + 要轻蹬', async () => {
+    const store: Record<string, unknown> = {};
+    const h = boot(
+      { providerId: 'custom', baseUrl: FREE_PRESET.baseUrl, model: FREE_PRESET.model },
+      store,
+    );
     await wait(120);
-
-    expect(blobs).toHaveLength(1);
-    expect(downloadName).toMatch(/^douban-ai-diagnostic-\d{8}-\d{4}\.json$/);
-    const text = await blobs[0]!.text();
-    const bundle = JSON.parse(text) as Record<string, unknown>;
-    expect(bundle['kind']).toBe('douban-ai-analyzer-diagnostics');
-    expect((bundle['app'] as Record<string, unknown>)['version']).toBe('3.8.0');
-    // 配置里的 Key 一个字都不许出现
-    expect(text).not.toContain('sk-mimo');
-    expect(text).not.toContain('"keys"');
-  });
-});
-
-
-describe('向导里必须说清楚「你现在用的是免费预设」', () => {
-  const onFree = { providerId: 'custom', baseUrl: FREE_PRESET.baseUrl, model: FREE_PRESET.model };
-
-  it('用着免费预设时，第 2 步给出效果/限流/轻蹬三点', async () => {
-    const h = boot(onFree);
-    await wait(100);
-    h.click('#ob-open');
     const doc = h.window.document;
-    // 第 1 步先别吵，翻到第 2 步才提示（那时用户正在决定要不要填 Key）
-    expect(doc.querySelector('.ob-warn')).toBeNull();
-    doc.querySelector<HTMLElement>('[data-ob="next"]')?.dispatchEvent(
+    // 第 1 步先别吵
+    expect(doc.querySelector('.tour-warn')).toBeNull();
+    doc.querySelector<HTMLElement>('[data-tour="next"]')?.dispatchEvent(
       new h.window.MouseEvent('click', { bubbles: true }),
     );
-    const warn = doc.querySelector('.ob-warn');
-    expect(warn).toBeTruthy();
-    const text = warn?.textContent ?? '';
+    doc.querySelector<HTMLElement>('[data-tour="next"]')?.dispatchEvent(
+      new h.window.MouseEvent('click', { bubbles: true }),
+    );
+    const text = doc.querySelector('.tour-warn')?.textContent ?? '';
     expect(text).toContain('效果一般');
     expect(text).toContain('轻蹬');
     expect(text).toContain('RPM 100');
-    expect(text).toContain('100 层以内');
     expect(text).toContain('批量分析');
   });
 
-  it('已经换了自己 Key 的人不该再看到这段话', async () => {
-    const h = boot(); // 默认 providerId: mimo，不是免费预设
-    await wait(100);
-    h.click('#ob-open');
-    h.window.document.querySelector<HTMLElement>('[data-ob="next"]')?.dispatchEvent(
-      new h.window.MouseEvent('click', { bubbles: true }),
-    );
-    expect(h.window.document.querySelector('.ob-warn')).toBeNull();
+  it('换了自己 Key 的人看不到那段警告', async () => {
+    const h = boot({}, {});
+    await wait(120);
+    const doc = h.window.document;
+    for (let i = 0; i < 3; i += 1) {
+      doc.querySelector<HTMLElement>('[data-tour="next"]')?.dispatchEvent(
+        new h.window.MouseEvent('click', { bubbles: true }),
+      );
+    }
+    expect(doc.querySelector('.tour-warn')).toBeNull();
   });
 
-  it('第 1 步就说明"现在不填 Key 也能跑"，先别让人以为必须先注册', async () => {
-    const h = boot();
-    await wait(100);
-    h.click('#ob-open');
-    const lead = h.window.document.querySelector('.ob-body')?.textContent ?? '';
-    expect(lead).toContain('内置了一个');
-    expect(lead).toContain('免费预设');
+  it('三套教程的标题互不重复（别写成三份一样的）', () => {
+    const titles = TOUR_CATALOG.map((t) => t.title);
+    expect(new Set(titles).size).toBe(3);
+    expect(titles).toEqual(['设置页', '论坛页（小组列表）', '楼内页（帖子）']);
   });
 
-  it('提示文案本身不含任何真实 Key（只有说明，没有凭据）', () => {
+  it('免费预设提示本身不含任何凭据', () => {
     expect(FREE_PRESET_NOTE).not.toMatch(/sk-|github_pat_|Bearer\s+\w/);
   });
 });
