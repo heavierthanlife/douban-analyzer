@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
+import { GROUP_TOUR, TOPIC_TOUR } from '../src/shared/tutorial-steps.js';
 
 /**
  * 面板必须真的挂在页面上，而且是**带样式**地挂上去。
@@ -80,7 +81,12 @@ function boot(
   const followupSent: Record<string, unknown>[] = [];
   const followupListeners: ((msg: unknown) => void)[] = [];
   const followupDisconnects: (() => void)[] = [];
-  const store: Record<string, unknown> = { ...(env?.storage ?? {}) };
+  const store: Record<string, unknown> = {
+    // 默认当作"教程已看过"：绝大多数用例只关心面板本身，
+    // 不该被 260ms 后弹出的教程盖住。测教程的用例显式传 tutorialSeen: {}
+    tutorialSeen: { group: 1, topic: 1 },
+    ...(env?.storage ?? {}),
+  };
   if (env?.systemDark !== undefined) {
     // jsdom 没有 matchMedia：显式模拟「系统是暗色」，验证插件默认仍然亮色
     (window as unknown as { matchMedia: unknown }).matchMedia = (query: string) => ({
@@ -2699,5 +2705,81 @@ describe('标题栏：在独立行显示动态标题，看历史结果时同步�
     const dateEl = h.shadow.querySelector('[data-role="title-date"]') as HTMLElement;
     expect(dateEl.hidden).toBe(true);
     expect(dateEl.textContent).toBe('');
+  });
+});
+
+
+describe('分页面教程：各自在各自的页面出现一次', () => {
+  const wait350 = (): Promise<void> => new Promise((r) => setTimeout(r, 380));
+
+  it('楼内页第一次打开面板会弹「楼内页」那套', async () => {
+    const h = boot(undefined, undefined, { storage: { tutorialSeen: {} } });
+    h.shadow.querySelector('.da-btn')?.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await wait350();
+    const root = h.shadow.querySelector('.tour-root') as HTMLElement | null;
+    expect(root).toBeTruthy();
+    expect(root?.querySelector('.tour-title')?.textContent).toBe(TOPIC_TOUR[0]!.title);
+  });
+
+  it('小组列表页弹的是「论坛页」那套，不是楼内那套', async () => {
+    const h = boot(undefined, undefined, {
+      storage: { tutorialSeen: {} },
+      html: '<div id="content"><a href="/group/728481/">小组</a></div>',
+    });
+    // 小组页：挂载时 isGroup 为真（URL 是 /group/）
+    const h2 = boot('https://www.douban.com/group/728481/', undefined, {
+      storage: { tutorialSeen: {} },
+    });
+    h2.shadow.querySelector('.da-btn')?.dispatchEvent(
+      new h2.window.MouseEvent('click', { bubbles: true }),
+    );
+    await wait350();
+    expect(h2.shadow.querySelector('.tour-title')?.textContent).toBe(GROUP_TOUR[0]!.title);
+    void h;
+  });
+
+  it('看过就不再自动弹', async () => {
+    const h = boot(undefined, undefined, { storage: { tutorialSeen: { topic: 1 } } });
+    h.shadow.querySelector('.da-btn')?.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await wait350();
+    expect(h.shadow.querySelector('.tour-root')).toBeNull();
+  });
+
+  it('标题栏的 ❓ 随时能重看，关掉会记下"看过"', async () => {
+    const h = boot(undefined, undefined, { storage: { tutorialSeen: { topic: 1 } } });
+    h.shadow.querySelector('.da-btn')?.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    expect(h.shadow.querySelector('.tour-root')).toBeNull();
+    h.shadow.querySelector('[data-action="tutorial"]')?.dispatchEvent(
+      new h.window.MouseEvent('click', { bubbles: true }),
+    );
+    expect(h.shadow.querySelector('.tour-root')).toBeTruthy();
+    // 关掉：记 seen（第二次打开不会再弹）
+    h.shadow.querySelector('[data-tour="close"]')?.dispatchEvent(
+      new h.window.MouseEvent('click', { bubbles: true }),
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    expect(h.shadow.querySelector('.tour-root')).toBeNull();
+    const seen = h.store['tutorialSeen'] as Record<string, number>;
+    expect(typeof seen['topic']).toBe('number');
+  });
+
+  it('教程高亮的是面板里的真实元素（锚点能在 Shadow DOM 里找到）', async () => {
+    const h = boot(undefined, undefined, { storage: { tutorialSeen: {} } });
+    h.shadow.querySelector('.da-btn')?.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await wait350();
+    const spot = h.shadow.querySelector('.tour-spot') as HTMLElement;
+    expect(spot).toBeTruthy();
+    expect(spot.hasAttribute('hidden')).toBe(false);
+    // 第一步锚的是右下角那个按钮
+    expect(h.shadow.querySelector('[data-action="toggle"]')).toBeTruthy();
+  });
+
+  it('教程不会把面板本身挤掉（overlay 只是叠在上面）', async () => {
+    const h = boot(undefined, undefined, { storage: { tutorialSeen: {} } });
+    h.shadow.querySelector('.da-btn')?.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await wait350();
+    expect(h.shadow.querySelector('.da-panel')?.classList.contains('open')).toBe(true);
+    expect(h.shadow.querySelector('.tour-root')).toBeTruthy();
   });
 });

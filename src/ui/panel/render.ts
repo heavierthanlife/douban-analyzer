@@ -473,8 +473,8 @@ export function renderBody(state: PanelState): string {
             <span class="da-idle-desc">把本组帖子导成 JSON，给建词典用</span>
           </button>
           <button class="da-idle-link" data-action="open-onboarding">
-            <span class="da-idle-title">🚀 三分钟上手</span>
-            <span class="da-idle-desc">第一次用？从选供应商到看懂结果，四步讲完 · 随时可重看</span>
+            <span class="da-idle-title">📖 教程</span>
+            <span class="da-idle-desc">设置页 / 论坛页 / 楼内页各有一套，各在各的页面出现一次 · 随时可重看</span>
           </button>
         </div>
         <div class="da-actions">
@@ -544,6 +544,7 @@ export function renderShell(ctx: RenderContext): string {
           ${group ? '<button class="da-icon" data-action="digest" title="组内近期汇总（只汇总已有分析，不调用模型）">📅</button>' : ''}
           <button class="da-icon" data-action="thinking" title="思考档位：💤 关闭 / 💡 低 / 🧠 高（越高越准也越贵）">💤</button>
           <button class="da-icon" data-action="dark" title="切换深/浅色">🌙</button>
+          <button class="da-icon" data-action="tutorial" title="这一页怎么用（教程）">❓</button>
           <button class="da-icon" data-action="minimize" title="最小化">—</button>
           <button class="da-icon" data-action="close" title="关闭">✕</button>
         </div>

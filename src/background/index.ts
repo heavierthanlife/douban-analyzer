@@ -1444,7 +1444,7 @@ async function handleMessage(msg: Message): Promise<unknown> {
     }
     // ── 备份 ──
     case 'options:open': {
-      // 用 tabs.create 而不是 openOptionsPage：后者没法带 #onboarding，引导就只能靠自动弹
+      // 用 tabs.create 而不是 openOptionsPage：后者没法带 #tutorial，教程就只能靠自动弹
       const hash = typeof msg.hash === 'string' && /^[a-z-]+$/.test(msg.hash) ? msg.hash : '';
       const url = chrome.runtime.getURL(`options.html${hash ? `#${hash}` : ''}`);
       await chrome.tabs.create({ url });

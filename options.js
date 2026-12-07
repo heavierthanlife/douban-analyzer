@@ -925,138 +925,213 @@ function describeBundle(b) {
   ].join(" \xB7 ");
 }
 
-// src/pages/onboarding.ts
-var ONBOARDING_SEEN_KEY = "onboardingSeenAt";
-var ONBOARDING_STEPS = [
-  {
-    title: "\u9009\u4E00\u4E2A AI \u4F9B\u5E94\u5546",
-    lead: "\u5206\u6790\u7528\u7684\u300C\u5927\u8111\u300D\u3002\u9009\u4E00\u5BB6\u3001\u586B\u4E2A Key\uFF0C\u5C31\u8FD9\u4E48\u591A\u3002",
-    body: `
-      <ul class="ob-list">
-        <li><b>\u73B0\u5728\u5C31\u80FD\u8DD1</b>\uFF1A\u8BBE\u7F6E\u91CC\u5DF2\u7ECF\u5185\u7F6E\u4E86\u4E00\u4E2A<b>\u514D\u8D39\u9884\u8BBE</b>\uFF0C\u4E0D\u586B Key \u4E5F\u80FD\u5206\u6790 \u2014\u2014
-            \u4F46\u5B83\u662F\u591A\u4EBA\u5171\u7528\u7684\u514D\u8D39\u989D\u5EA6\u3001<b>\u6548\u679C\u4E00\u822C</b>\uFF0C\u4E0B\u9762\u7B2C 2 \u6B65\u4F1A\u8BF4\u660E\u600E\u4E48"\u8F7B\u8E6C"\u3002</li>
-        <li><b>\u60F3\u6B63\u7ECF\u7528\u5C31\u6362\u4FBF\u5B9C\u7684</b>\uFF1ADeepSeek\u3001\u667A\u8C31 GLM\u3001Kimi\u3001\u901A\u4E49 \u2014\u2014 \u4E00\u4E2A\u957F\u5E16\u901A\u5E38\u51E0\u5206\u94B1\u3002</li>
-        <li>\u624B\u91CC\u6709\u522B\u7684 Key \u4E5F\u884C\uFF1A49 \u5BB6\u91CC\u6311\uFF0C\u6216\u8005\u586B\u4EFB\u610F <b>OpenAI \u517C\u5BB9\u5730\u5740</b>\u3002</li>
-        <li>\u5217\u8868\u91CC\u7684 <i>plan</i> \u6807\u8BB0\u8868\u793A\u8FD9\u5BB6\u6709\u5957\u9910/\u5305\u6708\uFF0C\u8DD1\u91CF\u5927\u66F4\u5212\u7B97\u3002</li>
-      </ul>
-      <div class="ob-tip">\u70B9\u4E0B\u9762\u7684\u300C\u53BB\u9009\u4F9B\u5E94\u5546\u300D\uFF0C\u6211\u5728\u8BBE\u7F6E\u9875\u5DE6\u8FB9\u628A\u5217\u8868\u70B9\u4EAE\u7ED9\u4F60\u770B\u3002</div>`
-  },
-  {
-    title: "\u586B API Key",
-    lead: "Key \u76F8\u5F53\u4E8E\u4F60\u7684\u94B1\u5305\u5BC6\u7801\uFF0C\u53EA\u5B58\u5728\u8FD9\u53F0\u7535\u8111\u4E0A\u3002",
-    body: `
-      <ol class="ob-list ob-num">
-        <li>\u5230\u4F9B\u5E94\u5546\u5B98\u7F51\u540E\u53F0\u7533\u8BF7\u4E00\u4E2A Key\uFF08\u5F62\u5982 <code>sk-...</code>\uFF09\u3002</li>
-        <li>\u7C98\u8FDB\u53F3\u4FA7\u300CAPI Key\u300D\u8F93\u5165\u6846\uFF0C\u70B9 <b>\u4FDD\u5B58\u5E76\u4F7F\u7528</b>\u3002</li>
-        <li>\u987A\u624B\u70B9\u4E00\u4E0B <b>\u6D4B\u8BD5\u8FDE\u63A5</b> \u2014\u2014 \u7EFF\u5B57\u5C31\u662F\u901A\u4E86\uFF0C\u7EA2\u5B57\u4F1A\u628A\u539F\u56E0\u8BF4\u6E05\u695A\u3002</li>
-      </ol>
-      <div class="ob-tip">Key \u53EA\u5199\u5728\u6D4F\u89C8\u5668\u672C\u5730\u5B58\u50A8\u91CC\uFF0C\u4E0D\u4F1A\u4E0A\u4F20\u5230\u4EFB\u4F55\u300C\u6211\u8FD9\u8FB9\u7684\u670D\u52A1\u5668\u300D\u2014\u2014
-      \u8FD9\u4E2A\u6269\u5C55\u6CA1\u6709\u670D\u52A1\u5668\u3002\u5206\u6790\u65F6\u662F\u6D4F\u89C8\u5668<b>\u76F4\u63A5</b>\u628A\u5E16\u5B50\u53D1\u7ED9\u4F60\u9009\u7684\u90A3\u5BB6 AI\u3002</div>`
-  },
-  {
-    title: "\u56DE\u8C46\u74E3\u5F00\u59CB\u5206\u6790",
-    lead: "\u771F\u6B63\u5E72\u6D3B\u7684\u5730\u65B9\u5728\u8C46\u74E3\u9875\u9762\u4E0A\uFF0C\u4E0D\u5728\u8FD9\u4E2A\u8BBE\u7F6E\u9875\u3002",
-    body: `
-      <ul class="ob-list">
-        <li>\u6253\u5F00\u4EFB\u610F<b>\u5C0F\u7EC4\u5E16\u5B50</b>\uFF0C\u53F3\u4E0B\u89D2\u70B9 <b>\u{1F916} AI \u5206\u6790</b>\uFF1B\u5FEB\u6377\u952E <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>\uFF08Mac \u662F \u2318\uFF09\u3002</li>
-        <li>\u5728<b>\u5C0F\u7EC4\u5217\u8868\u9875</b>\uFF0C\u53F3\u4E0B\u89D2\u662F <b>\u{1F3B5} \u6279\u91CF\u5206\u6790</b>\uFF0C\u53EF\u4EE5\u4E00\u6B21\u8DD1\u591A\u5E16\u3002</li>
-        <li>\u624B\u673A\u4E0A\u6574\u5C4F\u62BD\u5C49\uFF0C<b>\u4ECE\u9876\u90E8\u6293\u624B\u5F80\u4E0B\u6ED1</b>\u5C31\u80FD\u6536\u8D77\u9762\u677F\u3002</li>
-      </ul>
-      <div class="ob-tip">\u7B2C\u4E00\u6B21\u8DD1\u5EFA\u8BAE\u6311\u4E2A 100 \u5C42\u4EE5\u5185\u7684\u5C0F\u5E16 \u2014\u2014 \u4FBF\u5B9C\u3001\u5FEB\uFF0C\u80FD\u7ACB\u523B\u770B\u51FA\u5B83\u9760\u4E0D\u9760\u8C31\u3002</div>`
-  },
-  {
-    title: "\u7ED3\u679C\u600E\u4E48\u7528",
-    lead: "\u5206\u6790\u5B8C\u4E0D\u662F\u8BFB\u4E00\u6BB5\u603B\u7ED3\u5C31\u7ED3\u675F\u4E86\u3002",
-    body: `
-      <ul class="ob-list">
-        <li>\u70B9\u6B63\u6587\u91CC\u7684 <b>#123</b> \u697C\u5C42\u53F7\uFF0C\u76F4\u63A5\u628A\u90A3\u4E00\u5C42\u539F\u6587\u8C03\u51FA\u6765\u770B\u3002</li>
-        <li>\u7ED3\u679C\u5E95\u90E8 <b>\u300C\u6709\u7591\u95EE\uFF1F\u6765\u95EE\u6211\uFF01\u300D</b> \u53EF\u4EE5\u8FFD\u95EE\uFF0C\u4E0D\u4F1A\u518D\u82B1\u4E00\u6B21\u5168\u91CF\u5206\u6790\u7684\u94B1\u3002</li>
-        <li>\u9876\u90E8 <b>\u{1F4DC} \u5386\u53F2</b> \u5B58\u7740\u6240\u6709\u8DD1\u8FC7\u7684\u5E16\uFF1B<b>\u{1F4D6} \u8BCD\u5178</b> \u8BB0\u672C\u7EC4\u9ED1\u8BDD\uFF08\u{1F42D} \u2192 \u67D0\u67D0\uFF09\u3002</li>
-        <li>\u5206\u6790\u524D\u4F1A\u5148\u7ED9\u4E00\u4E2A <b>\u9884\u4F30\u8D39\u7528</b>\uFF1B\u8BBE\u7F6E\u9875\u91CC\u7684 <b>\u5355\u6B21\u9884\u7B97\u4E0A\u9650</b> \u80FD\u515C\u4F4F\u624B\u6ED1\u3002</li>
-      </ul>
-      <div class="ob-tip">\u5168\u90E8\u8BB0\u5F55\u90FD\u5728\u672C\u5730\uFF0C\u6362\u7535\u8111\u8BF7\u7528\u300C\u8BBE\u7F6E \u2192 \u6570\u636E \u2192 \u5BFC\u51FA JSON\u300D\u5E26\u8D70\uFF0C\u6CA1\u6709\u4E91\u540C\u6B65\u3002</div>`
+// src/shared/tutorial.ts
+var TOUR_SEEN_KEY = "tutorialSeen";
+var LEGACY_SEEN_KEY = "onboardingSeenAt";
+async function readTourSeen() {
+  try {
+    const got = await chrome.storage.local.get(TOUR_SEEN_KEY);
+    const raw = got[TOUR_SEEN_KEY];
+    return raw && typeof raw === "object" ? raw : {};
+  } catch {
+    return {};
   }
-];
-function stepLabel(index, total = ONBOARDING_STEPS.length) {
-  const isLast = index >= total - 1;
-  return {
-    primary: isLast ? "\u77E5\u9053\u4E86\uFF0C\u5F00\u59CB\u7528" : "\u4E0B\u4E00\u6B65",
-    isLast,
-    prev: index > 0
-  };
 }
-var FREE_PRESET_NOTE = `
-  <div class="ob-warn">
-    <b>\u26A0\uFE0F \u4F60\u73B0\u5728\u7528\u7684\u662F\u5185\u7F6E\u514D\u8D39\u9884\u8BBE\uFF08\u5929\u7FFCAI / xing4.1-preview\uFF09</b>
-    <ul class="ob-list ob-num">
-      <li>\u80FD\u8DD1\u901A\uFF0C\u4F46<b>\u6548\u679C\u4E00\u822C</b>\uFF1A\u8BDD\u9898\u5206\u5F97\u7C97\u3001\u957F\u697C\u7684\u7EC6\u8282\u5BB9\u6613\u6F0F\uFF0C\u522B\u62FF\u5B83\u5F53\u5B9A\u8BBA\u3002</li>
-      <li><b>\u8981\u8F7B\u8E6C</b>\uFF1A\u989D\u5EA6\u662F<b>\u591A\u4EBA\u5171\u7528</b>\u7684\uFF08RPM 100 / TPM 200 \u4E07\uFF09\uFF0C
-          \u4E00\u6B21\u522B\u8DD1\u51E0\u767E\u5C42\u7684\u5927\u697C \u2014\u2014 \u5148\u62FF <b>100 \u5C42\u4EE5\u5185</b>\u7684\u5C0F\u5E16\u8BD5\u624B\u3002</li>
-      <li>\u522B\u5F00<b>\u6279\u91CF\u5206\u6790</b>\uFF08\u4E00\u6B21\u5341\u51E0\u5E16\u5FC5\u7136\u649E\u9650\u6D41\uFF09\u3002</li>
-      <li>\u62A5\u300C\u8BF7\u6C42\u8FC7\u4E8E\u9891\u7E41\u300D/ 429 \u5C31\u6B47\u51E0\u5206\u949F\u518D\u8BD5\uFF0C\u4E0D\u7528\u91CD\u88C5\u5378\u8F7D\u3002</li>
-    </ul>
-    \u60F3\u6B63\u7ECF\u7528\uFF0C\u5C31\u5728\u53F3\u8FB9\u6362\u6210\u81EA\u5DF1\u7684 Key \u2014\u2014 \u4E00\u4E2A\u957F\u5E16\u4E5F\u5C31\u51E0\u5206\u94B1\uFF0C\u8D28\u91CF\u5DEE\u4E00\u5927\u622A\u3002
-  </div>`;
-function openOnboarding(opts = {}) {
-  document.querySelector(".ob-backdrop")?.remove();
+async function hasSeenTour(scope) {
+  const seen = await readTourSeen();
+  if (typeof seen[scope] === "number") return true;
+  if (scope !== "options") return false;
+  try {
+    const got = await chrome.storage.local.get(LEGACY_SEEN_KEY);
+    return typeof got[LEGACY_SEEN_KEY] === "number";
+  } catch {
+    return false;
+  }
+}
+async function markTourSeen(scope) {
+  try {
+    const seen = await readTourSeen();
+    await chrome.storage.local.set({ [TOUR_SEEN_KEY]: { ...seen, [scope]: Date.now() } });
+  } catch {
+  }
+}
+var CARD_MAX_W = 460;
+var CARD_MARGIN = 12;
+var GAP = 14;
+function styleBlock() {
+  return `
+    .tour-root, .tour-root * { box-sizing: border-box; }
+    .tour-root {
+      position: fixed; inset: 0; z-index: 2147483006;
+      pointer-events: auto;
+      font: 14px/1.65 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .tour-scrim { position: absolute; inset: 0; background: rgba(12, 16, 20, 0.42); }
+    .tour-scrim.cut { background: transparent; box-shadow: 0 0 0 9999px rgba(12, 16, 20, 0.42); }
+    .tour-spot {
+      position: absolute; border-radius: 10px;
+      border: 2px solid #2e7d32;
+      box-shadow: 0 0 0 4px rgba(46, 125, 50, 0.22);
+      transition: all 0.12s ease;
+    }
+    .tour-card {
+      position: absolute; width: ${CARD_MAX_W}px; max-width: calc(100vw - ${CARD_MARGIN * 2}px);
+      max-height: calc(100vh - ${CARD_MARGIN * 2}px);
+      overflow-y: auto;
+      background: #fff; color: #1f2328;
+      border: 1px solid #e3e6ea; border-radius: 14px;
+      padding: 16px 18px 14px;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.26);
+      pointer-events: auto;
+    }
+    .tour-root.dark .tour-card { background: #22262b; color: #e6e8eb; border-color: #3a4048; }
+    .tour-head { display: flex; align-items: flex-start; gap: 10px; }
+    .tour-title { flex: 1; font-size: 15.5px; font-weight: 650; line-height: 1.45; }
+    .tour-x {
+      border: none; background: transparent; cursor: pointer;
+      color: #6e7781; font-size: 15px; line-height: 1; padding: 4px;
+    }
+    .tour-root.dark .tour-x { color: #9aa4af; }
+    .tour-dots { display: flex; gap: 5px; margin: 10px 0 12px; flex-wrap: wrap; }
+    .tour-dots i { width: 20px; height: 3px; border-radius: 2px; background: #e3e6ea; }
+    .tour-dots i.on { background: #2e7d32; }
+    .tour-root.dark .tour-dots i { background: #3a4048; }
+    .tour-root.dark .tour-dots i.on { background: #81c784; }
+    .tour-body { font-size: 13px; }
+    .tour-body ul, .tour-body ol { margin: 0 0 8px; padding-left: 20px; }
+    .tour-body li { margin-bottom: 4px; }
+    .tour-body code {
+      background: rgba(127, 127, 127, 0.14); border-radius: 4px;
+      padding: 1px 5px; font: 12px/1 ui-monospace, monospace;
+    }
+    .tour-body kbd {
+      border: 1px solid #d5d9dd; border-radius: 4px; padding: 1px 5px;
+      font: 11px/1 ui-monospace, monospace; background: #f3f5f7;
+    }
+    .tour-root.dark .tour-body kbd { border-color: #3a4048; background: #2b3036; }
+    .tour-tip {
+      font-size: 12.5px; line-height: 1.7; margin-top: 6px;
+      border: 1px dashed #d5d9dd; border-radius: 9px; padding: 9px 11px; color: #4a535c;
+    }
+    .tour-root.dark .tour-tip { border-color: #3a4048; color: #b6bfc8; }
+    .tour-warn {
+      font-size: 12.5px; line-height: 1.7; margin-bottom: 8px;
+      border: 1px solid rgba(179, 38, 30, 0.35); background: rgba(179, 38, 30, 0.07);
+      border-radius: 9px; padding: 9px 11px;
+    }
+    .tour-warn > b { color: #b3261e; }
+    .tour-root.dark .tour-warn { border-color: rgba(240, 138, 132, 0.4); background: rgba(240, 138, 132, 0.1); }
+    .tour-root.dark .tour-warn > b { color: #f08a84; }
+    .tour-foot { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+    .tour-foot .tour-count { flex: 1; text-align: center; font-size: 12px; color: #6e7781; }
+    .tour-root.dark .tour-foot .tour-count { color: #9aa4af; }
+    .tour-foot button {
+      font: inherit; padding: 7px 14px; border-radius: 9px; cursor: pointer;
+      border: 1px solid #d5d9dd; background: transparent; color: inherit;
+    }
+    .tour-root.dark .tour-foot button { border-color: #3a4048; }
+    .tour-foot button.primary { background: #2e7d32; border-color: #2e7d32; color: #fff; }
+    .tour-root.dark .tour-foot button.primary { background: #4caf50; border-color: #4caf50; color: #10230f; }
+    .tour-foot button[disabled] { opacity: 0.45; cursor: default; }
+    .tour-hint { margin-top: 8px; font-size: 11.5px; color: #8a939b; text-align: center; }
+  `;
+}
+function openTour(opts) {
+  opts.mount.querySelector(".tour-root")?.remove();
   let index = 0;
-  const backdrop = document.createElement("div");
-  backdrop.className = "ob-backdrop";
-  backdrop.innerHTML = `
-    <section class="ob-card" role="dialog" aria-modal="true" aria-label="\u4E09\u5206\u949F\u4E0A\u624B">
-      <div class="ob-head">
-        <strong class="ob-title"></strong>
-        <button class="ob-x" data-ob="close" aria-label="\u5173\u95ED">\u2715</button>
+  let closed = false;
+  const root = document.createElement("div");
+  root.className = "tour-root";
+  if (opts.dark) root.classList.add("dark");
+  root.innerHTML = `
+    <style>${styleBlock()}</style>
+    <div class="tour-scrim"></div>
+    <div class="tour-spot" hidden></div>
+    <section class="tour-card" role="dialog" aria-modal="true" aria-label="\u6559\u7A0B">
+      <div class="tour-head">
+        <strong class="tour-title"></strong>
+        <button class="tour-x" data-tour="close" aria-label="\u5173\u95ED\u6559\u7A0B">\u2715</button>
       </div>
-      <div class="ob-dots" data-ob="dots"></div>
-      <p class="ob-lead"></p>
-      <div class="ob-body"></div>
-      <div class="ob-foot">
-        <button class="ob-ghost" data-ob="prev">\u4E0A\u4E00\u6B65</button>
-        <span class="ob-count"></span>
-        <button class="primary" data-ob="next"></button>
+      <div class="tour-dots" data-tour="dots"></div>
+      <div class="tour-body"></div>
+      <div class="tour-foot">
+        <button data-tour="prev">\u4E0A\u4E00\u6B65</button>
+        <span class="tour-count"></span>
+        <button class="primary" data-tour="next"></button>
       </div>
+      <div class="tour-hint">\u5173\u6389\u4E4B\u540E\u4E0D\u518D\u81EA\u52A8\u51FA\u73B0\uFF0C\u8BBE\u7F6E\u9875\u300C\u6559\u7A0B\u300D\u91CC\u968F\u65F6\u80FD\u91CD\u770B</div>
     </section>`;
-  const q = (sel) => backdrop.querySelector(sel);
+  const q = (sel) => root.querySelector(sel);
   const close = () => {
-    backdrop.remove();
+    if (closed) return;
+    closed = true;
+    root.remove();
     document.removeEventListener("keydown", onKey, true);
     opts.onClose?.();
   };
-  const render = () => {
-    const step = ONBOARDING_STEPS[index];
-    q(".ob-title").textContent = step.title;
-    q(".ob-lead").textContent = step.lead;
-    const freeNote = index === 1 && opts.freePresetActive ? FREE_PRESET_NOTE : "";
-    q(".ob-body").innerHTML = freeNote + step.body;
-    const { primary, prev } = stepLabel(index);
-    const nextBtn = q('[data-ob="next"]');
-    nextBtn.textContent = primary;
-    q('[data-ob="prev"]').style.visibility = prev ? "visible" : "hidden";
-    q(".ob-count").textContent = `${index + 1} / ${ONBOARDING_STEPS.length}`;
-    q('[data-ob="dots"]').innerHTML = ONBOARDING_STEPS.map(
-      (_, i) => `<i class="${i === index ? "on" : ""}"></i>`
-    ).join("");
-    if (index === 0 && opts.onPickProvider) {
-      const tip = backdrop.querySelector(".ob-tip");
-      if (tip) {
-        const btn = document.createElement("button");
-        btn.className = "ob-inline";
-        btn.textContent = "\u53BB\u9009\u4F9B\u5E94\u5546 \u2192";
-        btn.addEventListener("click", () => {
-          close();
-          opts.onPickProvider?.();
-        });
-        tip.appendChild(document.createElement("br"));
-        tip.appendChild(btn);
-      }
+  const place = () => {
+    const card = q(".tour-card");
+    const spot = q(".tour-spot");
+    const scrim = q(".tour-scrim");
+    const step = opts.steps[index];
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const cardW = Math.min(CARD_MAX_W, vw - CARD_MARGIN * 2);
+    const anchor = step?.anchor;
+    const target = anchor ? opts.queryRoot.querySelector(anchor) : null;
+    if (!target) {
+      spot.hidden = true;
+      scrim.classList.remove("cut");
+      card.style.left = `${Math.round((vw - cardW) / 2)}px`;
+      card.style.top = "";
+      card.style.bottom = "";
+      const h = card.offsetHeight;
+      card.style.top = `${Math.max(CARD_MARGIN, Math.round((vh - h) / 2))}px`;
+      return;
     }
+    const rect = target.getBoundingClientRect();
+    spot.hidden = false;
+    spot.style.left = `${Math.round(rect.left - 6)}px`;
+    spot.style.top = `${Math.round(rect.top - 6)}px`;
+    spot.style.width = `${Math.round(rect.width + 12)}px`;
+    spot.style.height = `${Math.round(rect.height + 12)}px`;
+    const cardH = card.offsetHeight;
+    const spaceBelow = vh - rect.bottom;
+    const spaceAbove = rect.top;
+    const prefer = step?.place ?? "auto";
+    const below = prefer === "bottom" || prefer === "auto" && (spaceBelow >= cardH + GAP + CARD_MARGIN || spaceBelow >= spaceAbove);
+    let top = below ? rect.bottom + GAP : rect.top - cardH - GAP;
+    top = Math.max(CARD_MARGIN, Math.min(top, vh - cardH - CARD_MARGIN));
+    let left = rect.left + rect.width / 2 - cardW / 2;
+    left = Math.max(CARD_MARGIN, Math.min(left, vw - cardW - CARD_MARGIN));
+    card.style.left = `${Math.round(left)}px`;
+    card.style.top = `${Math.round(top)}px`;
+    card.style.bottom = "";
+  };
+  const render = () => {
+    const step = opts.steps[index];
+    if (!step) {
+      close();
+      return;
+    }
+    q(".tour-title").textContent = step.title;
+    q(".tour-body").innerHTML = step.body;
+    const isLast = index >= opts.steps.length - 1;
+    q('[data-tour="next"]').textContent = isLast ? "\u77E5\u9053\u4E86" : "\u4E0B\u4E00\u6B65";
+    q('[data-tour="prev"]').disabled = index === 0;
+    q(".tour-count").textContent = `${index + 1} / ${opts.steps.length}`;
+    q('[data-tour="dots"]').innerHTML = opts.steps.map((_, i) => `<i class="${i === index ? "on" : ""}"></i>`).join("");
+    if (step.anchor) {
+      const target = opts.queryRoot.querySelector(step.anchor);
+      target?.scrollIntoView?.({ block: "center", behavior: "auto" });
+    }
+    place();
   };
   const onKey = (ev) => {
     if (ev.key === "Escape") {
       ev.stopPropagation();
       close();
-    } else if (ev.key === "ArrowRight" && index < ONBOARDING_STEPS.length - 1) {
+    } else if (ev.key === "ArrowRight" && index < opts.steps.length - 1) {
       index += 1;
       render();
     } else if (ev.key === "ArrowLeft" && index > 0) {
@@ -1064,42 +1139,277 @@ function openOnboarding(opts = {}) {
       render();
     }
   };
-  backdrop.addEventListener("click", (ev) => {
+  root.addEventListener("click", (ev) => {
     const target = ev.target;
-    if (target === backdrop) {
-      close();
-      return;
-    }
-    const act = target.closest("[data-ob]")?.dataset["ob"];
+    const act = target.closest("[data-tour]")?.dataset["tour"];
     if (act === "close") close();
     else if (act === "prev" && index > 0) {
       index -= 1;
       render();
     } else if (act === "next") {
-      if (index >= ONBOARDING_STEPS.length - 1) close();
+      if (index >= opts.steps.length - 1) close();
       else {
         index += 1;
         render();
       }
     }
   });
+  root.querySelector(".tour-scrim")?.addEventListener("click", close);
   document.addEventListener("keydown", onKey, true);
-  document.body.appendChild(backdrop);
+  opts.mount.appendChild(root);
   render();
+  requestAnimationFrame?.(() => !closed && place());
+  return { close, index: () => index };
 }
-async function markOnboardingSeen() {
-  try {
-    await chrome.storage.local.set({ [ONBOARDING_SEEN_KEY]: Date.now() });
-  } catch {
+
+// src/shared/tutorial-steps.ts
+var FREE_PRESET_NOTE = `
+  <div class="tour-warn">
+    <b>\u26A0\uFE0F \u4F60\u73B0\u5728\u7528\u7684\u662F\u5185\u7F6E\u514D\u8D39\u9884\u8BBE\uFF08\u5929\u7FFCAI / xing4.1-preview\uFF09</b>
+    <ul>
+      <li>\u80FD\u8DD1\u901A\uFF0C\u4F46<b>\u6548\u679C\u4E00\u822C</b>\uFF1A\u8BDD\u9898\u5206\u5F97\u7C97\u3001\u957F\u697C\u7684\u7EC6\u8282\u5BB9\u6613\u6F0F\uFF0C\u522B\u62FF\u5B83\u5F53\u5B9A\u8BBA\u3002</li>
+      <li><b>\u8981\u8F7B\u8E6C</b>\uFF1A\u989D\u5EA6\u662F<b>\u591A\u4EBA\u5171\u7528</b>\u7684\uFF08RPM 100 / TPM 200 \u4E07\uFF09\uFF0C
+          \u4E00\u6B21\u522B\u8DD1\u51E0\u767E\u5C42\u7684\u5927\u697C \u2014\u2014 \u5148\u62FF <b>100 \u5C42\u4EE5\u5185</b>\u7684\u5C0F\u5E16\u8BD5\u624B\u3002</li>
+      <li>\u522B\u5F00<b>\u6279\u91CF\u5206\u6790</b>\uFF08\u4E00\u6B21\u5341\u51E0\u5E16\u5FC5\u7136\u649E\u9650\u6D41\uFF09\uFF1B\u62A5\u300C\u8BF7\u6C42\u8FC7\u4E8E\u9891\u7E41\u300D/ 429 \u5C31\u6B47\u51E0\u5206\u949F\u3002</li>
+    </ul>
+    \u60F3\u6B63\u7ECF\u7528\uFF0C\u5C31\u5728\u53F3\u8FB9\u6362\u6210\u81EA\u5DF1\u7684 Key \u2014\u2014 \u4E00\u4E2A\u957F\u5E16\u4E5F\u5C31\u51E0\u5206\u94B1\uFF0C\u8D28\u91CF\u5DEE\u4E00\u5927\u622A\u3002
+  </div>`;
+var OPTIONS_TOUR = [
+  {
+    title: "\u5148\u770B\u6E05\u4E00\u4EF6\u4E8B\uFF1A\u4F60\u73B0\u5728\u5C31\u80FD\u8DD1",
+    body: `
+      <ul>
+        <li>\u8BBE\u7F6E\u91CC<b>\u5DF2\u7ECF\u5185\u7F6E\u4E86\u4E00\u4E2A\u514D\u8D39\u9884\u8BBE</b>\uFF0C\u4E0D\u586B\u4EFB\u4F55 Key \u4E5F\u80FD\u5206\u6790 \u2014\u2014 \u5E95\u4E0B\u7B2C 2 \u6B65\u4F1A\u8BF4\u6E05\u5B83\u7684\u8FB9\u754C\u3002</li>
+        <li>\u60F3\u6B63\u7ECF\u7528\u5C31\u6362\u6210\u81EA\u5DF1\u7684\uFF1A<b>DeepSeek / \u667A\u8C31 GLM / Kimi / \u901A\u4E49</b>\uFF0C\u4E00\u4E2A\u957F\u5E16\u901A\u5E38\u51E0\u5206\u94B1\u3002</li>
+        <li>\u8FD9\u4E2A\u6269\u5C55<b>\u6CA1\u6709\u670D\u52A1\u5668</b>\uFF1A\u5E16\u6587\u4ECE\u4F60\u7684\u6D4F\u89C8\u5668\u76F4\u8FDE\u4F60\u9009\u7684 AI\uFF0CKey \u53EA\u5B58\u5728\u672C\u673A\u3002</li>
+      </ul>
+      <div class="tour-tip">\u4E0B\u9762\u6309\u9875\u9762\u4ECE\u4E0A\u5230\u4E0B\u8D70\u4E00\u904D\uFF0C\u4E03\u6B65\uFF0C\u6BCF\u6761\u90FD\u5BF9\u5E94\u754C\u9762\u4E0A\u771F\u5B9E\u5B58\u5728\u7684\u4E1C\u897F\u3002</div>`
+  },
+  {
+    title: "\u300C\u6211\u7684\u4F9B\u5E94\u5546\u300D\uFF1A\u4E00\u952E\u5207\u56DE\u4E0A\u6B21\u7528\u7684",
+    anchor: "#saved-list",
+    body: `
+      <ul>
+        <li>\u5206\u6790\u8FC7\u7684\u7AEF\u70B9\u4F1A\u5B58\u5728\u8FD9\u91CC\uFF0C<b>\u70B9\u4E00\u4E0B\u5C31\u5207\u56DE\u53BB</b>\uFF0C\u4E0D\u7528\u6BCF\u6B21\u91CD\u586B\u3002</li>
+        <li>\u5207\u6362<b>\u4ECE\u4E0B\u4E00\u6B21\u5206\u6790\u5F00\u59CB\u751F\u6548</b>\uFF0C\u6B63\u5728\u8DD1\u7684\u4EFB\u52A1\u4E0D\u53D7\u5F71\u54CD\u3002</li>
+        <li>\u6BCF\u4E2A\u5C0F\u5757\u7684\u53F3\u8FB9\u7F18\u6709 \u2715\uFF0C\u5220\u6389\u4E0D\u7528\u7684\u914D\u7F6E\uFF1B\u5220\u9519\u91CD\u65B0\u52A0\u4E00\u6B21\u5C31\u884C\uFF0C\u4E0D\u4F1A\u52A8\u5386\u53F2\u8BB0\u5F55\u3002</li>
+      </ul>`
+  },
+  {
+    title: "\u6311\u4F9B\u5E94\u5546 + \u586B Key",
+    anchor: ".grid2",
+    body: `
+      <ul>
+        <li><b>\u5DE6\u8FB9\u662F\u5217\u8868</b>\uFF1A\u641C\u7D22\u6846\u652F\u6301\u540D\u79F0\u3001\u62FC\u97F3\u3001\u7F29\u5199\uFF08\u6BD4\u5982 <code>kimi</code>\u3001<code>zp</code>\u3001<code>mimo</code>\uFF09\uFF0C
+            \u6309 <kbd>/</kbd> \u76F4\u63A5\u805A\u7126\uFF0C<kbd>\u2191</kbd><kbd>\u2193</kbd> \u9009\u3001<kbd>Enter</kbd> \u786E\u8BA4\u3002</li>
+        <li>\u5217\u8868\u91CC\u7684 <b>plan</b> \u5FBD\u6807\u8868\u793A\u8FD9\u5BB6\u6709\u5957\u9910/\u5305\u6708 \u2014\u2014 \u8DD1\u91CF\u5927\u66F4\u5212\u7B97\uFF1B<b>verified</b> \u8868\u793A\u9A8C\u8BC1\u8FC7\u80FD\u7528\u3002</li>
+        <li><b>\u53F3\u8FB9\u586B Key</b>\uFF1A\u7C98\u8FDB\u53BB \u2192 \u70B9\u300C\u4FDD\u5B58\u5E76\u4F7F\u7528\u300D\u2192 \u987A\u624B\u70B9\u300C\u6D4B\u8BD5\u8FDE\u63A5\u300D\uFF0C\u7EFF\u5B57\u662F\u901A\u4E86\uFF0C\u7EA2\u5B57\u4F1A\u8BF4\u539F\u56E0\u3002</li>
+        <li>\u624B\u91CC\u6709\u522B\u7684 Key \u4E5F\u884C\uFF1A\u586B\u4EFB\u610F <b>OpenAI \u517C\u5BB9\u5730\u5740</b>\u3002</li>
+      </ul>`
+  },
+  {
+    title: "\u82B1\u94B1\uFF1A\u9884\u7B97\u6863\u4F4D + \u5355\u6B21\u4E0A\u9650",
+    anchor: "#set-maxspend",
+    body: `
+      <ul>
+        <li><b>\u9884\u7B97\u6863\u4F4D</b>\u51B3\u5B9A\u5207\u51E0\u6BB5\u3001\u5582\u591A\u5C11\u4E0A\u4E0B\u6587\uFF1A\u7ECF\u6D4E\uFF08\u7701 token\uFF09/ \u5747\u8861 / \u6DF1\u5EA6\uFF08\u5403\u6EE1\u7A97\u53E3\uFF09\u3002</li>
+        <li><b>\u5355\u6B21\u9884\u7B97\u4E0A\u9650</b>\uFF08\u5143\uFF0C0 = \u4E0D\u9650\uFF09\uFF1A\u8D85\u4E86\u5C31\u505C\u5728\u90A3\u4E00\u8C03\u7528\uFF0C<b>\u660E\u786E\u62A5\u9519</b>\uFF0C\u4E0D\u4F1A\u9759\u9ED8\u5C11\u8DD1\u51E0\u6BB5\u3002</li>
+        <li><b>\u5355\u4EF7</b>\u4E24\u4E2A\u90FD\u586B\u624D\u751F\u6548\uFF08\u5143 / \u767E\u4E07 token\uFF09\u3002\u4E0D\u586B\u5C31\u7528\u5185\u7F6E\u53C2\u8003\u4EF7\uFF1B\u672C\u5730\u6A21\u578B\u4E00\u5F8B\u7B97 0\u3002</li>
+        <li>\u5206\u6790<b>\u5F00\u8DD1\u524D</b>\u9762\u677F\u4F1A\u5148\u62A5\u300CN \u6BB5 \xB7 \u9884\u8BA1\u8F93\u5165/\u8F93\u51FA \u2248 \xA5x\u300D\uFF1B\u7ED3\u679C\u9875\u811A\u663E\u793A\u5B9E\u9645\u7528\u91CF\u4E0E\u91D1\u989D\u3002</li>
+      </ul>`
+  },
+  {
+    title: "\u8D28\u91CF\u4E0E\u901F\u5EA6\uFF1A\u6162\u5728\u54EA\u3001\u8D35\u5728\u54EA",
+    anchor: "#set-concurrency",
+    body: `
+      <ul>
+        <li><b>\u601D\u8003\u6863\u4F4D</b>\uFF1A\u5173\u95ED\u6700\u5FEB\u6700\u7701\uFF1B\u5F00\u9AD8\u66F4\u51C6\u4F46\u6162\u4E14\u8D35\u3002\u53EA\u5BF9\u8BA4\u8BC6\u8FD9\u4E2A\u53C2\u6570\u7684\u5382\u5546\u751F\u6548\uFF0C\u5176\u4F59\u5FFD\u7565\u4E0D\u62A5\u9519\u3002</li>
+        <li><b>\u5355\u6B21\u8F93\u51FA\u4E0A\u9650</b>\u8C03\u5C0F\u80FD\u660E\u663E\u51CF\u5C11\u8D85\u65F6\uFF1B<b>\u5206\u6BB5\u5927\u5C0F</b>\u5C0F\u6BB5 = \u8BF7\u6C42\u591A\u4F46\u6BCF\u6B21\u5C0F\uFF0C\u9002\u5408\u6162\u6A21\u578B\u3002</li>
+        <li><b>\u5206\u6BB5\u5E76\u53D1\u6570</b>\uFF1A4 \u662F\u63A8\u8350\u503C\uFF1B\u7F51\u7EDC\u6162\u6216\u6709 429 \u5C31\u964D\u5230 1\u20132\uFF08\u5E76\u53D1\u8D8A\u9AD8\u8D8A\u5BB9\u6613\u649E\u9650\u6D41\uFF09\u3002</li>
+        <li><b>\u5355\u6B21\u8BF7\u6C42\u8D85\u65F6</b>\u522B\u4E00\u5473\u8C03\u5927\uFF1A\u6D4F\u89C8\u5668\u5BF9\u540E\u53F0\u8BF7\u6C42\u7EA6 5 \u5206\u949F\u5C31\u56DE\u6536\uFF0C\u8C03\u592A\u5927\u4F1A\u53D8\u6210\u300C\u8BF7\u6C42\u88AB\u4E2D\u65AD\u300D\u3002</li>
+        <li><b>\u6E29\u5EA6</b>\uFF1A\u62BD\u53D6\u578B\u4EFB\u52A1 0.2 \u5C31\u591F\uFF0C0.5 \u4EE5\u4E0A\u5BB9\u6613\u7F16\u5185\u5BB9\u3002</li>
+      </ul>`
+  },
+  {
+    title: "\u9690\u79C1\u4E0E\u7701 token\uFF08\u8FD9\u51E0\u4E2A\u5F00\u5173\u771F\u7684\u82B1\u94B1\uFF09",
+    anchor: "#set-mask",
+    body: `
+      <ul>
+        <li><b>\u6635\u79F0\u8131\u654F</b>\uFF1A\u53D1\u9001\u524D\u628A\u7528\u6237\u6635\u79F0\u6362\u6210\u300C\u7528\u62371\u300D\uFF0C\u5750\u6807\u4ECD\u80FD\u5BF9\u56DE\u771F\u5B9E\u697C\u5C42\u3002</li>
+        <li><b>\u538B\u7F29\u7EAF\u8BED\u6C14\u8BCD/\u7EAF\u56FE</b>\uFF1A\u805A\u5408\u6210\u4E00\u884C\uFF0C\u4E0D\u5220\u6570\u636E\uFF1B\u73A9\u6897\u3001\u77ED\u53E5\u3001\u91D1\u53E5\u4E00\u6982\u4E0D\u52A8\u3002</li>
+        <li><b>\u4EE3\u53F7\u6D88\u6B67</b>\uFF1A\u5148\u628A \u{1F42D} / \u4E09\u963F\u54E5 \u8FD9\u7C7B\u53EB\u6CD5\u5F52\u5E76\uFF0C\u591A\u82B1\u4E00\u6B21\u5C0F\u8C03\u7528\uFF0C\u6362\u6765\u4E0D\u8BA4\u9519\u4EBA\u3002</li>
+        <li><b>\u7ACB\u573A/\u4E89\u8BAE\u5206\u5E03</b>\uFF1A\u4E8B\u4EF6\u697C\u989D\u5916\u505A\u4E00\u6B21\u89C2\u70B9\u805A\u7C7B\uFF1B\u95F2\u804A\u697C\u4E0D\u751F\u6210\uFF0C\u4E5F\u4E0D\u591A\u82B1\u3002</li>
+        <li><b>\u8FFD\u95EE</b>\uFF1A\u5173\u6389\u540E\u7ED3\u679C\u9875\u4E0D\u663E\u793A\u8FFD\u95EE\u6846\uFF0C<b>\u4E0D\u4F1A\u6709\u4EFB\u4F55\u989D\u5916\u8C03\u7528</b>\uFF1B\u95EE\u8FC7\u7684\u95EE\u9898\u4ECD\u7559\u5728\u5386\u53F2\u91CC\u3002</li>
+      </ul>`
+  },
+  {
+    title: "\u672C\u7EC4\u4EE3\u53F7\u8BCD\u5178\uFF1A\u4E00\u7EC4\u4E00\u5957\u8BCD\u8868",
+    anchor: "#lex-groups",
+    body: `
+      <ul>
+        <li>\u70B9\u7EC4\u540D\u5C55\u5F00\u5C31\u80FD<b>\u589E\u5220\u6539\u8BCD\u6761</b>\uFF0C\u4E0D\u7528\u56DE\u9762\u677F\u3002</li>
+        <li><b>\u9884\u8BBE\u6309\u7EC4\u7ED1\u5B9A</b>\uFF1A\u7ED1\u5B9A\u54EA\u5957\u704C\u54EA\u5957\uFF0C<b>\u6CA1\u7ED1\u5B9A\u5C31\u4E0D\u704C</b> \u2014\u2014 \u4E0D\u540C\u7EC4\u7684\u9ED1\u8BDD\u4E0D\u4F1A\u4E92\u76F8\u6C61\u67D3\u3002</li>
+        <li>\u628A\u8C03\u597D\u7684\u7EC4\u300C<b>\u5B58\u4E3A\u9884\u8BBE</b>\u300D\uFF0C\u5C31\u80FD\u7ED1\u7ED9\u522B\u7684\u7EC4\uFF08\u4F8B\u5982\u4E50\u5B50\u7EC4\u7684 \u{1F41F} = \u865E\u4E66\u6B23\uFF09\u3002</li>
+        <li>\u81EA\u5B9A\u4E49\u9884\u8BBE\u662F<b>\u5FEB\u7167</b>\uFF0C\u6E90\u7EC4\u6539\u4E86\u4E0D\u4F1A\u81EA\u5DF1\u540C\u6B65\uFF1B\u8981\u66F4\u65B0\u70B9\u300C\u7528\u672C\u7EC4\u8BCD\u8868\u66F4\u65B0\u300D\u3002</li>
+      </ul>`
+  },
+  {
+    title: "\u6570\u636E\u4E0E\u62A5\u969C\uFF1A\u4E1C\u897F\u90FD\u5728\u4F60\u81EA\u5DF1\u673A\u5668\u4E0A",
+    anchor: "#diag-export",
+    body: `
+      <ul>
+        <li>\u5386\u53F2\u4E0A\u9650\u3001\u7D2F\u8BA1\u697C\u5C42\u3001\u8986\u76D6\u5C0F\u7EC4\u90FD\u5728\u4E0A\u9762\uFF1B<b>\u5BFC\u51FA JSON / HTML</b> \u81EA\u5DF1\u5E26\u8D70\uFF0C<b>\u5BFC\u5165</b>\u6362\u673A\u5668\u63A5\u7740\u7528\u3002</li>
+        <li>\u300C<b>\u7ACB\u5373\u5907\u4EFD</b>\u300D\u4F1A\u628A\u5386\u53F2\u5199\u5230\u4F60\u6307\u5B9A\u7684\u4E0B\u8F7D\u4F4D\u7F6E\uFF1B<b>\u5BFC\u51FA\u8BBE\u7F6E</b>\u4E0D\u542B Key\u3002</li>
+        <li>\u9047\u5230\u95EE\u9898\u62A5\u7ED9\u522B\u4EBA\u65F6\u70B9\u300C<b>\u5BFC\u51FA\u8BCA\u65AD\u5305</b>\u300D\uFF1A\u7248\u672C\u3001\u4F9B\u5E94\u5546\u578B\u53F7\u3001\u8BBE\u7F6E\u3001\u6700\u8FD1\u544A\u8B66 \u2014\u2014
+            <b>\u4E0D\u542B Key\u3001\u4E0D\u542B\u5E16\u5B50\u6807\u9898\u548C\u6B63\u6587</b>\uFF0C\u5BFC\u51FA\u524D\u53EF\u4EE5\u81EA\u5DF1\u6253\u5F00\u770B\u3002</li>
+        <li>\u4E0B\u9762\u8FD8\u6709\u5206\u6790\u65E5\u5FD7\uFF0C\u6392\u67E5\u5931\u8D25\u539F\u56E0\u65F6\u5148\u770B\u90A3\u91CC\u3002</li>
+      </ul>`
   }
-}
-async function hasSeenOnboarding() {
-  try {
-    const got = await chrome.storage.local.get(ONBOARDING_SEEN_KEY);
-    return typeof got[ONBOARDING_SEEN_KEY] === "number";
-  } catch {
-    return false;
+];
+var GROUP_TOUR = [
+  {
+    title: "\u8BBA\u575B\u9875\uFF08\u5C0F\u7EC4\u5217\u8868\uFF09\uFF1A\u6279\u91CF\u5206\u6790\u5165\u53E3",
+    anchor: '[data-action="toggle"]',
+    body: `
+      <ul>
+        <li>\u53F3\u4E0B\u89D2\u8FD9\u4E2A <b>\u{1F3B5} \u6279\u91CF\u5206\u6790</b> \u6309\u94AE\u53EA\u5728\u5C0F<b>\u7EC4\u5217\u8868\u9875</b>\u51FA\u73B0\uFF0C\u5E16\u5B50\u9875\u90A3\u8FB9\u662F\u300C\u{1F916} AI \u5206\u6790\u300D\u3002</li>
+        <li>\u70B9\u5F00\u9762\u677F\u540E\uFF0C<b>\u6B63\u6587\u533A\u5C31\u53D8\u6210\u6279\u91CF\u9762\u677F</b> \u2014\u2014 \u52FE\u5E16\u5B50\u3001\u8DD1\u3001\u770B\u8FDB\u5EA6\uFF0C\u90FD\u5728\u8FD9\u513F\u3002</li>
+        <li>\u53F3\u4E0A\u89D2\u7684 <b>\u2014</b> / <b>\u2715</b> \u53EA\u662F\u6536\u8D77\u9762\u677F\uFF0C<b>\u4E0D\u4F1A\u4E2D\u65AD\u6B63\u5728\u8DD1\u7684\u4EFB\u52A1</b>\u3002</li>
+      </ul>`
+  },
+  {
+    title: "\u6279\u91CF\u600E\u4E48\u8DD1",
+    anchor: '[data-role="body"]',
+    body: `
+      <ul>
+        <li>\u5148<b>\u52FE\u9009\u8981\u8DD1\u7684\u5E16\u5B50</b>\uFF08\u53EF\u4EE5\u5168\u9009\u5F53\u524D\u9875\uFF09\uFF0C\u518D\u70B9\u5F00\u59CB\uFF1B\u4EFB\u52A1\u6392\u961F\u8DD1\uFF0C<b>\u540C\u65F6\u53EA\u8DD1 1 \u4E2A</b> \u2014\u2014
+            \u5E76\u884C\u53EA\u4F1A\u4E92\u76F8 429\u3002</li>
+        <li>\u6BCF\u4E2A\u5E16\u5B50\u8DD1\u5B8C\u7ACB\u523B\u843D\u5E93\uFF0C<b>\u4E2D\u9014\u5173\u9762\u677F\u4E0D\u4E22</b>\uFF0C\u56DE\u6765\u8FD8\u662F\u90A3\u4E2A\u8FDB\u5EA6\u3002</li>
+        <li>\u6709\u5931\u8D25\u7684\u70B9\u300C<b>\u91CD\u8BD5\u5931\u8D25</b>\u300D\u53EA\u8865\u8DD1\u5931\u8D25\u7684\u90A3\u51E0\u4E2A\uFF0C\u4E0D\u91CD\u8DD1\u5DF2\u5B8C\u6210\u7684\u3002</li>
+        <li>\u7528\u514D\u8D39\u9884\u8BBE\u65F6<b>\u522B\u5F00\u6279\u91CF</b>\uFF1A\u4E00\u6B21\u5341\u51E0\u5E16\u5FC5\u7136\u649E\u9650\u6D41\u3002</li>
+      </ul>`
+  },
+  {
+    title: "\u6807\u9898\u680F\u8FD9\u6392\u6309\u94AE\u90FD\u5E72\u4EC0\u4E48",
+    anchor: ".da-head-actions",
+    body: `
+      <ul>
+        <li><b>\u{1F4DC} \u5386\u53F2</b>\uFF1A\u8DD1\u8FC7\u7684\u5E16\u90FD\u5728\u8FD9\uFF0C\u652F\u6301\u62FC\u97F3\u7F29\u5199\u641C\u7D22\u3001\u5BFC\u51FA/\u5BFC\u5165\u3001\u5220\u9664\u4E0E\u64A4\u9500\u3002</li>
+        <li><b>\u{1F4D6} \u8BCD\u5178</b>\uFF1A\u672C\u7EC4\u9ED1\u8BDD\u8868\uFF0C\u53EF\u4EE5\u9010\u6761\u589E\u5220\u6539\uFF0C\u4E5F\u80FD\u628A\u8BED\u6599\u5BFC\u51FA\u53BB\u5EFA\u8BCD\u3002</li>
+        <li><b>\u{1F4E4}</b>\uFF1A\u5BFC\u51FA\u672C\u7EC4\u8BED\u6599\uFF08JSON\uFF09\uFF0C\u7528\u6765\u5EFA\u8BCD\u5178\u3002</li>
+        <li><b>\u{1F4C5}</b>\uFF1A\u7EC4\u5185\u8FD1\u671F\u6C47\u603B\uFF08<b>\u53EA\u6C47\u603B\u5DF2\u6709\u5206\u6790\uFF0C\u4E0D\u8C03\u7528\u6A21\u578B</b>\uFF0C\u6240\u4EE5\u4E0D\u82B1\u94B1\uFF09\u3002</li>
+        <li><b>\u{1F4A4}</b> \u601D\u8003\u6863\u4F4D \xB7 <b>\u{1F319}</b> \u6DF1\u6D45\u8272 \xB7 <b>\u2014</b> \u6700\u5C0F\u5316 \xB7 <b>\u2715</b> \u5173\u95ED\u3002</li>
+      </ul>`
+  },
+  {
+    title: "\u7EC4\u5185\u6C47\u603B\uFF1A\u4E0D\u82B1\u94B1\u770B\u5168\u7EC4\u52A8\u6001",
+    anchor: '[data-action="digest"]',
+    body: `
+      <ul>
+        <li>\u9009\u65F6\u95F4\u7A97\uFF087 / 30 / 90 \u5929\uFF09\u548C\u5E16\u6570\u4E0A\u9650\uFF0810 / 20 / 50\uFF09\uFF0C\u770B\u8FD9\u6BB5\u65F6\u95F4\u91CC\u54EA\u4E9B\u8BDD\u9898\u53CD\u590D\u51FA\u73B0\u3002</li>
+        <li>\u5B83<b>\u4E0D\u8C03\u7528\u6A21\u578B</b>\uFF1A\u53EA\u7EDF\u8BA1\u4F60\u5DF2\u7ECF\u5206\u6790\u8FC7\u7684\u7ED3\u679C\uFF0C\u6240\u4EE5\u968F\u4FBF\u70B9\u3002</li>
+        <li>\u5982\u679C\u63D0\u793A\u8986\u76D6\u4E0D\u8DB3\uFF0C\u8BF4\u660E\u4F60\u5728\u90A3\u4E2A\u65F6\u95F4\u7A97\u91CC\u5206\u6790\u5F97\u592A\u5C11\uFF0C\u5148\u8DD1\u51E0\u5E16\u518D\u770B\u3002</li>
+      </ul>`
+  },
+  {
+    title: "\u9762\u677F\u600E\u4E48\u6446\uFF1A\u4F4D\u7F6E\u548C\u5927\u5C0F\u662F\u8BB0\u7740\u7684",
+    anchor: ".da-head",
+    body: `
+      <ul>
+        <li>\u6309\u4F4F<b>\u6807\u9898\u680F</b>\u62D6\u5230\u522B\u5904\uFF1B\u53F3\u4E0B\u89D2\u90A3\u6761<b>\u659C\u7EB9</b>\u62D6\u62FD\u6539\u5927\u5C0F\uFF08\u6700\u5C0F 320\xD7220\uFF09\u3002</li>
+        <li><b>\u53CC\u51FB\u6807\u9898\u680F</b>\u590D\u4F4D\u5230\u53F3\u4E0B\u89D2\u5E76\u6E05\u6389\u8BB0\u5FC6\u3002</li>
+        <li>\u5C3A\u5BF8\u548C\u4F4D\u7F6E<b>\u5168\u7AD9\u5171\u4EAB</b>\uFF1A\u5728\u5E16\u5B50\u9875\u8C03\u597D\u7684\uFF0C\u56DE\u5230\u5217\u8868\u9875\u8FD8\u662F\u8FD9\u4E2A\u5927\u5C0F\u3002</li>
+        <li>\u624B\u673A\u4E0A\u4E0D\u7528\u8C03\uFF1A\u9762\u677F\u662F\u6574\u5C4F\u62BD\u5C49\uFF0C<b>\u4ECE\u9876\u90E8\u6293\u624B\u5F80\u4E0B\u6ED1</b>\u6536\u8D77\uFF0C\u6807\u9898\u884C\u53F3\u7AEF\u8FD8\u6709\u5E38\u9A7B \u2715\u3002</li>
+      </ul>`
   }
+];
+var TOPIC_TOUR = [
+  {
+    title: "\u697C\u5185\u9875\uFF08\u5E16\u5B50\uFF09\uFF1A\u4ECE\u8FD9\u91CC\u5F00\u59CB\u5206\u6790",
+    anchor: '[data-action="toggle"]',
+    body: `
+      <ul>
+        <li>\u53F3\u4E0B\u89D2 <b>\u{1F916} AI \u5206\u6790</b>\uFF0C\u6216\u8005 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>\uFF08Mac \u7528 \u2318\uFF09\u3002</li>
+        <li>\u70B9\u5F00\u9762\u677F\u4F1A\u5148\u67E5\u8FD9\u5E16<b>\u6709\u6CA1\u6709\u5206\u6790\u8FC7</b> \u2014\u2014 \u5206\u6790\u8FC7\u5C31\u63D0\u793A\u300C\u589E\u91CF\u5206\u6790\u300D\uFF0C\u53EA\u628A\u65B0\u697C\u5C42\u9001\u8FDB\u6A21\u578B\u3002</li>
+        <li>\u7B2C\u4E00\u6B21\u8BD5\u624B\u5EFA\u8BAE\u6311 <b>100 \u5C42\u4EE5\u5185</b>\u7684\u5C0F\u5E16\uFF1A\u4FBF\u5B9C\u3001\u5FEB\uFF0C\u80FD\u7ACB\u523B\u770B\u51FA\u5B83\u9760\u4E0D\u9760\u8C31\u3002</li>
+      </ul>`
+  },
+  {
+    title: "\u8DD1\u8D77\u6765\u4E4B\u540E\uFF1A\u8FDB\u5EA6\u3001\u6682\u505C\u3001\u522B\u6015\u5173\u7A97",
+    anchor: '[data-role="body"]',
+    body: `
+      <ul>
+        <li>\u5F00\u8DD1\u524D\u4F1A\u5148\u62A5\u4E00\u884C<b>\u9884\u4F30</b>\uFF1A\u51E0\u6BB5\u3001\u8F93\u5165\u8F93\u51FA token\u3001\u5927\u6982\u591A\u5C11\u94B1\u3002</li>
+        <li>\u957F\u697C\u4F1A\u5207\u6210\u591A\u6BB5\u5E76\u53D1\u8DD1\uFF0C\u5408\u5E76\u9636\u6BB5\u80FD\u770B\u5230\u300C\u5408\u5E76\u4E2D\u2026\u5DF2\u751F\u6210 N \u5B57\u300D\u7684\u5FC3\u8DF3\u3002</li>
+        <li><b>\u6682\u505C / \u7EE7\u7EED / \u53D6\u6D88</b>\u90FD\u5728\u9762\u677F\u91CC\uFF1B<b>\u5173\u6389\u9762\u677F\u4E0D\u4F1A\u4E2D\u65AD\u4EFB\u52A1</b>\uFF0C\u4EFB\u52A1\u5728\u540E\u53F0\u7EE7\u7EED\u3002</li>
+        <li>\u88AB\u6D4F\u89C8\u5668\u56DE\u6536\uFF08Service Worker \u4F11\u7720\uFF09\u7684\u4EFB\u52A1\u4F1A\u6807\u6210\u300C\u5DF2\u4E2D\u65AD\u300D\uFF0C\u70B9<b>\u91CD\u8BD5</b>\u63A5\u7740\u8DD1\uFF0C\u5386\u53F2\u4E0D\u4F1A\u4E22\u3002</li>
+      </ul>`
+  },
+  {
+    title: "\u7ED3\u679C\u600E\u4E48\u8BFB",
+    body: `
+      <ul>
+        <li>\u9876\u90E8\u662F<b>\u4E00\u53E5\u8BDD\u603B\u7ED3</b>\u548C<b>\u8BDD\u9898\u5217\u8868</b>\uFF1A\u6BCF\u4E2A\u8BDD\u9898\u5E26\u70ED\u5EA6\u3001\u60C5\u7EEA\u503E\u5411\u548C\u5F15\u7528\u697C\u5C42\u53F7\u3002</li>
+        <li><b>\u70ED\u8BC4</b>\u662F\u503C\u5F97\u5355\u770B\u7684\u697C\u5C42\uFF0C<b>\u9AD8\u4EAE</b>\u662F\u91D1\u53E5\uFF08\u5F15\u6587\u5FC5\u987B\u548C\u539F\u6587\u5BF9\u5F97\u4E0A\uFF0C\u5BF9\u4E0D\u4E0A\u4F1A\u88AB\u4E22\u6389\u5E76\u8BB0\u4E00\u6761\u544A\u8B66\uFF09\u3002</li>
+        <li>\u4E8B\u4EF6\u697C\u4F1A\u591A\u4E00\u5757<b>\u7ACB\u573A/\u4E89\u8BAE\u5206\u5E03</b>\uFF08\u6B63\u53CD\u65B9\u6BD4\u4F8B + \u89C2\u70B9\u805A\u7C7B\uFF09\uFF1B\u95F2\u804A\u697C\u4E0D\u751F\u6210\u3002</li>
+        <li>\u5E95\u90E8\u300C<b>\u6CE8\u610F\u4E8B\u9879</b>\u300D\u5199\u7684\u662F\u8FD9\u6B21\u5206\u6790\u7684\u5C40\u9650\uFF0C\u522B\u8DF3\u8FC7\u5B83\u3002</li>
+      </ul>`
+  },
+  {
+    title: "\u770B\u5230\u5F15\u7528\u60F3\u6838\u5BF9\uFF1A\u70B9\u697C\u5C42\u53F7\u770B\u539F\u6587",
+    body: `
+      <ul>
+        <li>\u70B9\u6B63\u6587\u91CC\u7684 <b>#123</b> \u8FD9\u7C7B\u697C\u5C42\u53F7\uFF0C\u76F4\u63A5\u5F39\u51FA\u90A3\u4E00\u5C42\u7684\u539F\u6587\uFF0C<b>\u4E0D\u7528\u79BB\u5F00\u5F53\u524D\u9875</b>\u3002</li>
+        <li>\u5F39\u5C42\u8D34\u7740\u9762\u677F\u5F39\u51FA\uFF08\u5DE6\u4FA7\u6709\u7A7A\u95F4\u5C31\u653E\u5DE6\u8FB9\uFF0C\u6CA1\u6709\u5C31\u76D6\u5728\u9762\u677F\u5185\u90E8\u5E76\u538B\u6697\uFF09\uFF1B\u624B\u673A\u4E0A\u6574\u5C4F\u94FA\u6EE1\u3002</li>
+        <li><b>Esc</b> \u6216\u70B9\u7A7A\u767D\u5904\u5173\u95ED\uFF0C\u5173\u6389\u8FD8\u662F\u56DE\u5230\u4F60\u521A\u624D\u7684\u4F4D\u7F6E\u3002</li>
+      </ul>`
+  },
+  {
+    title: "\u8FFD\u95EE\uFF1A\u5B83\u56DE\u7B54\u67D0\u4E2A\u5177\u4F53\u95EE\u9898",
+    body: `
+      <ul>
+        <li>\u7ED3\u679C\u5E95\u90E8\u7684 <b>\u300C\u6709\u7591\u95EE\uFF1F\u6765\u95EE\u6211\uFF01\u300D</b> \u662F\u5E38\u9A7B\u6761\uFF0C\u968F\u6EDA\u52A8\u4E00\u76F4\u5728\u3002</li>
+        <li>\u8FFD\u95EE<b>\u4E0D\u4F1A\u91CD\u8DD1\u5168\u91CF\u5206\u6790</b>\uFF1A\u53EA\u6311\u76F8\u5173\u697C\u5C42\u9001\u8FDB\u6A21\u578B\uFF0C\u6240\u4EE5\u4FBF\u5B9C\u5F88\u591A\u3002</li>
+        <li>\u95EE\u8FC7\u7684\u95EE\u9898\u4F1A\u5B58\u5728\u8FD9\u6761\u5386\u53F2\u91CC\uFF08\u6700\u591A 20 \u6761\uFF09\uFF0C\u4E0B\u6B21\u6253\u5F00\u8FD8\u5728\u3002</li>
+        <li>\u8BBE\u7F6E\u91CC\u5173\u6389\u8FFD\u95EE\u540E\uFF0C\u8FD9\u91CC\u6574\u5757\u90FD\u4E0D\u51FA\u73B0\uFF0C\u4E5F\u4E0D\u4F1A\u6709\u4EFB\u4F55\u989D\u5916\u8C03\u7528\u3002</li>
+      </ul>`
+  },
+  {
+    title: "\u7ED3\u679C\u8FD8\u80FD\u600E\u4E48\u7528",
+    body: `
+      <ul>
+        <li><b>\u91CD\u65B0\u5206\u6790</b>\uFF1A\u60F3\u6362\u6A21\u578B\u518D\u8DD1\u4E00\u904D\u3002</li>
+        <li><b>\u590D\u5236\u7ED3\u8BBA\u6587\u672C</b> / <b>\u590D\u5236 Markdown</b>\uFF1A\u540E\u8005\u5E26\u6807\u9898\u3001\u8BDD\u9898\u548C\u5F15\u7528\u697C\u5C42\uFF0C\u9002\u5408\u53D1\u7FA4\u6216\u8D34\u8FDB\u7B14\u8BB0\u3002</li>
+        <li><b>\u270F\uFE0F \u7F16\u8F91</b>\uFF1A\u6539\u603B\u7ED3\u6216\u5907\u6CE8\uFF08AI \u53EF\u80FD\u5199\u6B6A\uFF09\uFF0C\u6539\u9519\u4E86\u6709<b>\u64A4\u9500</b>\u3002</li>
+        <li><b>\u{1F5BC}\uFE0F \u5206\u4EAB\u56FE</b>\uFF1A\u751F\u6210\u4E00\u5F20 1080 \u5BBD\u7684\u5361\u7247 PNG\u3002</li>
+        <li>\u6807\u9898\u680F <b>\u{1F4DC} \u5386\u53F2</b> / <b>\u{1F4D6} \u8BCD\u5178</b> \u8DDF\u8BBA\u575B\u9875\u662F\u540C\u4E00\u5957\u3002</li>
+      </ul>`
+  }
+];
+var TOUR_CATALOG = [
+  {
+    scope: "options",
+    title: "\u8BBE\u7F6E\u9875",
+    desc: "\u4F9B\u5E94\u5546\u4E0E Key\u3001\u9884\u7B97\u4E0E\u4E0A\u9650\u3001\u8D28\u91CF\u4E0E\u901F\u5EA6\u3001\u9690\u79C1\u5F00\u5173\u3001\u4EE3\u53F7\u8BCD\u5178\u3001\u5BFC\u51FA\u4E0E\u62A5\u969C",
+    steps: OPTIONS_TOUR
+  },
+  {
+    scope: "group",
+    title: "\u8BBA\u575B\u9875\uFF08\u5C0F\u7EC4\u5217\u8868\uFF09",
+    desc: "\u6279\u91CF\u5206\u6790\u3001\u7EC4\u5185\u6C47\u603B\u3001\u5BFC\u51FA\u8BED\u6599\u3001\u6807\u9898\u680F\u90A3\u6392\u6309\u94AE\u3001\u9762\u677F\u4F4D\u7F6E\u4E0E\u5927\u5C0F",
+    steps: GROUP_TOUR
+  },
+  {
+    scope: "topic",
+    title: "\u697C\u5185\u9875\uFF08\u5E16\u5B50\uFF09",
+    desc: "\u5F00\u59CB\u4E0E\u589E\u91CF\u5206\u6790\u3001\u8FDB\u5EA6\u4E0E\u6682\u505C\u3001\u7ED3\u679C\u600E\u4E48\u8BFB\u3001\u70B9\u697C\u5C42\u53F7\u770B\u539F\u6587\u3001\u8FFD\u95EE\u4E0E\u5BFC\u51FA",
+    steps: TOPIC_TOUR
+  }
+];
+function tourFor(scope) {
+  if (scope === "options") return OPTIONS_TOUR;
+  if (scope === "group") return GROUP_TOUR;
+  return TOPIC_TOUR;
 }
 
 // src/pages/options.ts
@@ -1562,39 +1872,61 @@ async function deleteSavedTarget(id) {
     toast(`\u5220\u9664\u5931\u8D25\uFF1A${err instanceof Error ? err.message : String(err)}`);
   }
 }
-function renderOnboardBanner() {
-  const slot = document.getElementById("onboard-banner");
+function renderTutorialHub() {
+  const slot = document.getElementById("tutorial-hub");
   if (!slot) return;
   slot.innerHTML = `
-    <div class="ob-banner">
-      <span class="ob-banner-ico">\u{1F680}</span>
-      <span class="ob-banner-text">
-        <b>\u4E09\u5206\u949F\u4E0A\u624B</b>
-        <span class="ob-banner-sub"> \xB7 \u6CA1\u914D\u8FC7 AI \u7684\u8BDD\uFF0C\u5148\u770B\u8FD9\u4E2A\u518D\u5F80\u4E0B\u7FFB</span>
-      </span>
-      <button id="ob-open">\u770B\u4E00\u904D</button>
+    <div class="tour-hub">
+      <div class="tour-hub-head">
+        <strong>\u{1F4D6} \u6559\u7A0B</strong>
+        <span class="hint">\u4E09\u5957\u5206\u5F00\u8BB2\uFF0C\u5404\u5728\u5404\u7684\u9875\u9762\u81EA\u52A8\u51FA\u73B0\u4E00\u6B21 \xB7 \u770B\u8FC7\u4E5F\u80FD\u5728\u8FD9\u91CD\u770B</span>
+      </div>
+      ${TOUR_CATALOG.map(
+    (t) => `
+        <button class="tour-row" data-tour-scope="${t.scope}">
+          <span class="tour-row-main">
+            <span class="tour-row-title">${escapeHtml(t.title)}</span>
+            <span class="tour-row-desc">${escapeHtml(t.desc)}</span>
+          </span>
+          <span class="tour-row-btn">\u91CD\u770B</span>
+        </button>`
+  ).join("")}
     </div>`;
-  document.getElementById("ob-open")?.addEventListener("click", () => openWizard());
+  slot.querySelectorAll("[data-tour-scope]").forEach((row) => {
+    row.addEventListener("click", () => {
+      const scope = row.dataset["tourScope"];
+      if (scope === "options" || scope === "group" || scope === "topic") openScopeTour(scope);
+    });
+  });
 }
-function openWizard() {
+function onFreePreset() {
   const config = state.config;
-  openOnboarding({
-    // 已经换了自己 Key 的人不该再看到"你在用免费预设"这段话
-    freePresetActive: Boolean(config && activeTargetId(config) === FREE_PRESET.targetId),
-    onPickProvider: () => {
-      const list = document.getElementById("pv-list");
-      list?.scrollIntoView({ behavior: "smooth", block: "center" });
-      document.getElementById("pv-search")?.focus();
-    },
+  return Boolean(config && activeTargetId(config) === FREE_PRESET.targetId);
+}
+function openScopeTour(scope) {
+  const steps = tourFor(scope).map((step) => {
+    if (scope === "options" && step.title.includes("\u586B Key") && onFreePreset()) {
+      return { ...step, body: FREE_PRESET_NOTE + step.body };
+    }
+    if (scope !== "options") return { ...step, anchor: void 0 };
+    return step;
+  });
+  const tip = scope === "options" ? "" : `<div class="tour-tip">\u8FD9\u4E00\u5957\u8BB2\u7684\u662F<b>${scope === "group" ? "\u8BBA\u575B\u9875\uFF08\u5C0F\u7EC4\u5217\u8868\uFF09" : "\u697C\u5185\u9875\uFF08\u5E16\u5B50\uFF09"}</b>\u4E0A\u7684\u64CD\u4F5C\u3002\u4E0B\u9762\u53EA\u662F\u8BF4\u660E\uFF0C\u8981\u52A8\u624B\u8BF7\u56DE\u5230\u90A3\u4E2A\u9875\u9762\uFF0C\u53F3\u4E0B\u89D2\u4F1A\u6709\u5BF9\u5E94\u6309\u94AE\u3002</div>`;
+  if (tip) steps[0] = { ...steps[0], body: tip + steps[0].body };
+  openTour({
+    scope,
+    steps,
+    mount: document.body,
+    queryRoot: document,
+    dark: document.body.classList.contains("dark"),
     onClose: () => {
-      void markOnboardingSeen();
+      void markTourSeen(scope);
     }
   });
 }
-async function maybeAutoOpenOnboarding() {
-  const forced = location.hash === "#onboarding";
-  if (!forced && await hasSeenOnboarding()) return;
-  openWizard();
+async function maybeAutoOpenTutorial() {
+  if (location.hash !== "#tutorial" && await hasSeenTour("options")) return;
+  openScopeTour("options");
 }
 function renderFreePresetBanner() {
   const box = document.getElementById("free-preset-banner");
@@ -2539,8 +2871,8 @@ async function init() {
   void refreshDataCount();
   void renderStatus();
   renderFreePresetBanner();
-  renderOnboardBanner();
-  void maybeAutoOpenOnboarding();
+  renderTutorialHub();
+  void maybeAutoOpenTutorial();
   bindDiagnostics();
   bindLexGroups();
   bindLexPresets();
