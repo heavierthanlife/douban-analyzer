@@ -1555,7 +1555,11 @@ var DEFAULT_SETTINGS = {
   segmentSize: "auto",
   stanceClustering: true,
   followupMaxFloors: 30,
-  followupEnabled: true
+  followupEnabled: true,
+  // 0 = 不限：新手最怕的是"点一下不知道扣多少"，不是"被拦住"，所以默认不拦，只报数
+  maxSpendCny: 0,
+  priceInputPerM: null,
+  priceOutputPerM: null
 };
 var DEFAULT_CONFIG = {
   schemaVersion: 2,
@@ -3187,9 +3191,9 @@ function segmentComments(comments, segmentBudget, maxCharsPerComment = MAX_COMME
   const segments = [];
   let current = [];
   let currentTokens = 0;
-  const costOf = (c) => estimateTokens(formatCommentLine(c, maxCharsPerComment)) + 4;
+  const costOf2 = (c) => estimateTokens(formatCommentLine(c, maxCharsPerComment)) + 4;
   for (const comment of comments) {
-    const cost = costOf(comment);
+    const cost = costOf2(comment);
     if (current.length > 0 && currentTokens + cost > budget) {
       segments.push({ index: segments.length, comments: current, tokens: currentTokens });
       current = [];
@@ -3206,6 +3210,83 @@ function segmentComments(comments, segmentBudget, maxCharsPerComment = MAX_COMME
     throw new Error(`\u5206\u6BB5\u8986\u76D6\u4E0D\u5B8C\u6574\uFF1A${covered} != ${comments.length}`);
   }
   return segments;
+}
+
+// src/shared/cost.ts
+var FREE_PRICE = { input: 0, output: 0 };
+var REFERENCE_PRICES = {
+  deepseek: { input: 2, output: 8 },
+  zhipu: { input: 4, output: 16 },
+  dashscope: { input: 0.8, output: 2 },
+  moonshot: { input: 4, output: 16 },
+  volcengine: { input: 0.8, output: 2 },
+  qianfan: { input: 0.8, output: 2 },
+  hunyuan: { input: 0.8, output: 2 },
+  minimax: { input: 1, output: 8 },
+  "minimax-cn": { input: 1, output: 8 },
+  siliconflow: { input: 1, output: 4 },
+  openai: { input: 18, output: 72 },
+  xai: { input: 15, output: 60 },
+  "gemini-openai": { input: 7, output: 30 }
+};
+var LOCAL_PROVIDERS = /* @__PURE__ */ new Set(["ollama", "lmstudio"]);
+var LOCAL_URL = /(?:^|\/\/)(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|\/|$)/;
+function isLocalProvider(providerId, baseUrl) {
+  if (LOCAL_PROVIDERS.has(providerId)) return true;
+  const candidates = [baseUrl ?? ""];
+  if (providerId.startsWith("custom:")) candidates.push(providerId.slice("custom:".length));
+  return candidates.some((u) => LOCAL_URL.test(u.toLowerCase()));
+}
+function resolvePrice(providerId, override, baseUrl) {
+  if (isLocalProvider(providerId, baseUrl)) return FREE_PRICE;
+  const inp = override?.input;
+  const out = override?.output;
+  if (typeof inp === "number" && typeof out === "number" && inp >= 0 && out >= 0) {
+    return { input: inp, output: out };
+  }
+  return REFERENCE_PRICES[providerId] ?? null;
+}
+function costOf(promptTokens, completionTokens, price) {
+  const p = Math.max(0, promptTokens);
+  const c = Math.max(0, completionTokens);
+  return p / 1e6 * price.input + c / 1e6 * price.output;
+}
+function formatCny(value) {
+  if (!Number.isFinite(value) || value < 0) return "\u2014";
+  if (value === 0) return "\xA50";
+  if (value < 0.01) return "\u4E0D\u5230 \xA50.01";
+  if (value < 1) return `\xA5${value.toFixed(3)}`;
+  if (value < 100) return `\xA5${value.toFixed(2)}`;
+  return `\xA5${Math.round(value)}`;
+}
+function formatTokens(n) {
+  if (!Number.isFinite(n) || n < 0) return "\u2014";
+  if (n < 1e3) return String(Math.round(n));
+  if (n < 1e6) return `${(n / 1e3).toFixed(n < 1e4 ? 1 : 0)}k`;
+  return `${(n / 1e6).toFixed(1)}M`;
+}
+function estimatePlan(segmentTextTokens, segmentCount, budget, price, perSegmentOverhead = 900) {
+  const mapInput = segmentTextTokens.reduce((n, t) => n + t, 0) + segmentCount * perSegmentOverhead;
+  const mapOutput = Math.round(budget.maxOutputTokens * 0.55 * segmentCount);
+  const reduceInput = mapOutput + perSegmentOverhead * 2;
+  const reduceOutput = budget.maxOutputTokens;
+  const promptTokens = mapInput + reduceInput;
+  const completionTokens = mapOutput + reduceOutput;
+  return {
+    segments: segmentCount,
+    promptTokens,
+    completionTokens,
+    cny: price ? costOf(promptTokens, completionTokens, price) : null
+  };
+}
+function describeEstimate(est, limitCny) {
+  const base = `${est.segments} \u6BB5 \xB7 \u9884\u8BA1\u8F93\u5165 ~${formatTokens(est.promptTokens)} / \u8F93\u51FA ~${formatTokens(est.completionTokens)} token`;
+  const money = est.cny === null ? "" : ` \u2248 ${formatCny(est.cny)}`;
+  const cap = est.cny !== null && typeof limitCny === "number" && limitCny > 0 ? `\uFF08\u5355\u6B21\u4E0A\u9650 ${formatCny(limitCny)}\uFF09` : "";
+  return base + money + cap;
+}
+function spendLimitMessage(spent, next, limitCny, calls) {
+  return `\u5DF2\u5230\u5355\u6B21\u9884\u7B97\u4E0A\u9650 ${formatCny(limitCny)}\uFF1A\u5DF2\u82B1 ${formatCny(spent)}\uFF0C\u4E0B\u4E00\u6B21\u8C03\u7528\u8FD8\u8981\u7EA6 ${formatCny(next)}\uFF0C\u6240\u4EE5\u505C\u5728 ${calls} \u6B21\u8C03\u7528\u3002\u7ED3\u679C\u5DF2\u6309\u5DF2\u5B8C\u6210\u7684\u90E8\u5206\u4FDD\u5B58\uFF1B\u60F3\u8DD1\u5B8C\u6574\u697C\u8BF7\u8C03\u9AD8\u300C\u5355\u6B21\u9884\u7B97\u4E0A\u9650\u300D\u6216\u6362\u4E2A\u4FBF\u5B9C\u7684\u6A21\u578B\u3002`;
 }
 
 // src/shared/json-contract.ts
@@ -3613,21 +3694,41 @@ async function runAnalysis(opts) {
   const warnings = [];
   let calls = 0;
   const tokens = { prompt: 0, completion: 0 };
+  const spend = opts.spend;
+  let spentCny = 0;
+  const guardSpend = (messages, maxTokens) => {
+    if (!spend) return;
+    const promptTokens = messages.reduce((n, m) => n + estimateTokens(m.content), 0) + 24;
+    const next = costOf(promptTokens, Math.round(maxTokens * 0.55), spend.price);
+    const limit = spend.limitCny ?? 0;
+    if (limit > 0 && spentCny + next > limit) {
+      throw new Error(spendLimitMessage(spentCny, next, limit, calls));
+    }
+  };
+  const accountSpend = (resp, messages, maxTokens) => {
+    if (!spend) return;
+    const promptTokens = resp.usage?.promptTokens ?? messages.reduce((n, m) => n + estimateTokens(m.content), 0) + 24;
+    const completionTokens = resp.usage?.completionTokens ?? Math.round(maxTokens * 0.55);
+    spentCny += costOf(promptTokens, completionTokens, spend.price);
+  };
   const emit = (e) => onProgress?.(e);
   const ensureNotAborted = () => {
     if (signal?.aborted) throw new Error("\u5DF2\u53D6\u6D88");
   };
   const callModel = async (messages, temperature, maxTokens, label, thinking, jsonMode = false) => {
     ensureNotAborted();
+    guardSpend(messages, maxTokens);
     const resp = await chat({ messages, temperature, maxTokens, label, thinking, jsonMode, signal: opts.signal });
     calls += 1;
     if (resp.usage?.promptTokens) tokens.prompt += resp.usage.promptTokens;
     if (resp.usage?.completionTokens) tokens.completion += resp.usage.completionTokens;
+    accountSpend(resp, messages, maxTokens);
     return resp;
   };
   const runChatStream = async (messages, temperature, maxTokens, label, thinking) => {
     ensureNotAborted();
     let streamed = 0;
+    guardSpend(messages, maxTokens);
     const resp = await chat({
       messages,
       temperature,
@@ -3647,6 +3748,7 @@ async function runAnalysis(opts) {
     calls += 1;
     if (resp.usage?.promptTokens) tokens.prompt += resp.usage.promptTokens;
     if (resp.usage?.completionTokens) tokens.completion += resp.usage.completionTokens;
+    accountSpend(resp, messages, maxTokens);
     return resp.text;
   };
   const runChat = async (messages, temperature, maxTokens, label, thinking) => (await callModel(messages, temperature, maxTokens, label, thinking)).text;
@@ -3798,6 +3900,11 @@ async function runAnalysis(opts) {
   const idSet = new Set(comments.map((c) => c.id));
   const target = plan.target;
   const segments = segmentComments(target, budget.segmentBudget);
+  if (spend) {
+    const perSegmentText = segments.map((seg) => seg.comments.reduce((n, c) => n + estimateTokens(c.text), 0));
+    const est = estimatePlan(perSegmentText, segments.length, budget, spend.price);
+    emit({ stage: "map", message: describeEstimate(est, spend.limitCny), percent: 52 });
+  }
   const COMPACT_HINT = "\n\n\u3010\u8F93\u51FA\u8981\u6C42\u3011\u8FD9\u6B21\u8BF7\u7CBE\u7B80\uFF1Atopics \u6700\u591A 6 \u6761\uFF0C\u6BCF\u6761 description \u2264 40 \u5B57\uFF1BhotComments/highlights \u5404\u6700\u591A 3 \u6761\uFF1B\u603B\u8F93\u51FA\u4E0D\u8D85\u8FC7 1200 \u5B57\u3002\u5FC5\u987B\u662F\u4E00\u4E2A\u5B8C\u6574\u3001\u53EF\u88AB JSON.parse \u89E3\u6790\u7684 JSON \u5BF9\u8C61\uFF0C\u4E0D\u8981 Markdown \u4EE3\u7801\u5757\u3002";
   const unwrapShape = (value, isDigest) => {
     const looksRight = (v) => {
@@ -4092,6 +4199,7 @@ async function runAnalysis(opts) {
     idSet,
     calls,
     tokens,
+    ...spend ? { costCny: spentCny } : {},
     mode: decision,
     incremental: { isIncremental: plan.isIncremental, added: plan.added, note: plan.note },
     total: comments.length,
@@ -4796,6 +4904,12 @@ async function analyzeOne(opts) {
   const llmFetchImpl = fetchImpl ?? ((url, init) => fetch(url, init));
   const client = new DoubanClient({ fetchImpl: doubanFetchImpl });
   const settings = config.analysis;
+  const price = resolvePrice(
+    preset2.id,
+    { input: settings.priceInputPerM ?? null, output: settings.priceOutputPerM ?? null },
+    preset2.baseUrl
+  );
+  const limitCny = Number(settings.maxSpendCny) > 0 ? Number(settings.maxSpendCny) : 0;
   const output = await runAnalysis({
     topicId: opts.topicId,
     url: opts.url,
@@ -4806,6 +4920,7 @@ async function analyzeOne(opts) {
     previous,
     signal,
     onProgress,
+    ...price ? { spend: { price, limitCny } } : {},
     lexiconLoader: async (groupId, groupName) => {
       if (!groupId) return null;
       const current = await lexiconStore2.get(groupId) ?? emptyLexicon(groupId, groupName || "");
@@ -4849,6 +4964,7 @@ async function analyzeOne(opts) {
     topLiked: output.topLiked,
     calls: output.calls,
     tokens: output.tokens,
+    ...output.costCny !== void 0 ? { costCny: output.costCny } : {},
     warnings: output.warnings,
     citations: output.citations,
     provider: { id: preset2.id, model, label: resolveProviderLabel(config, preset2) }
@@ -6884,6 +7000,7 @@ function toPayload(result, url) {
     warnings: result.warnings,
     calls: result.calls,
     tokens: result.tokens,
+    ...result.history.costCny !== void 0 ? { costCny: result.history.costCny } : {},
     analyzedAt: result.history.analyzedAt,
     postDate: result.topic.createTime,
     provider: result.history.provider
@@ -7378,6 +7495,12 @@ async function handleMessage(msg) {
       return { ok: true, removed };
     }
     // ── 备份 ──
+    case "options:open": {
+      const hash = typeof msg.hash === "string" && /^[a-z-]+$/.test(msg.hash) ? msg.hash : "";
+      const url = chrome.runtime.getURL(`options.html${hash ? `#${hash}` : ""}`);
+      await chrome.tabs.create({ url });
+      return { ok: true };
+    }
     case "backup:now": {
       const res = await maybeAutoBackup({
         history,

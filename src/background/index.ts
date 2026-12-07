@@ -776,6 +776,7 @@ function toPayload(result: RunnerResult, url: string): Record<string, unknown> {
     warnings: result.warnings,
     calls: result.calls,
     tokens: result.tokens,
+    ...(result.history.costCny !== undefined ? { costCny: result.history.costCny } : {}),
     analyzedAt: result.history.analyzedAt,
     postDate: result.topic.createTime,
     provider: result.history.provider,
@@ -999,6 +1000,7 @@ type Message =
   | { type: 'logs:list'; query?: string; level?: LogLevel | 'all'; limit?: number }
   | { type: 'logs:clear' }
   | { type: 'backup:now' }
+  | { type: 'options:open'; hash?: string }
   | { type: 'providers:info' }
   | { type: 'topic:group'; topicId: string }
   | { type: 'lexicon:list' }
@@ -1441,6 +1443,13 @@ async function handleMessage(msg: Message): Promise<unknown> {
       return { ok: true, removed };
     }
     // ── 备份 ──
+    case 'options:open': {
+      // 用 tabs.create 而不是 openOptionsPage：后者没法带 #onboarding，引导就只能靠自动弹
+      const hash = typeof msg.hash === 'string' && /^[a-z-]+$/.test(msg.hash) ? msg.hash : '';
+      const url = chrome.runtime.getURL(`options.html${hash ? `#${hash}` : ''}`);
+      await chrome.tabs.create({ url });
+      return { ok: true };
+    }
     case 'backup:now': {
       const res = await maybeAutoBackup({
         history,

@@ -833,3 +833,58 @@ describe('立场分布与观点聚类', () => {
     expect(out.result.mode).toBe('chat');
   });
 });
+
+describe('花钱上限与花费回报', () => {
+  const base = {
+    topicId: fixture.topic.id,
+    url: 'https://www.douban.com/group/topic/1/',
+    client: fakeClient(SMALL),
+    settings: { ...DEFAULT_SETTINGS, budget: 'deep' as const, resolveAliases: false },
+    contextWindow: 1_000_000,
+  };
+
+  it('开跑前先把预估报给用户（还在抓楼、一次模型都没叫的时候）', async () => {
+    const events: { stage: string; message: string }[] = [];
+    await runAnalysis({
+      ...base,
+      chat: makeChat(() => RESULT_JSON, { labels: [], prompts: [] }) as never,
+      spend: { price: { input: 2, output: 8 }, limitCny: 100 },
+      onProgress: (e) => events.push({ stage: e.stage, message: e.message }),
+    });
+    const est = events.find((e) => e.message.includes('预计输入'));
+    expect(est).toBeTruthy();
+    expect(est?.message).toContain('单次上限');
+  });
+
+  it('正常跑完会回报本次估算花费', async () => {
+    const out = await runAnalysis({
+      ...base,
+      chat: makeChat(() => RESULT_JSON, { labels: [], prompts: [] }) as never,
+      spend: { price: { input: 2, output: 8 }, limitCny: 100 },
+    });
+    expect(typeof out.costCny).toBe('number');
+    expect(out.costCny).toBeGreaterThan(0);
+  });
+
+  it('超上限就停，并且说清楚停在第几次调用（不静默截断）', async () => {
+    const rec: Recorder = { labels: [], prompts: [] };
+    await expect(
+      runAnalysis({
+        ...base,
+        chat: makeChat(() => RESULT_JSON, rec) as never,
+        // 单价给到离谱 + 上限给到几乎为零：第一次调用就该被拦住
+        spend: { price: { input: 1_000, output: 1_000 }, limitCny: 0.001 },
+      }),
+    ).rejects.toThrow(/单次预算上限/);
+    // 被拦住 = 一次都没真正发出去
+    expect(rec.labels).toHaveLength(0);
+  });
+
+  it('不传 spend（拿不到单价）时不出金额，也不设上限', async () => {
+    const out = await runAnalysis({
+      ...base,
+      chat: makeChat(() => RESULT_JSON, { labels: [], prompts: [] }) as never,
+    });
+    expect(out.costCny).toBeUndefined();
+  });
+});

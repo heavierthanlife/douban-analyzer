@@ -1291,6 +1291,67 @@
   font-size: 15px;
 }
 
+/*
+ * \u624B\u673A\u7AEF\u5FC5\u987B\u6709\u4E00\u4E2A"\u4E00\u773C\u5C31\u80FD\u770B\u89C1\u7684\u51FA\u53E3"\u3002
+ *
+ * \u684C\u9762\u7AEF\u628A \u2715 \u6392\u5728\u6309\u94AE\u6761\u6700\u540E\u6CA1\u95EE\u9898\uFF08\u4E00\u884C\u653E\u5F97\u4E0B\uFF09\uFF1B\u624B\u673A\u7AEF\u6309\u94AE\u6761\u662F\u6A2A\u5411\u6EDA\u52A8\u7684\uFF0C
+ * \u2715 \u4E00\u5F00\u59CB\u5C31\u6EDA\u5728\u5C4F\u5E55\u5916\u9762 \u2014\u2014 \u7528\u6237\u627E\u4E0D\u5230\u5173\u95ED\uFF0C\u53EA\u80FD\u9000\u6D4F\u89C8\u5668\uFF0C\u6574\u4E2A\u9875\u9762\u90FD\u4E22\u4E86\u3002
+ * \u6240\u4EE5\u628A \u2715 \u9489\u5728\u6807\u9898\u884C\u53F3\u7AEF\uFF1A\u6807\u9898\u884C\u4E0D\u5728\u6A2A\u5411\u6EDA\u52A8\u533A\u91CC\uFF0C\u6C38\u8FDC\u53EF\u89C1\u3002
+ */
+.da-title-close {
+  display: none;
+}
+
+/* \u5B57\u5F62\u8D70\u4F2A\u5143\u7D20\uFF1A\u6309\u94AE\u91CC\u4E0D\u653E\u6587\u672C\u8282\u70B9\uFF0C\u522B\u628A .da-title \u7684 textContent \u5F04\u810F */
+.da-root.mobile .da-title-close::before {
+  content: '\u2715';
+}
+
+.da-root.mobile .da-title-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  flex: 0 0 auto;
+  min-width: 40px;
+  min-height: 40px;
+  margin-top: -8px;
+  margin-bottom: -8px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--da-fg);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.da-root.mobile .da-title-close:active {
+  background: var(--da-accent-soft);
+}
+
+/* \u9876\u90E8\u6293\u624B\uFF1A\u544A\u8BC9\u7528\u6237"\u8FD9\u91CC\u53EF\u4EE5\u5F80\u4E0B\u62D6"\uFF0C\u4E5F\u662F\u624B\u52BF\u6700\u7A33\u7684\u843D\u70B9 */
+.da-grab {
+  display: none;
+}
+
+.da-root.mobile .da-grab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 14px;
+  flex: 0 0 auto;
+  touch-action: pan-x;
+}
+
+.da-root.mobile .da-grab > span {
+  width: 40px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--da-muted);
+  opacity: 0.5;
+}
+
 /* \u64CD\u4F5C\u6309\u94AE\u6574\u6392\u53EF\u6EDA\u52A8\uFF0C\u4E0D\u518D\u6298\u884C\u628A\u6807\u9898\u6324\u6CA1 */
 .da-root.mobile .da-head-actions {
   flex-wrap: nowrap;
@@ -1301,6 +1362,10 @@
 }
 .da-root.mobile .da-head-actions::-webkit-scrollbar {
   display: none;
+}
+
+.da-icon[hidden] {
+  display: none !important;
 }
 
 .da-root.mobile .da-icon {
@@ -3368,6 +3433,7 @@
           warnings: entry.warnings ?? [],
           calls: entry.calls ?? 0,
           tokens: entry.tokens ?? { prompt: 0, completion: 0 },
+          ...entry.costCny !== void 0 ? { costCny: entry.costCny } : {},
           analyzedAt: entry.analyzedAt,
           postDate: entry.postDate,
           provider: entry.provider
@@ -4207,6 +4273,22 @@
     };
   }
 
+  // src/shared/cost.ts
+  function formatCny(value) {
+    if (!Number.isFinite(value) || value < 0) return "\u2014";
+    if (value === 0) return "\xA50";
+    if (value < 0.01) return "\u4E0D\u5230 \xA50.01";
+    if (value < 1) return `\xA5${value.toFixed(3)}`;
+    if (value < 100) return `\xA5${value.toFixed(2)}`;
+    return `\xA5${Math.round(value)}`;
+  }
+  function formatTokens(n) {
+    if (!Number.isFinite(n) || n < 0) return "\u2014";
+    if (n < 1e3) return String(Math.round(n));
+    if (n < 1e6) return `${(n / 1e3).toFixed(n < 1e4 ? 1 : 0)}k`;
+    return `${(n / 1e6).toFixed(1)}M`;
+  }
+
   // src/ui/panel/render.ts
   var pad = (n) => String(n).padStart(2, "0");
   function stripLongIds(text) {
@@ -4434,7 +4516,8 @@
     </div>
     ${noteBlock}
     ${editForm}
-    <div class="da-foot">\u7ED3\u679C\u5DF2\u5B58\u5728\u6269\u5C55\u5185\u90E8\uFF08\u5386\u53F2\u8BB0\u5F55\uFF09\uFF0C\u4E0D\u4F1A\u81EA\u52A8\u4E0B\u8F7D\u4EFB\u4F55\u6587\u4EF6 \xB7 \u5171 ${p.stats.total} \u5C42\u6709\u6548\u8BC4\u8BBA${escapeHtml(rawNote)} \xB7 ${p.calls} \u6B21\u8C03\u7528 \xB7 \u8F93\u5165 ${p.tokens.prompt} / \u8F93\u51FA ${p.tokens.completion} tokens${p.lexiconSuggestions ? ` \xB7 \u{1F4D6} ${p.lexiconSuggestions} \u6761\u8BCD\u5178\u5F85\u786E\u8BA4` : ""}</div>
+    <div class="da-foot">\u7ED3\u679C\u5DF2\u5B58\u5728\u6269\u5C55\u5185\u90E8\uFF08\u5386\u53F2\u8BB0\u5F55\uFF09\uFF0C\u4E0D\u4F1A\u81EA\u52A8\u4E0B\u8F7D\u4EFB\u4F55\u6587\u4EF6 \xB7 \u5171 ${p.stats.total} \u5C42\u6709\u6548\u8BC4\u8BBA${escapeHtml(rawNote)} \xB7 ${p.calls} \u6B21\u8C03\u7528 \xB7 \u8F93\u5165 ${formatTokens(p.tokens.prompt)} / \u8F93\u51FA ${formatTokens(p.tokens.completion)} tokens${// 单价未知就干脆不提钱：一个瞎猜的金额比没有金额更糟
+    p.costCny !== void 0 ? ` \xB7 \u7EA6 ${formatCny(p.costCny)}` : ""}${p.lexiconSuggestions ? ` \xB7 \u{1F4D6} ${p.lexiconSuggestions} \u6761\u8BCD\u5178\u5F85\u786E\u8BA4` : ""}</div>
   `;
   }
   function runningBody(state) {
@@ -4468,6 +4551,10 @@
           <button class="da-idle-link" data-action="export-corpus">
             <span class="da-idle-title">\u{1F4E4} \u5BFC\u51FA\u8BED\u6599</span>
             <span class="da-idle-desc">\u628A\u672C\u7EC4\u5E16\u5B50\u5BFC\u6210 JSON\uFF0C\u7ED9\u5EFA\u8BCD\u5178\u7528</span>
+          </button>
+          <button class="da-idle-link" data-action="open-onboarding">
+            <span class="da-idle-title">\u{1F680} \u4E09\u5206\u949F\u4E0A\u624B</span>
+            <span class="da-idle-desc">\u7B2C\u4E00\u6B21\u7528\uFF1F\u4ECE\u9009\u4F9B\u5E94\u5546\u5230\u770B\u61C2\u7ED3\u679C\uFF0C\u56DB\u6B65\u8BB2\u5B8C \xB7 \u968F\u65F6\u53EF\u91CD\u770B</span>
           </button>
         </div>
         <div class="da-actions">
@@ -4519,8 +4606,10 @@
     <button class="da-btn" data-action="toggle" title="${group ? "\u6279\u91CF\u5206\u6790\u672C\u7EC4\u5E16\u5B50" : "\u5206\u6790\u5F53\u524D\u5E16\u5B50 (Ctrl+Shift+A)"}">${group ? "\u{1F3B5} \u6279\u91CF\u5206\u6790" : "\u{1F916} AI \u5206\u6790"}</button>
     <section class="da-panel" role="dialog" aria-label="\u8BA8\u8BBA\u5206\u6790">
       <header class="da-head">
-        <div class="da-title" data-role="title" title="${escapeHtml(fullTitle)}"><span class="da-title-text" data-role="title-text">${escapeHtml(displayTitle)}</span><span class="da-title-date" data-role="title-date"${date ? "" : " hidden"}>${escapeHtml(date)}</span></div>
+        <div class="da-grab" data-role="grab" aria-hidden="true"><span></span></div>
+        <div class="da-title" data-role="title" title="${escapeHtml(fullTitle)}"><span class="da-title-text" data-role="title-text">${escapeHtml(displayTitle)}</span><span class="da-title-date" data-role="title-date"${date ? "" : " hidden"}>${escapeHtml(date)}</span><button class="da-title-close" data-action="minimize" data-role="title-close" title="\u6536\u8D77\u9762\u677F" aria-label="\u6536\u8D77\u9762\u677F"></button></div>
         <div class="da-head-actions">
+          <button class="da-icon wide" data-action="history-back" data-role="history-back" title="\u8FD4\u56DE\u5386\u53F2\u5217\u8868" hidden>\u2190 \u5386\u53F2</button>
           <button class="da-icon wide" data-action="history" title="\u5386\u53F2\u8BB0\u5F55">\u{1F4DC} \u5386\u53F2</button>
           <button class="da-icon wide" data-action="lexicon" title="\u672C\u7EC4\u4EE3\u53F7\u8BCD\u5178">\u{1F4D6} \u8BCD\u5178</button>
           <button class="da-icon" data-action="export-corpus" title="\u5BFC\u51FA\u672C\u7EC4\u8BED\u6599\uFF08\u5EFA\u8BCD\u5178\u7528\uFF09">\u{1F4E4}</button>
@@ -5198,6 +5287,7 @@
     const groupId = isGroup ? currentGroupId() : "";
     let state = { status: "idle" };
     let currentPayload = null;
+    let openedFromHistory = false;
     let shownTopicId = topicId;
     let followupEnabled = true;
     const BREATHE_KEY = "followupBreatheShown";
@@ -5678,6 +5768,7 @@
           }
           state = { status: "result", payload };
           currentPayload = payload;
+          openedFromHistory = true;
           setShownTopic(topicIdOf(payload));
           paint();
           open();
@@ -5824,6 +5915,8 @@
     function paint() {
       syncPanelTitle();
       if (!body) return;
+      const backBtn = root.querySelector('[data-role="history-back"]');
+      if (backBtn) backBtn.hidden = !(openedFromHistory && state.status === "result");
       if (!bodyOwnedByBatch) {
         const view = state.status === "result" ? { ...state, payload: { ...state.payload, followupEnabled } } : state;
         body.innerHTML = renderBody(view);
@@ -5884,6 +5977,7 @@
       }
     }
     async function startAnalysis() {
+      openedFromHistory = false;
       if (isGroup) {
         openBatch();
         open();
@@ -6003,6 +6097,9 @@
         case "history":
           openHistory();
           break;
+        case "history-back":
+          openHistory();
+          break;
         case "thinking":
           cycleThinking();
           break;
@@ -6058,6 +6155,9 @@
           break;
         case "open-options":
           void chrome.runtime.openOptionsPage();
+          break;
+        case "open-onboarding":
+          void sendMsg({ type: "options:open", hash: "onboarding" });
           break;
         case "copy": {
           if (currentPayload) void copyText(renderPlainText(currentPayload));
@@ -6216,11 +6316,11 @@
     const head = root.querySelector(".da-head");
     let touchStart = { x: 0, y: 0, at: 0 };
     const onPointerDown = (ev) => {
-      if (ev.target.closest("[data-action]")) return;
       if (mobile) {
         touchStart = { x: ev.clientX, y: ev.clientY, at: Date.now() };
         return;
       }
+      if (ev.target.closest("[data-action]")) return;
       dragging = true;
       hasDragged = false;
       const rect = panel?.getBoundingClientRect();
@@ -6240,10 +6340,12 @@
       if (mobile) {
         const dx = ev.clientX - touchStart.x;
         const dy = ev.clientY - touchStart.y;
-        if (isSwipeDownDismiss({ startX: touchStart.x, startY: touchStart.y, endX: ev.clientX, endY: ev.clientY })) {
+        const fresh = touchStart.at > 0 && Date.now() - touchStart.at < 1500;
+        if (fresh && isSwipeDownDismiss({ startX: touchStart.x, startY: touchStart.y, endX: ev.clientX, endY: ev.clientY })) {
           minimize();
         } else if (exceedsTouchSlop(dx, dy)) {
         }
+        touchStart = { x: 0, y: 0, at: 0 };
         return;
       }
       const wasDragging = dragging;
@@ -6254,6 +6356,9 @@
     head?.addEventListener("pointerdown", onPointerDown);
     head?.addEventListener("pointermove", onPointerMove);
     head?.addEventListener("pointerup", onPointerUp);
+    head?.addEventListener("pointercancel", () => {
+      touchStart = { x: 0, y: 0, at: 0 };
+    });
     head?.addEventListener("dblclick", (ev) => {
       if (ev.target.closest("[data-action]")) return;
       resetPos();

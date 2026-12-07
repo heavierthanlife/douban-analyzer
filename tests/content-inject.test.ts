@@ -606,6 +606,30 @@ describe('历史记录「查看」必须能打开结果', () => {
     expect(shadow.querySelector('.da-drawer-backdrop')).toBeNull();
     expect(shadow.querySelector('[data-role="body"]')?.textContent).toContain('历史里的总结');
   });
+
+  it('从历史点开的结果页有「← 历史」可以退回列表，且背后的结果不丢', async () => {
+    const { window, shadow } = boot('https://www.douban.com/group/topic/506773403/', respond);
+    const back = shadow.querySelector('[data-role="history-back"]') as HTMLElement;
+    // 平时藏着：只有"从历史点开"的结果页才该出现
+    expect(back.hidden).toBe(true);
+
+    shadow.querySelector('.da-btn')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 40));
+    shadow.querySelector('[data-action="history"]')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    expect(back.hidden).toBe(true);
+
+    (shadow.querySelector('[data-act="open"]') as HTMLElement | null)?.dispatchEvent(
+      new window.MouseEvent('click', { bubbles: true }),
+    );
+    await new Promise((r) => setTimeout(r, 80));
+    expect(back.hidden).toBe(false);
+
+    back.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    expect(shadow.querySelector('.da-drawer-backdrop')).toBeTruthy();
+    expect(shadow.querySelector('[data-role="body"]')?.textContent).toContain('历史里的总结');
+  });
 });
 
 describe('词典：给已有条目加叫法必须真的生效', () => {
@@ -928,6 +952,49 @@ describe('手机端适配（Quetta / Android，窄视口全屏抽屉）', () => 
     head.dispatchEvent(new h.window.PointerEvent('pointerup', { bubbles: true, clientX: 102, clientY: 53 }));
     await new Promise((r) => setTimeout(r, 40));
     expect(panel.classList.contains('open')).toBe(true);
+  });
+
+  it('手机端标题行右端有常驻关闭按钮（不在会横滚的按钮条里）', () => {
+    const h = boot(undefined, undefined, { viewport: { width: 390, height: 844 } });
+    const close = h.shadow.querySelector('[data-role="title-close"]') as HTMLElement | null;
+    expect(close).toBeTruthy();
+    // 放进 .da-head-actions 就会跟着横向滚走、初始不可见 —— 手机上等于没有出口
+    expect(close?.closest('.da-head-actions')).toBeNull();
+    expect(close?.parentElement?.className).toBe('da-title');
+    expect(close?.getAttribute('data-action')).toBe('minimize');
+    expect(close?.getAttribute('aria-label')).toBe('收起面板');
+    // 字形走伪元素，别污染标题的 textContent
+    expect(close?.textContent).toBe('');
+  });
+
+  it('手机端从按钮条上起手的下滑也能收起（不复用上一次手势的起点）', async () => {
+    const h = boot(undefined, undefined, { viewport: { width: 390, height: 844 } });
+    h.shadow.querySelector('.da-btn')?.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    const panel = h.shadow.querySelector('.da-panel') as HTMLElement;
+    const head = h.shadow.querySelector('.da-head') as HTMLElement;
+    const title = h.shadow.querySelector('.da-title') as HTMLElement;
+    const btn = h.shadow.querySelector('[data-action="history"]') as HTMLElement;
+
+    // 上一次手势收在屏幕很靠下的位置：起点若被留在那里，下一次算出来就是往上滑
+    title.dispatchEvent(new h.window.PointerEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 700 }));
+    title.dispatchEvent(new h.window.PointerEvent('pointerup', { bubbles: true, clientX: 100, clientY: 700 }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(panel.classList.contains('open')).toBe(true);
+
+    // 这次手指落在按钮上（手机标题栏大半是按钮），照样要能往下滑收起
+    btn.dispatchEvent(new h.window.PointerEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 50 }));
+    btn.dispatchEvent(new h.window.PointerEvent('pointerup', { bubbles: true, clientX: 103, clientY: 160 }));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(panel.classList.contains('open')).toBe(false);
+    expect(head.classList.contains('da-head')).toBe(true);
+  });
+
+  it('手机端顶部有下滑抓手（手势落点提示）', () => {
+    const h = boot(undefined, undefined, { viewport: { width: 390, height: 844 } });
+    const grab = h.shadow.querySelector('.da-head [data-role="grab"]') as HTMLElement | null;
+    expect(grab).toBeTruthy();
+    expect(grab?.closest('[data-action]')).toBeNull();
   });
 
   it('手机端横向拖动不会移动面板', async () => {

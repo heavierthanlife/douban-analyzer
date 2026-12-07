@@ -20,7 +20,7 @@ Chrome 打开 chrome://extensions
                           构建产物，别手改
   manifest.template.json  清单模板（构建时套用，改版本号/权限改这个）
   src/                    源码（TypeScript）
-  tests/                  312 个测试（含任务持久化、批量、拼音搜索、HTML 回导）
+  tests/                  611 个测试（含任务持久化、批量、拼音搜索、HTML 回导）
   fixtures/               脱敏真实数据（回归基准）
   dist/                   构建输出，和根目录内容一致；加载哪一层都行
 

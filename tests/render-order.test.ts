@@ -255,9 +255,13 @@ describe('追问：结果区底部的常驻条', () => {
 describe('标题栏布局：动态标题单独占上方一行，不跟按钮挤在一起', () => {
   it('标题在 .da-head 第一行，所有功能按钮收在下面的 .da-head-actions 行', () => {
     const html = renderShell({ title: '我离不开音综小组', mode: 'group' });
+    // 手机端要在标题行右端常驻一个 ✕（按钮条会横滚，排在里面等于没有出口）
     expect(html).toContain(
-      '<div class="da-title" data-role="title" title="我离不开音综小组"><span class="da-title-text" data-role="title-text">我离不开音综小组</span><span class="da-title-date" data-role="title-date" hidden></span></div>',
+      '<div class="da-title" data-role="title" title="我离不开音综小组"><span class="da-title-text" data-role="title-text">我离不开音综小组</span><span class="da-title-date" data-role="title-date" hidden></span><button class="da-title-close" data-action="minimize" data-role="title-close" title="收起面板" aria-label="收起面板"></button></div>',
     );
+    // 抓手在标题上面一行，且不是按钮（否则一只手滑下去会被当成点按钮）
+    expect(html).toContain('<div class="da-grab" data-role="grab" aria-hidden="true"><span></span></div>');
+    expect(html.indexOf('data-role="grab"')).toBeLessThan(html.indexOf('data-role="title"'));
     expect(html).toContain('<div class="da-head-actions">');
     expect(html.indexOf('data-role="title"')).toBeLessThan(html.indexOf('da-head-actions'));
     expect(html.indexOf('da-head-actions')).toBeLessThan(html.indexOf('data-action="history"'));
@@ -280,5 +284,22 @@ describe('标题栏布局：动态标题单独占上方一行，不跟按钮挤�
     expect(stripCategoryPrefix('吐槽｜上半场｜下半场记录')).toBe('上半场｜下半场记录');
     expect(stripCategoryPrefix('太好笑了！｜全程高能')).toBe('太好笑了！｜全程高能');
     expect(stripCategoryPrefix('第 12 期舞台谁最稳')).toBe('第 12 期舞台谁最稳');
+  });
+});
+
+describe('结果页脚：把这次花多少钱说清楚', () => {
+  it('有估算金额时显示「约 ¥x」，token 用可读写法', () => {
+    const html = renderBody({
+      status: 'result',
+      payload: { ...payload(), calls: 9, tokens: { prompt: 82_800, completion: 5_400 }, costCny: 0.12 },
+    });
+    expect(html).toContain('9 次调用');
+    expect(html).toContain('输入 83k');
+    expect(html).toContain('约 ¥0.12');
+  });
+
+  it('单价未知时一个字都不提钱（不给假数字）', () => {
+    const html = renderBody({ status: 'result', payload: payload() });
+    expect(html).not.toContain('约 ¥');
   });
 });

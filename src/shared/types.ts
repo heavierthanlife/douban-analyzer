@@ -313,6 +313,14 @@ export interface AnalysisSettings {
   followupMaxFloors: number;
   /** 追问总开关（关掉后结果页不显示追问区，也不会有额外调用） */
   followupEnabled: boolean;
+  /** 单次分析的花费上限（元）；0 = 不限 */
+  maxSpendCny: number;
+  /**
+   * 自己填的单价（元 / 百万 token）。
+   * null = 用内置参考价（本地模型算 0）；两个都填才生效，只填一个不猜。
+   */
+  priceInputPerM: number | null;
+  priceOutputPerM: number | null;
 }
 
 /**
@@ -502,6 +510,8 @@ export interface HistoryEntry {
   /** 调用统计：历史回看时页脚别再显示 0 次调用 */
   calls?: number;
   tokens?: { prompt: number; completion: number };
+  /** 本次估算花费（元）：单价未知时不写这个字段 */
+  costCny?: number;
   /** 分析时的告警（含 JSON 失败原因/原始片段），回看时也要能看到 */
   warnings?: string[];
   /** 引用快照：不存的话历史回看的引用按钮只能显示「引用」 */

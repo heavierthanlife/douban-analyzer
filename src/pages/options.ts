@@ -26,6 +26,16 @@ import { searchProviders } from '../providers/search.js';
 import { FREE_PRESET } from '../providers/free-preset.js';
 import { endpointKey, normalizeBaseUrl } from '../background/storage.js';
 import { escapeHtml } from '../shared/text.js';
+import {
+  buildDiagnosticBundle,
+  describeBundle,
+  diagnosticFileName,
+} from '../shared/diagnose.js';
+import {
+  hasSeenOnboarding,
+  markOnboardingSeen,
+  openOnboarding,
+} from './onboarding.js';
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -608,6 +618,48 @@ async function deleteSavedTarget(id: string): Promise<void> {
   }
 }
 
+/**
+ * 顶部那一条「三分钟上手」。
+ *
+ * 刻意做成一条 40 来像素高的横条而不是大卡片：老手看过一次就不再关心，
+ * 它不该长期占着设置页最贵的首屏位置。向导本体在浮层里。
+ */
+function renderOnboardBanner(): void {
+  const slot = document.getElementById('onboard-banner');
+  if (!slot) return;
+  slot.innerHTML = `
+    <div class="ob-banner">
+      <span class="ob-banner-ico">🚀</span>
+      <span class="ob-banner-text">
+        <b>三分钟上手</b>
+        <span class="ob-banner-sub"> · 没配过 AI 的话，先看这个再往下翻</span>
+      </span>
+      <button id="ob-open">看一遍</button>
+    </div>`;
+  document.getElementById('ob-open')?.addEventListener('click', () => openWizard());
+}
+
+/** 打开向导；「去选供应商」把左边列表滚进视野并聚焦搜索框 */
+function openWizard(): void {
+  openOnboarding({
+    onPickProvider: () => {
+      const list = document.getElementById('pv-list');
+      list?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      document.getElementById('pv-search')?.focus();
+    },
+    onClose: () => {
+      void markOnboardingSeen();
+    },
+  });
+}
+
+/** 第一次真的打开设置页才自动弹；之后靠横条上的按钮回放 */
+async function maybeAutoOpenOnboarding(): Promise<void> {
+  const forced = location.hash === '#onboarding';
+  if (!forced && (await hasSeenOnboarding())) return;
+  openWizard();
+}
+
 function renderFreePresetBanner(): void {
   const box = document.getElementById('free-preset-banner');
   const config = state.config;
@@ -834,6 +886,35 @@ function bindSettings(): void {
   maxTopics.addEventListener('change', () => {
     void patchSettings({ maxTopics: Math.min(30, Math.max(3, Number(maxTopics.value) || 12)) });
   });
+
+  const maxSpend = $('set-maxspend') as HTMLInputElement;
+  maxSpend.value = s.maxSpendCny > 0 ? String(s.maxSpendCny) : '';
+  maxSpend.addEventListener('change', () => {
+    const v = Number(maxSpend.value);
+    void patchSettings({ maxSpendCny: Number.isFinite(v) && v > 0 ? v : 0 });
+  });
+
+  // 单价两个一起填才生效：只填一个不回写 null 以外的东西，避免"半份配置"算出怪数字
+  const priceIn = $('set-price-in') as HTMLInputElement;
+  const priceOut = $('set-price-out') as HTMLInputElement;
+  priceIn.value = typeof s.priceInputPerM === 'number' ? String(s.priceInputPerM) : '';
+  priceOut.value = typeof s.priceOutputPerM === 'number' ? String(s.priceOutputPerM) : '';
+  const savePrice = (): void => {
+    const a = Number(priceIn.value);
+    const b = Number(priceOut.value);
+    const hasA = priceIn.value.trim() !== '' && Number.isFinite(a) && a >= 0;
+    const hasB = priceOut.value.trim() !== '' && Number.isFinite(b) && b >= 0;
+    if (hasA && hasB) {
+      void patchSettings({ priceInputPerM: a, priceOutputPerM: b });
+    } else if (!hasA && !hasB) {
+      void patchSettings({ priceInputPerM: null, priceOutputPerM: null });
+    } else {
+      // 只填一半：提示一下，别静默丢掉用户输的数
+      toast('单价要输入和输出都填才生效（只填一半会继续用内置参考价）');
+    }
+  };
+  priceIn.addEventListener('change', savePrice);
+  priceOut.addEventListener('change', savePrice);
 
   const ctx = $('set-ctx') as HTMLInputElement;
   ctx.value = s.contextWindowOverride ? String(s.contextWindowOverride) : '';
@@ -1500,6 +1581,65 @@ function triggerDownload(filename: string, content: string, mime: string): void 
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/**
+ * 导出诊断包。
+ *
+ * 汇总三方信息：页面自己知道的配置、后台的日志、历史库的计数。
+ * 脱敏在 shared/diagnose.ts 里做（有单测），这里只负责组织取数。
+ */
+async function exportDiagnostics(): Promise<void> {
+  try {
+    const [info, logs, stats] = await Promise.all([
+      send<{
+        providerId?: string;
+        providerName?: string;
+        baseUrl?: string;
+        model?: string;
+        hasKey?: boolean;
+        permission?: boolean;
+        targets?: number;
+      }>({ type: 'providers:info' }),
+      send<{ logs?: { time: number; level: string; step: string; detail?: string }[] }>({
+        type: 'logs:list',
+        level: 'all',
+        limit: 500,
+      }),
+      send<{ count?: number; floors?: number; groups?: number }>({ type: 'history:stats' }),
+    ]);
+    const bundle = buildDiagnosticBundle({
+      version: chrome.runtime.getManifest().version,
+      userAgent: navigator.userAgent,
+      provider: {
+        id: info.providerId ?? state.config?.providerId ?? '',
+        name: info.providerName ?? '',
+        baseUrl: info.baseUrl ?? state.config?.baseUrl ?? '',
+        model: info.model ?? state.config?.model ?? '',
+        hasKey: Boolean(info.hasKey),
+        permission: Boolean(info.permission),
+        targets: Number(info.targets ?? 0),
+      },
+      settings: (state.config?.analysis ?? {}) as unknown as Record<string, unknown>,
+      logs: logs.logs ?? [],
+      history: {
+        count: Number(stats.count ?? 0),
+        floors: Number(stats.floors ?? 0),
+        groups: Number(stats.groups ?? 0),
+      },
+    });
+    triggerDownload(diagnosticFileName(), JSON.stringify(bundle, null, 2), 'application/json');
+    toast(`已导出诊断包：${describeBundle(bundle)}`);
+  } catch (err) {
+    toast(`导出失败：${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+function bindDiagnostics(): void {
+  const btn = document.getElementById('diag-export');
+  btn?.addEventListener('click', () => {
+    void exportDiagnostics();
+  });
+}
+
 function bindData(): void {
   $('data-export-html').addEventListener('click', () => {
     void (async () => {
@@ -1668,6 +1808,9 @@ async function init(): Promise<void> {
   void refreshDataCount();
   void renderStatus();
   renderFreePresetBanner();
+  renderOnboardBanner();
+  void maybeAutoOpenOnboarding();
+  bindDiagnostics();
   bindLexGroups();
   bindLexPresets();
   renderLexPresets();
