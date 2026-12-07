@@ -221,6 +221,72 @@
         padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px;
         background: var(--card); color: var(--text); font: inherit;
       }
+
+      /* ── 三分钟上手：顶部一条横条 + 浮层向导 ── */
+      .ob-banner {
+        display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+        margin: 0 0 14px; padding: 9px 12px; border-radius: 10px;
+        border: 1px solid var(--line); background: var(--card);
+        font-size: 13px; line-height: 1.5;
+      }
+      .ob-banner .ob-banner-ico { font-size: 15px; }
+      .ob-banner .ob-banner-text { flex: 1; min-width: 160px; }
+      .ob-banner .ob-banner-text b { font-weight: 650; }
+      .ob-banner .ob-banner-sub { color: var(--muted); font-size: 12px; }
+      .ob-banner button { padding: 5px 12px; border-radius: 8px; }
+
+      .ob-backdrop {
+        position: fixed; inset: 0; z-index: 9000;
+        background: rgba(20, 26, 20, 0.42);
+        display: flex; align-items: center; justify-content: center;
+        padding: 20px;
+      }
+      .ob-card {
+        width: min(520px, 100%); max-height: 86vh; overflow-y: auto;
+        background: var(--card); color: var(--text);
+        border: 1px solid var(--line); border-radius: 14px;
+        padding: 18px 20px 16px;
+        box-shadow: 0 18px 50px rgba(0, 0, 0, 0.24);
+      }
+      .ob-head { display: flex; align-items: flex-start; gap: 12px; }
+      .ob-title { font-size: 16px; font-weight: 650; flex: 1; }
+      .ob-x {
+        border: none; background: transparent; color: var(--muted);
+        cursor: pointer; font-size: 15px; line-height: 1; padding: 4px;
+      }
+      .ob-x:hover { color: var(--text); }
+      .ob-dots { display: flex; gap: 5px; margin: 10px 0 12px; }
+      .ob-dots i {
+        width: 22px; height: 3px; border-radius: 2px;
+        background: var(--line); transition: background 0.15s ease;
+      }
+      .ob-dots i.on { background: var(--accent); }
+      .ob-lead { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+      .ob-list { margin: 0 0 10px; padding-left: 20px; font-size: 13px; line-height: 1.75; }
+      .ob-list li { margin-bottom: 3px; }
+      .ob-num { padding-left: 22px; }
+      .ob-tip {
+        font-size: 12.5px; line-height: 1.7; color: var(--muted);
+        background: var(--bg); border: 1px dashed var(--line);
+        border-radius: 9px; padding: 9px 11px;
+      }
+      .ob-inline {
+        margin-top: 8px; padding: 5px 11px; border-radius: 8px;
+        border: 1px solid var(--accent); background: var(--accent-soft);
+        color: var(--accent); font: inherit; cursor: pointer;
+      }
+      .ob-foot {
+        display: flex; align-items: center; gap: 10px; margin-top: 16px;
+      }
+      .ob-count { flex: 1; text-align: center; font-size: 12px; color: var(--muted); }
+      .ob-foot button { padding: 8px 16px; border-radius: 9px; }
+      .ob-ghost { border: 1px solid var(--line); background: transparent; color: var(--text); cursor: pointer; }
+      .ob-foot .primary { border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+      body.dark .ob-foot .primary { color: #10230f; }
+      kbd {
+        font: 11px/1 ui-monospace, monospace; padding: 2px 5px; border-radius: 4px;
+        border: 1px solid var(--line); background: var(--bg);
+      }
     </style>
     <!-- v3.1 主题：恢复 v2 的浅绿护眼底，降低对比；深色不再纯黑 -->
     <style>
@@ -319,6 +385,7 @@
   </head>
   <body>
     <div class="wrap">
+      <div id="onboard-banner"></div>
       <div id="free-preset-banner"></div>
       <header class="top">
         <h1>豆瓣AI分析助手 · 设置</h1>
@@ -420,6 +487,24 @@
           <p class="hint">长楼会切成多段：这几段同时分析，最后仍按楼层顺序合并。网络慢时把并发调低。</p>
         </div>
         <div class="field">
+          <label>单次预算上限（元，0 = 不限）</label>
+          <div class="row">
+            <input type="number" id="set-maxspend" min="0" step="0.1" style="width: 110px" />
+            <span class="hint" style="margin:0">超了就停在那一调用，不静默截断</span>
+          </div>
+          <p class="hint">按下面填的单价估算。设一个数之后，跑长楼也不会出现"手滑点了一下扣掉几十块"。</p>
+        </div>
+        <div class="field">
+          <label>单价（元 / 百万 token，留空 = 用内置参考价）</label>
+          <div class="row">
+            <input type="number" id="set-price-in" min="0" step="0.1" placeholder="输入价" style="width: 110px" />
+            <span class="hint" style="margin:0">输入</span>
+            <input type="number" id="set-price-out" min="0" step="0.1" placeholder="输出价" style="width: 110px" />
+            <span class="hint" style="margin:0">输出</span>
+          </div>
+          <p class="hint">内置价只是量级参考，各家随时调价 —— 想准就照官网改这里。两个都填才生效；本地模型（Ollama / LM Studio）一律按 0 算。</p>
+        </div>
+        <div class="field">
           <label>温度 <span id="set-temp-val" class="hint" style="display:inline"></span></label>
           <input type="range" id="set-temp" min="0" max="1" step="0.05" style="width: 100%" />
           <p class="hint">抽取型任务建议 0.2；0.5 以上容易编内容。</p>
@@ -500,6 +585,13 @@
           <button id="settings-export">导出设置（不含 Key）</button>
           <button id="settings-import">导入设置</button>
           <input type="file" id="settings-file" accept="application/json" hidden />
+        </div>
+        <p class="hint" style="margin: 14px 0 0">
+          <b>遇到问题要报给维护者？</b>导出一个诊断包就够了。里面只有版本号、供应商型号、
+          设置项和最近的告警 —— <b>不含 API Key，也不含帖子标题和楼层正文</b>，导出前可以自己先打开看。
+        </p>
+        <div class="row" style="margin-top: 8px">
+          <button id="diag-export">导出诊断包</button>
         </div>
         <div class="kv" style="margin-top: 10px"><span>分析日志</span><span id="log-count">—</span></div>
         <div class="row" style="margin-top: 6px">

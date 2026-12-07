@@ -37,6 +37,9 @@ function base(patch: Partial<ConfigV2> = {}): ConfigV2 {
       stanceClustering: true,
       followupMaxFloors: 30,
       followupEnabled: true,
+      maxSpendCny: 0,
+      priceInputPerM: null,
+      priceOutputPerM: null,
     },
     ...patch,
   };

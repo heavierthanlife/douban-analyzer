@@ -3,6 +3,7 @@ import { JSDOM } from 'jsdom';
 import { build } from 'esbuild';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FREE_PRESET } from '../src/providers/free-preset.js';
+import { ONBOARDING_STEPS, stepLabel } from '../src/pages/onboarding.js';
 
 /**
  * 设置页的「本组代号词典」必须能展开编辑。
@@ -51,7 +52,11 @@ interface Harness {
   click: (selector: string) => void;
 }
 
-function boot(overrides: Record<string, unknown> = {}): Harness {
+function boot(
+  overrides: Record<string, unknown> = {},
+  /** 本地存储预置：默认「已看过上手向导」，免得每个用例都弹一遍浮层 */
+  storage: Record<string, unknown> = { onboardingSeenAt: 1 },
+): Harness {
   const html = readFileSync('src/pages/options.html', 'utf8').replace(
     /<script[^>]*><\/script>/g,
     '',
@@ -115,6 +120,7 @@ function boot(overrides: Record<string, unknown> = {}): Harness {
     () => {};
   (window as unknown as { chrome: unknown }).chrome = {
     runtime: {
+      getManifest: () => ({ version: '3.8.0' }),
       sendMessage: async (msg: Record<string, unknown>) => {
         sent.push(msg);
         const type = String(msg['type']);
@@ -245,8 +251,11 @@ function boot(overrides: Record<string, unknown> = {}): Harness {
     },
     storage: {
       local: {
-        get: async () => ({}),
-        set: async () => {},
+        get: async (k?: unknown) =>
+          typeof k === 'string' ? (k in storage ? { [k]: storage[k] } : {}) : {},
+        set: async (patch: Record<string, unknown>) => {
+          Object.assign(storage, patch);
+        },
       },
     },
     permissions: { contains: async () => true, request: async () => true },
@@ -585,5 +594,106 @@ describe('分析参数：追问开关', () => {
       | { analysis?: { followupEnabled?: boolean } }
       | undefined;
     expect(patch?.analysis?.followupEnabled).toBe(false);
+  });
+});
+
+
+describe('三分钟上手向导', () => {
+  it('顶部有一条常驻横条（不占地方，但一直能回放）', async () => {
+    const h = boot();
+    await wait(80);
+    const banner = h.window.document.querySelector('.ob-banner');
+    expect(banner).toBeTruthy();
+    expect(banner?.textContent).toContain('三分钟上手');
+    expect(h.window.document.getElementById('ob-open')).toBeTruthy();
+  });
+
+  it('看过之后不再自动弹，但点横条能重看', async () => {
+    const h = boot({}, { onboardingSeenAt: 1 });
+    await wait(100);
+    expect(h.window.document.querySelector('.ob-backdrop')).toBeNull();
+    h.click('#ob-open');
+    expect(h.window.document.querySelector('.ob-backdrop')).toBeTruthy();
+    expect(h.window.document.querySelector('.ob-title')?.textContent).toBe(ONBOARDING_STEPS[0]!.title);
+  });
+
+  it('第一次打开设置页会自动弹出，并停在第一步', async () => {
+    const h = boot({}, {});
+    await wait(120);
+    const card = h.window.document.querySelector('.ob-backdrop');
+    expect(card).toBeTruthy();
+    expect(h.window.document.querySelector('.ob-title')?.textContent).toBe(ONBOARDING_STEPS[0]!.title);
+    expect(h.window.document.querySelector('.ob-count')?.textContent).toBe(`1 / ${ONBOARDING_STEPS.length}`);
+  });
+
+  it('可以逐步走完，最后一步按钮变成「知道了，开始用」并记住已看过', async () => {
+    const store: Record<string, unknown> = {};
+    const h = boot({}, store);
+    await wait(120);
+    const doc = h.window.document;
+    for (let i = 0; i < ONBOARDING_STEPS.length - 1; i += 1) {
+      doc.querySelector<HTMLElement>('[data-ob="next"]')?.dispatchEvent(
+        new h.window.MouseEvent('click', { bubbles: true }),
+      );
+      expect(doc.querySelector('.ob-title')?.textContent).toBe(ONBOARDING_STEPS[i + 1]!.title);
+    }
+    const next = doc.querySelector('[data-ob="next"]')!;
+    expect(next.textContent).toBe('知道了，开始用');
+    next.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await wait(40);
+    expect(doc.querySelector('.ob-backdrop')).toBeNull();
+    // 关掉就算看过：下次打开设置页不再自动弹（横条仍在，可回放）
+    expect(typeof store['onboardingSeenAt']).toBe('number');
+  });
+
+  it('Esc 能关掉，不打断设置页自己的快捷键', async () => {
+    const h = boot({}, {});
+    await wait(120);
+    const doc = h.window.document;
+    expect(doc.querySelector('.ob-backdrop')).toBeTruthy();
+    doc.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await wait(40);
+    expect(doc.querySelector('.ob-backdrop')).toBeNull();
+  });
+
+  it('方向和按钮文案由纯函数决定（边界不靠猜）', () => {
+    expect(stepLabel(0).prev).toBe(false);
+    expect(stepLabel(0).primary).toBe('下一步');
+    const last = ONBOARDING_STEPS.length - 1;
+    expect(stepLabel(last).isLast).toBe(true);
+    expect(stepLabel(last).primary).toBe('知道了，开始用');
+  });
+});
+
+
+describe('诊断包导出（脱敏）', () => {
+  it('点一下就能拿到 JSON，里面没有 Key、没有帖子标题', async () => {
+    const h = boot();
+    await wait(80);
+    const blobs: Blob[] = [];
+    let downloadName = '';
+    (h.window.URL as unknown as { createObjectURL: (b: Blob) => string }).createObjectURL = (b) => {
+      blobs.push(b);
+      return 'blob:fake';
+    };
+    (h.window.URL as unknown as { revokeObjectURL: () => void }).revokeObjectURL = () => {};
+    (h.window.HTMLAnchorElement.prototype as unknown as { click: () => void }).click = function (
+      this: HTMLAnchorElement,
+    ) {
+      downloadName = this.download;
+    };
+
+    h.click('#diag-export');
+    await wait(120);
+
+    expect(blobs).toHaveLength(1);
+    expect(downloadName).toMatch(/^douban-ai-diagnostic-\d{8}-\d{4}\.json$/);
+    const text = await blobs[0]!.text();
+    const bundle = JSON.parse(text) as Record<string, unknown>;
+    expect(bundle['kind']).toBe('douban-ai-analyzer-diagnostics');
+    expect((bundle['app'] as Record<string, unknown>)['version']).toBe('3.8.0');
+    // 配置里的 Key 一个字都不许出现
+    expect(text).not.toContain('sk-mimo');
+    expect(text).not.toContain('"keys"');
   });
 });

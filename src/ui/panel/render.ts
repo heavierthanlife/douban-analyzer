@@ -5,6 +5,7 @@ import type {
   ProgressEvent,
   Stats,
 } from '../../shared/types.js';
+import { formatCny, formatTokens } from '../../shared/cost.js';
 import { escapeHtml } from '../../shared/text.js';
 import type { CitationRef } from '../../analysis/pipeline.js';
 import type { OpinionCluster, StanceGroup } from '../../shared/types.js';
@@ -25,6 +26,8 @@ export interface AnalyzePayload {
   warnings: string[];
   calls: number;
   tokens: { prompt: number; completion: number };
+  /** 本次估算花费（元）；没有单价时 undefined（那就不显示金额） */
+  costCny?: number;
   analyzedAt: number;
   /** 帖子创建日期（v2 的 📅 帖子日期） */
   postDate?: string;
@@ -425,9 +428,10 @@ function resultBody(p: AnalyzePayload, editing = false): string {
     </div>
     ${noteBlock}
     ${editForm}
-    <div class="da-foot">结果已存在扩展内部（历史记录），不会自动下载任何文件 · 共 ${p.stats.total} 层有效评论${escapeHtml(rawNote)} · ${p.calls} 次调用 · 输入 ${p.tokens.prompt} / 输出 ${p.tokens.completion} tokens${
-      p.lexiconSuggestions ? ` · 📖 ${p.lexiconSuggestions} 条词典待确认` : ''
-    }</div>
+    <div class="da-foot">结果已存在扩展内部（历史记录），不会自动下载任何文件 · 共 ${p.stats.total} 层有效评论${escapeHtml(rawNote)} · ${p.calls} 次调用 · 输入 ${formatTokens(p.tokens.prompt)} / 输出 ${formatTokens(p.tokens.completion)} tokens${
+      // 单价未知就干脆不提钱：一个瞎猜的金额比没有金额更糟
+      p.costCny !== undefined ? ` · 约 ${formatCny(p.costCny)}` : ''
+    }${p.lexiconSuggestions ? ` · 📖 ${p.lexiconSuggestions} 条词典待确认` : ''}</div>
   `;
 }
 
@@ -467,6 +471,10 @@ export function renderBody(state: PanelState): string {
           <button class="da-idle-link" data-action="export-corpus">
             <span class="da-idle-title">📤 导出语料</span>
             <span class="da-idle-desc">把本组帖子导成 JSON，给建词典用</span>
+          </button>
+          <button class="da-idle-link" data-action="open-onboarding">
+            <span class="da-idle-title">🚀 三分钟上手</span>
+            <span class="da-idle-desc">第一次用？从选供应商到看懂结果，四步讲完 · 随时可重看</span>
           </button>
         </div>
         <div class="da-actions">
@@ -526,8 +534,10 @@ export function renderShell(ctx: RenderContext): string {
     }</button>
     <section class="da-panel" role="dialog" aria-label="讨论分析">
       <header class="da-head">
-        <div class="da-title" data-role="title" title="${escapeHtml(fullTitle)}"><span class="da-title-text" data-role="title-text">${escapeHtml(displayTitle)}</span><span class="da-title-date" data-role="title-date"${date ? '' : ' hidden'}>${escapeHtml(date)}</span></div>
+        <div class="da-grab" data-role="grab" aria-hidden="true"><span></span></div>
+        <div class="da-title" data-role="title" title="${escapeHtml(fullTitle)}"><span class="da-title-text" data-role="title-text">${escapeHtml(displayTitle)}</span><span class="da-title-date" data-role="title-date"${date ? '' : ' hidden'}>${escapeHtml(date)}</span><button class="da-title-close" data-action="minimize" data-role="title-close" title="收起面板" aria-label="收起面板"></button></div>
         <div class="da-head-actions">
+          <button class="da-icon wide" data-action="history-back" data-role="history-back" title="返回历史列表" hidden>← 历史</button>
           <button class="da-icon wide" data-action="history" title="历史记录">📜 历史</button>
           <button class="da-icon wide" data-action="lexicon" title="本组代号词典">📖 词典</button>
           <button class="da-icon" data-action="export-corpus" title="导出本组语料（建词典用）">📤</button>

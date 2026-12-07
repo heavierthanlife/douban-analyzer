@@ -811,6 +811,282 @@ function escapeHtml(s) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
+// src/shared/diagnose.ts
+var DIAG_SCHEMA = 1;
+var DIAG_KIND = "douban-ai-analyzer-diagnostics";
+var SECRET_PATTERNS = [
+  // OpenAI 风格 sk-xxx / sk-proj-xxx
+  /\bsk-[A-Za-z0-9_-]{6,}/g,
+  // GitHub 细粒度 PAT（这个项目自己推送用过）
+  /\bgithub_pat_[A-Za-z0-9_]{10,}/g,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}/g,
+  // Authorization: Bearer xxx
+  /\bBearer\s+[A-Za-z0-9._~+/-]{8,}=*/gi,
+  // key=xxx / api_key: "xxx" / apiKey=xxx
+  /\b(api[_-]?key|apikey|access[_-]?token|secret|password)\b\s*[:=]\s*["']?[^\s"',;)}]{4,}/gi,
+  // URL 查询串里的 key / token
+  /([?&](?:key|api_key|apikey|token|access_token|secret)=)[^&\s]+/gi,
+  // 一长串"看起来就是密钥"的字符（>=32 位字母数字）
+  /\b[A-Za-z0-9]{32,}\b/g
+];
+function redactSecrets(text) {
+  if (!text) return "";
+  let out = text;
+  for (const re of SECRET_PATTERNS) {
+    out = out.replace(re, (match, g1) => {
+      if (typeof g1 === "string" && match.startsWith(g1)) return `${g1}<\u5DF2\u62B9\u53BB>`;
+      if (/^bearer/i.test(match)) return "Bearer <\u5DF2\u62B9\u53BB>";
+      return "<\u5DF2\u62B9\u53BB>";
+    });
+  }
+  return out;
+}
+function hostOnly(url) {
+  try {
+    const u = new URL(url);
+    return u.host;
+  } catch {
+    return url.replace(/\/.*$/, "") || "\uFF08\u7A7A\uFF09";
+  }
+}
+function browserFamily(ua) {
+  const text = ua || "";
+  const chrome2 = /Chrome\/(\d+)/.exec(text);
+  const edge = /Edg\/(\d+)/.exec(text);
+  const firefox = /Firefox\/(\d+)/.exec(text);
+  const safari = /Version\/(\d+)[\d.]* Safari/.exec(text);
+  if (edge) return `Edge ${edge[1]}`;
+  if (chrome2) return `Chrome ${chrome2[1]}`;
+  if (firefox) return `Firefox ${firefox[1]}`;
+  if (safari) return `Safari ${safari[1]}`;
+  return text ? "\u5176\u5B83\u6D4F\u89C8\u5668" : "\u672A\u77E5";
+}
+var MAX_LOG_LINES = 60;
+var MAX_DETAIL_CHARS = 400;
+function pickLogs(logs) {
+  return [...logs].filter((l) => l.level === "warn" || l.level === "error").sort((a, b) => b.time - a.time).slice(0, MAX_LOG_LINES).map((l) => ({
+    time: new Date(l.time).toISOString(),
+    level: l.level,
+    step: l.step,
+    detail: redactSecrets(l.detail ?? "").slice(0, MAX_DETAIL_CHARS)
+  }));
+}
+function cleanSettings(settings) {
+  const out = {};
+  for (const [k, v] of Object.entries(settings)) {
+    if (/key|token|secret|password/i.test(k)) continue;
+    if (typeof v === "string") out[k] = redactSecrets(v).slice(0, 200);
+    else if (typeof v === "number" || typeof v === "boolean" || v === null) out[k] = v;
+    else out[k] = "<\u7565>";
+  }
+  return out;
+}
+function buildDiagnosticBundle(input, now = Date.now()) {
+  const bundle = {
+    kind: DIAG_KIND,
+    schema: DIAG_SCHEMA,
+    generatedAt: new Date(now).toISOString(),
+    app: { version: input.version },
+    browser: { family: browserFamily(input.userAgent ?? "") },
+    provider: {
+      id: input.provider.id,
+      name: input.provider.name ?? "",
+      host: hostOnly(input.provider.baseUrl ?? ""),
+      model: input.provider.model ?? "",
+      hasKey: input.provider.hasKey,
+      permission: input.provider.permission,
+      targets: input.provider.targets
+    },
+    settings: cleanSettings(input.settings),
+    history: input.history ?? { count: 0, floors: 0, groups: 0 },
+    logs: pickLogs(input.logs ?? [])
+  };
+  if (input.extra) {
+    const extra = {};
+    for (const [k, v] of Object.entries(input.extra)) {
+      extra[k] = typeof v === "string" ? redactSecrets(v).slice(0, 500) : v;
+    }
+    bundle.extra = extra;
+  }
+  return bundle;
+}
+function diagnosticFileName(now = Date.now()) {
+  const d = new Date(now);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `douban-ai-diagnostic-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.json`;
+}
+function describeBundle(b) {
+  return [
+    `\u6269\u5C55\u7248\u672C ${b.app.version}`,
+    b.browser.family,
+    `\u4F9B\u5E94\u5546 ${b.provider.id}${b.provider.model ? ` / ${b.provider.model}` : ""}`,
+    `\u6700\u8FD1 ${b.logs.length} \u6761\u544A\u8B66`,
+    `\u5386\u53F2 ${b.history.count} \u6761`
+  ].join(" \xB7 ");
+}
+
+// src/pages/onboarding.ts
+var ONBOARDING_SEEN_KEY = "onboardingSeenAt";
+var ONBOARDING_STEPS = [
+  {
+    title: "\u9009\u4E00\u4E2A AI \u4F9B\u5E94\u5546",
+    lead: "\u5206\u6790\u7528\u7684\u300C\u5927\u8111\u300D\u3002\u9009\u4E00\u5BB6\u3001\u586B\u4E2A Key\uFF0C\u5C31\u8FD9\u4E48\u591A\u3002",
+    body: `
+      <ul class="ob-list">
+        <li><b>\u65B0\u624B\u5148\u7528\u4FBF\u5B9C\u7684</b>\uFF1ADeepSeek\u3001\u667A\u8C31 GLM\u3001Kimi\u3001\u901A\u4E49 \u2014\u2014 \u4E00\u4E2A\u957F\u5E16\u901A\u5E38\u51E0\u5206\u94B1\u3002</li>
+        <li>\u624B\u91CC\u6709\u522B\u7684 Key \u4E5F\u884C\uFF1A49 \u5BB6\u91CC\u6311\uFF0C\u6216\u8005\u586B\u4EFB\u610F <b>OpenAI \u517C\u5BB9\u5730\u5740</b>\u3002</li>
+        <li>\u5217\u8868\u91CC\u7684 <i>plan</i> \u6807\u8BB0\u8868\u793A\u8FD9\u5BB6\u6709\u5957\u9910/\u5305\u6708\uFF0C\u8DD1\u91CF\u5927\u66F4\u5212\u7B97\u3002</li>
+      </ul>
+      <div class="ob-tip">\u70B9\u4E0B\u9762\u7684\u300C\u53BB\u9009\u4F9B\u5E94\u5546\u300D\uFF0C\u6211\u5728\u8BBE\u7F6E\u9875\u5DE6\u8FB9\u628A\u5217\u8868\u70B9\u4EAE\u7ED9\u4F60\u770B\u3002</div>`
+  },
+  {
+    title: "\u586B API Key",
+    lead: "Key \u76F8\u5F53\u4E8E\u4F60\u7684\u94B1\u5305\u5BC6\u7801\uFF0C\u53EA\u5B58\u5728\u8FD9\u53F0\u7535\u8111\u4E0A\u3002",
+    body: `
+      <ol class="ob-list ob-num">
+        <li>\u5230\u4F9B\u5E94\u5546\u5B98\u7F51\u540E\u53F0\u7533\u8BF7\u4E00\u4E2A Key\uFF08\u5F62\u5982 <code>sk-...</code>\uFF09\u3002</li>
+        <li>\u7C98\u8FDB\u53F3\u4FA7\u300CAPI Key\u300D\u8F93\u5165\u6846\uFF0C\u70B9 <b>\u4FDD\u5B58\u5E76\u4F7F\u7528</b>\u3002</li>
+        <li>\u987A\u624B\u70B9\u4E00\u4E0B <b>\u6D4B\u8BD5\u8FDE\u63A5</b> \u2014\u2014 \u7EFF\u5B57\u5C31\u662F\u901A\u4E86\uFF0C\u7EA2\u5B57\u4F1A\u628A\u539F\u56E0\u8BF4\u6E05\u695A\u3002</li>
+      </ol>
+      <div class="ob-tip">Key \u53EA\u5199\u5728\u6D4F\u89C8\u5668\u672C\u5730\u5B58\u50A8\u91CC\uFF0C\u4E0D\u4F1A\u4E0A\u4F20\u5230\u4EFB\u4F55\u300C\u6211\u8FD9\u8FB9\u7684\u670D\u52A1\u5668\u300D\u2014\u2014
+      \u8FD9\u4E2A\u6269\u5C55\u6CA1\u6709\u670D\u52A1\u5668\u3002\u5206\u6790\u65F6\u662F\u6D4F\u89C8\u5668<b>\u76F4\u63A5</b>\u628A\u5E16\u5B50\u53D1\u7ED9\u4F60\u9009\u7684\u90A3\u5BB6 AI\u3002</div>`
+  },
+  {
+    title: "\u56DE\u8C46\u74E3\u5F00\u59CB\u5206\u6790",
+    lead: "\u771F\u6B63\u5E72\u6D3B\u7684\u5730\u65B9\u5728\u8C46\u74E3\u9875\u9762\u4E0A\uFF0C\u4E0D\u5728\u8FD9\u4E2A\u8BBE\u7F6E\u9875\u3002",
+    body: `
+      <ul class="ob-list">
+        <li>\u6253\u5F00\u4EFB\u610F<b>\u5C0F\u7EC4\u5E16\u5B50</b>\uFF0C\u53F3\u4E0B\u89D2\u70B9 <b>\u{1F916} AI \u5206\u6790</b>\uFF1B\u5FEB\u6377\u952E <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>\uFF08Mac \u662F \u2318\uFF09\u3002</li>
+        <li>\u5728<b>\u5C0F\u7EC4\u5217\u8868\u9875</b>\uFF0C\u53F3\u4E0B\u89D2\u662F <b>\u{1F3B5} \u6279\u91CF\u5206\u6790</b>\uFF0C\u53EF\u4EE5\u4E00\u6B21\u8DD1\u591A\u5E16\u3002</li>
+        <li>\u624B\u673A\u4E0A\u6574\u5C4F\u62BD\u5C49\uFF0C<b>\u4ECE\u9876\u90E8\u6293\u624B\u5F80\u4E0B\u6ED1</b>\u5C31\u80FD\u6536\u8D77\u9762\u677F\u3002</li>
+      </ul>
+      <div class="ob-tip">\u7B2C\u4E00\u6B21\u8DD1\u5EFA\u8BAE\u6311\u4E2A 100 \u5C42\u4EE5\u5185\u7684\u5C0F\u5E16 \u2014\u2014 \u4FBF\u5B9C\u3001\u5FEB\uFF0C\u80FD\u7ACB\u523B\u770B\u51FA\u5B83\u9760\u4E0D\u9760\u8C31\u3002</div>`
+  },
+  {
+    title: "\u7ED3\u679C\u600E\u4E48\u7528",
+    lead: "\u5206\u6790\u5B8C\u4E0D\u662F\u8BFB\u4E00\u6BB5\u603B\u7ED3\u5C31\u7ED3\u675F\u4E86\u3002",
+    body: `
+      <ul class="ob-list">
+        <li>\u70B9\u6B63\u6587\u91CC\u7684 <b>#123</b> \u697C\u5C42\u53F7\uFF0C\u76F4\u63A5\u628A\u90A3\u4E00\u5C42\u539F\u6587\u8C03\u51FA\u6765\u770B\u3002</li>
+        <li>\u7ED3\u679C\u5E95\u90E8 <b>\u300C\u6709\u7591\u95EE\uFF1F\u6765\u95EE\u6211\uFF01\u300D</b> \u53EF\u4EE5\u8FFD\u95EE\uFF0C\u4E0D\u4F1A\u518D\u82B1\u4E00\u6B21\u5168\u91CF\u5206\u6790\u7684\u94B1\u3002</li>
+        <li>\u9876\u90E8 <b>\u{1F4DC} \u5386\u53F2</b> \u5B58\u7740\u6240\u6709\u8DD1\u8FC7\u7684\u5E16\uFF1B<b>\u{1F4D6} \u8BCD\u5178</b> \u8BB0\u672C\u7EC4\u9ED1\u8BDD\uFF08\u{1F42D} \u2192 \u67D0\u67D0\uFF09\u3002</li>
+        <li>\u5206\u6790\u524D\u4F1A\u5148\u7ED9\u4E00\u4E2A <b>\u9884\u4F30\u8D39\u7528</b>\uFF1B\u8BBE\u7F6E\u9875\u91CC\u7684 <b>\u5355\u6B21\u9884\u7B97\u4E0A\u9650</b> \u80FD\u515C\u4F4F\u624B\u6ED1\u3002</li>
+      </ul>
+      <div class="ob-tip">\u5168\u90E8\u8BB0\u5F55\u90FD\u5728\u672C\u5730\uFF0C\u6362\u7535\u8111\u8BF7\u7528\u300C\u8BBE\u7F6E \u2192 \u6570\u636E \u2192 \u5BFC\u51FA JSON\u300D\u5E26\u8D70\uFF0C\u6CA1\u6709\u4E91\u540C\u6B65\u3002</div>`
+  }
+];
+function stepLabel(index, total = ONBOARDING_STEPS.length) {
+  const isLast = index >= total - 1;
+  return {
+    primary: isLast ? "\u77E5\u9053\u4E86\uFF0C\u5F00\u59CB\u7528" : "\u4E0B\u4E00\u6B65",
+    isLast,
+    prev: index > 0
+  };
+}
+function openOnboarding(opts = {}) {
+  document.querySelector(".ob-backdrop")?.remove();
+  let index = 0;
+  const backdrop = document.createElement("div");
+  backdrop.className = "ob-backdrop";
+  backdrop.innerHTML = `
+    <section class="ob-card" role="dialog" aria-modal="true" aria-label="\u4E09\u5206\u949F\u4E0A\u624B">
+      <div class="ob-head">
+        <strong class="ob-title"></strong>
+        <button class="ob-x" data-ob="close" aria-label="\u5173\u95ED">\u2715</button>
+      </div>
+      <div class="ob-dots" data-ob="dots"></div>
+      <p class="ob-lead"></p>
+      <div class="ob-body"></div>
+      <div class="ob-foot">
+        <button class="ob-ghost" data-ob="prev">\u4E0A\u4E00\u6B65</button>
+        <span class="ob-count"></span>
+        <button class="primary" data-ob="next"></button>
+      </div>
+    </section>`;
+  const q = (sel) => backdrop.querySelector(sel);
+  const close = () => {
+    backdrop.remove();
+    document.removeEventListener("keydown", onKey, true);
+    opts.onClose?.();
+  };
+  const render = () => {
+    const step = ONBOARDING_STEPS[index];
+    q(".ob-title").textContent = step.title;
+    q(".ob-lead").textContent = step.lead;
+    q(".ob-body").innerHTML = step.body;
+    const { primary, prev } = stepLabel(index);
+    const nextBtn = q('[data-ob="next"]');
+    nextBtn.textContent = primary;
+    q('[data-ob="prev"]').style.visibility = prev ? "visible" : "hidden";
+    q(".ob-count").textContent = `${index + 1} / ${ONBOARDING_STEPS.length}`;
+    q('[data-ob="dots"]').innerHTML = ONBOARDING_STEPS.map(
+      (_, i) => `<i class="${i === index ? "on" : ""}"></i>`
+    ).join("");
+    if (index === 0 && opts.onPickProvider) {
+      const tip = backdrop.querySelector(".ob-tip");
+      if (tip) {
+        const btn = document.createElement("button");
+        btn.className = "ob-inline";
+        btn.textContent = "\u53BB\u9009\u4F9B\u5E94\u5546 \u2192";
+        btn.addEventListener("click", () => {
+          close();
+          opts.onPickProvider?.();
+        });
+        tip.appendChild(document.createElement("br"));
+        tip.appendChild(btn);
+      }
+    }
+  };
+  const onKey = (ev) => {
+    if (ev.key === "Escape") {
+      ev.stopPropagation();
+      close();
+    } else if (ev.key === "ArrowRight" && index < ONBOARDING_STEPS.length - 1) {
+      index += 1;
+      render();
+    } else if (ev.key === "ArrowLeft" && index > 0) {
+      index -= 1;
+      render();
+    }
+  };
+  backdrop.addEventListener("click", (ev) => {
+    const target = ev.target;
+    if (target === backdrop) {
+      close();
+      return;
+    }
+    const act = target.closest("[data-ob]")?.dataset["ob"];
+    if (act === "close") close();
+    else if (act === "prev" && index > 0) {
+      index -= 1;
+      render();
+    } else if (act === "next") {
+      if (index >= ONBOARDING_STEPS.length - 1) close();
+      else {
+        index += 1;
+        render();
+      }
+    }
+  });
+  document.addEventListener("keydown", onKey, true);
+  document.body.appendChild(backdrop);
+  render();
+}
+async function markOnboardingSeen() {
+  try {
+    await chrome.storage.local.set({ [ONBOARDING_SEEN_KEY]: Date.now() });
+  } catch {
+  }
+}
+async function hasSeenOnboarding() {
+  try {
+    const got = await chrome.storage.local.get(ONBOARDING_SEEN_KEY);
+    return typeof got[ONBOARDING_SEEN_KEY] === "number";
+  } catch {
+    return false;
+  }
+}
+
 // src/pages/options.ts
 var $ = (id) => {
   const el = document.getElementById(id);
@@ -1271,6 +1547,37 @@ async function deleteSavedTarget(id) {
     toast(`\u5220\u9664\u5931\u8D25\uFF1A${err instanceof Error ? err.message : String(err)}`);
   }
 }
+function renderOnboardBanner() {
+  const slot = document.getElementById("onboard-banner");
+  if (!slot) return;
+  slot.innerHTML = `
+    <div class="ob-banner">
+      <span class="ob-banner-ico">\u{1F680}</span>
+      <span class="ob-banner-text">
+        <b>\u4E09\u5206\u949F\u4E0A\u624B</b>
+        <span class="ob-banner-sub"> \xB7 \u6CA1\u914D\u8FC7 AI \u7684\u8BDD\uFF0C\u5148\u770B\u8FD9\u4E2A\u518D\u5F80\u4E0B\u7FFB</span>
+      </span>
+      <button id="ob-open">\u770B\u4E00\u904D</button>
+    </div>`;
+  document.getElementById("ob-open")?.addEventListener("click", () => openWizard());
+}
+function openWizard() {
+  openOnboarding({
+    onPickProvider: () => {
+      const list = document.getElementById("pv-list");
+      list?.scrollIntoView({ behavior: "smooth", block: "center" });
+      document.getElementById("pv-search")?.focus();
+    },
+    onClose: () => {
+      void markOnboardingSeen();
+    }
+  });
+}
+async function maybeAutoOpenOnboarding() {
+  const forced = location.hash === "#onboarding";
+  if (!forced && await hasSeenOnboarding()) return;
+  openWizard();
+}
 function renderFreePresetBanner() {
   const box = document.getElementById("free-preset-banner");
   const config = state.config;
@@ -1467,6 +1774,31 @@ function bindSettings() {
   maxTopics.addEventListener("change", () => {
     void patchSettings({ maxTopics: Math.min(30, Math.max(3, Number(maxTopics.value) || 12)) });
   });
+  const maxSpend = $("set-maxspend");
+  maxSpend.value = s.maxSpendCny > 0 ? String(s.maxSpendCny) : "";
+  maxSpend.addEventListener("change", () => {
+    const v = Number(maxSpend.value);
+    void patchSettings({ maxSpendCny: Number.isFinite(v) && v > 0 ? v : 0 });
+  });
+  const priceIn = $("set-price-in");
+  const priceOut = $("set-price-out");
+  priceIn.value = typeof s.priceInputPerM === "number" ? String(s.priceInputPerM) : "";
+  priceOut.value = typeof s.priceOutputPerM === "number" ? String(s.priceOutputPerM) : "";
+  const savePrice = () => {
+    const a = Number(priceIn.value);
+    const b = Number(priceOut.value);
+    const hasA = priceIn.value.trim() !== "" && Number.isFinite(a) && a >= 0;
+    const hasB = priceOut.value.trim() !== "" && Number.isFinite(b) && b >= 0;
+    if (hasA && hasB) {
+      void patchSettings({ priceInputPerM: a, priceOutputPerM: b });
+    } else if (!hasA && !hasB) {
+      void patchSettings({ priceInputPerM: null, priceOutputPerM: null });
+    } else {
+      toast("\u5355\u4EF7\u8981\u8F93\u5165\u548C\u8F93\u51FA\u90FD\u586B\u624D\u751F\u6548\uFF08\u53EA\u586B\u4E00\u534A\u4F1A\u7EE7\u7EED\u7528\u5185\u7F6E\u53C2\u8003\u4EF7\uFF09");
+    }
+  };
+  priceIn.addEventListener("change", savePrice);
+  priceOut.addEventListener("change", savePrice);
   const ctx = $("set-ctx");
   ctx.value = s.contextWindowOverride ? String(s.contextWindowOverride) : "";
   ctx.addEventListener("change", () => {
@@ -2004,6 +2336,49 @@ function triggerDownload(filename, content, mime) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1e3);
 }
+async function exportDiagnostics() {
+  try {
+    const [info, logs, stats] = await Promise.all([
+      send({ type: "providers:info" }),
+      send({
+        type: "logs:list",
+        level: "all",
+        limit: 500
+      }),
+      send({ type: "history:stats" })
+    ]);
+    const bundle = buildDiagnosticBundle({
+      version: chrome.runtime.getManifest().version,
+      userAgent: navigator.userAgent,
+      provider: {
+        id: info.providerId ?? state.config?.providerId ?? "",
+        name: info.providerName ?? "",
+        baseUrl: info.baseUrl ?? state.config?.baseUrl ?? "",
+        model: info.model ?? state.config?.model ?? "",
+        hasKey: Boolean(info.hasKey),
+        permission: Boolean(info.permission),
+        targets: Number(info.targets ?? 0)
+      },
+      settings: state.config?.analysis ?? {},
+      logs: logs.logs ?? [],
+      history: {
+        count: Number(stats.count ?? 0),
+        floors: Number(stats.floors ?? 0),
+        groups: Number(stats.groups ?? 0)
+      }
+    });
+    triggerDownload(diagnosticFileName(), JSON.stringify(bundle, null, 2), "application/json");
+    toast(`\u5DF2\u5BFC\u51FA\u8BCA\u65AD\u5305\uFF1A${describeBundle(bundle)}`);
+  } catch (err) {
+    toast(`\u5BFC\u51FA\u5931\u8D25\uFF1A${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+function bindDiagnostics() {
+  const btn = document.getElementById("diag-export");
+  btn?.addEventListener("click", () => {
+    void exportDiagnostics();
+  });
+}
 function bindData() {
   $("data-export-html").addEventListener("click", () => {
     void (async () => {
@@ -2146,6 +2521,9 @@ async function init() {
   void refreshDataCount();
   void renderStatus();
   renderFreePresetBanner();
+  renderOnboardBanner();
+  void maybeAutoOpenOnboarding();
+  bindDiagnostics();
   bindLexGroups();
   bindLexPresets();
   renderLexPresets();

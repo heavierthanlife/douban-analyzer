@@ -42,6 +42,7 @@ interface HistoryEntryLite {
   topLiked?: { floor: number; authorName: string; text: string; likes: number }[];
   calls?: number;
   tokens?: { prompt: number; completion: number };
+  costCny?: number;
   warnings?: string[];
   citations?: { id: string; floor: number; authorName: string; text: string }[];
   provider?: { id: string; model: string; label?: string };
@@ -348,6 +349,7 @@ export function openHistoryPanel(deps: HistoryPanelDeps): { close: () => void } 
         warnings: entry.warnings ?? [],
         calls: entry.calls ?? 0,
         tokens: entry.tokens ?? { prompt: 0, completion: 0 },
+        ...(entry.costCny !== undefined ? { costCny: entry.costCny } : {}),
         analyzedAt: entry.analyzedAt,
         postDate: entry.postDate,
         provider: entry.provider,

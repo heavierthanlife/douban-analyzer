@@ -18,6 +18,10 @@ export const DEFAULT_SETTINGS: AnalysisSettings = {
   stanceClustering: true,
   followupMaxFloors: 30,
   followupEnabled: true,
+  // 0 = 不限：新手最怕的是"点一下不知道扣多少"，不是"被拦住"，所以默认不拦，只报数
+  maxSpendCny: 0,
+  priceInputPerM: null,
+  priceOutputPerM: null,
 };
 
 export const DEFAULT_CONFIG: ConfigV2 = {

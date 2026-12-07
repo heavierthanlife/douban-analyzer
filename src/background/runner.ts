@@ -16,6 +16,7 @@ import type { HistoryStore } from './history.js';
 import { applySeed, emptyLexicon, type LexiconStore } from '../lexicon/store.js';
 import { seedPresetForGroup } from '../lexicon/presets.js';
 import { endpointKey, findTarget, type StorageLike } from './storage.js';
+import { resolvePrice } from '../shared/cost.js';
 
 export interface RunnerDeps {
   config: ConfigV2;
@@ -203,6 +204,15 @@ export async function analyzeOne(opts: AnalyzeOneOptions): Promise<RunnerResult>
   const client = new DoubanClient({ fetchImpl: doubanFetchImpl });
   const settings: AnalysisSettings = config.analysis;
 
+  // 单价解析：本地模型=0；用户填了两个单价就用它；否则用内置参考价。
+  // 拿不到单价（小众/自定义供应商且没填）→ 不传 spend，面板就不显示金额、也不设上限。
+  const price = resolvePrice(
+    preset.id,
+    { input: settings.priceInputPerM ?? null, output: settings.priceOutputPerM ?? null },
+    preset.baseUrl,
+  );
+  const limitCny = Number(settings.maxSpendCny) > 0 ? Number(settings.maxSpendCny) : 0;
+
   const output = await runAnalysis({
     topicId: opts.topicId,
     url: opts.url,
@@ -213,6 +223,7 @@ export async function analyzeOne(opts: AnalyzeOneOptions): Promise<RunnerResult>
     previous,
     signal,
     onProgress,
+    ...(price ? { spend: { price, limitCny } } : {}),
     lexiconLoader: async (groupId, groupName) => {
       if (!groupId) return null;
       const current = (await lexiconStore.get(groupId)) ?? emptyLexicon(groupId, groupName || '');
@@ -260,6 +271,7 @@ export async function analyzeOne(opts: AnalyzeOneOptions): Promise<RunnerResult>
     topLiked: output.topLiked,
     calls: output.calls,
     tokens: output.tokens,
+    ...(output.costCny !== undefined ? { costCny: output.costCny } : {}),
     warnings: output.warnings,
     citations: output.citations,
     provider: { id: preset.id, model, label: resolveProviderLabel(config, preset) },

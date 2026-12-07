@@ -1288,6 +1288,67 @@
   font-size: 15px;
 }
 
+/*
+ * 手机端必须有一个"一眼就能看见的出口"。
+ *
+ * 桌面端把 ✕ 排在按钮条最后没问题（一行放得下）；手机端按钮条是横向滚动的，
+ * ✕ 一开始就滚在屏幕外面 —— 用户找不到关闭，只能退浏览器，整个页面都丢了。
+ * 所以把 ✕ 钉在标题行右端：标题行不在横向滚动区里，永远可见。
+ */
+.da-title-close {
+  display: none;
+}
+
+/* 字形走伪元素：按钮里不放文本节点，别把 .da-title 的 textContent 弄脏 */
+.da-root.mobile .da-title-close::before {
+  content: '✕';
+}
+
+.da-root.mobile .da-title-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  flex: 0 0 auto;
+  min-width: 40px;
+  min-height: 40px;
+  margin-top: -8px;
+  margin-bottom: -8px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--da-fg);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.da-root.mobile .da-title-close:active {
+  background: var(--da-accent-soft);
+}
+
+/* 顶部抓手：告诉用户"这里可以往下拖"，也是手势最稳的落点 */
+.da-grab {
+  display: none;
+}
+
+.da-root.mobile .da-grab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 14px;
+  flex: 0 0 auto;
+  touch-action: pan-x;
+}
+
+.da-root.mobile .da-grab > span {
+  width: 40px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--da-muted);
+  opacity: 0.5;
+}
+
 /* 操作按钮整排可滚动，不再折行把标题挤没 */
 .da-root.mobile .da-head-actions {
   flex-wrap: nowrap;
@@ -1298,6 +1359,10 @@
 }
 .da-root.mobile .da-head-actions::-webkit-scrollbar {
   display: none;
+}
+
+.da-icon[hidden] {
+  display: none !important;
 }
 
 .da-root.mobile .da-icon {

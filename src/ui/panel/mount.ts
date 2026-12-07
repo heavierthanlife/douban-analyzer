@@ -142,6 +142,14 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   let state: PanelState = { status: 'idle' };
   let currentPayload: AnalyzePayload | null = null;
   /**
+   * 当前结果是从「历史记录」里点开的。
+   *
+   * 手机的整屏抽屉里点开一条历史后，没有"上一页"可退 —— 页面栈上只有那个抽屉，
+   * 而抽屉在点开时已经关掉了。所以要额外给一个「← 历史」把列表原样调回来，
+   * 否则用户只能退浏览器、丢掉整个网页。
+   */
+  let openedFromHistory = false;
+  /**
    * 当前面板正在展示哪一帖。
    *
    * 不能直接用挂载时的 topicId：小组列表页的 topicId 永远是空，
@@ -751,6 +759,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
         }
         state = { status: 'result', payload };
         currentPayload = payload;
+        openedFromHistory = true;
         setShownTopic(topicIdOf(payload));
         paint();
         open();
@@ -931,6 +940,9 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   function paint(): void {
     syncPanelTitle();
     if (!body) return;
+    // 「← 历史」只在"从历史点开的结果页"上出现，别的时候藏起来
+    const backBtn = root.querySelector<HTMLElement>('[data-role="history-back"]');
+    if (backBtn) backBtn.hidden = !(openedFromHistory && state.status === 'result');
     if (!bodyOwnedByBatch) {
       // 追问开关是运行期配置，不写进历史
       const view =
@@ -1004,6 +1016,8 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   // ───────────────────────── 动作 ─────────────────────────
 
   async function startAnalysis(): Promise<void> {
+    // 重新分析 / 继续分析都不再是"历史详情"，返回入口要收起来
+    openedFromHistory = false;
     if (isGroup) {
       openBatch();
       open();
@@ -1139,6 +1153,10 @@ export function mountPanel(opts: MountOptions): PanelHandle {
       case 'history':
         openHistory();
         break;
+      case 'history-back':
+        // 只把列表重新调出来，不动背后的结果页：用户关掉抽屉还是回到原来那条记录
+        openHistory();
+        break;
       case 'thinking':
         cycleThinking();
         break;
@@ -1195,6 +1213,9 @@ export function mountPanel(opts: MountOptions): PanelHandle {
         break;
       case 'open-options':
         void chrome.runtime.openOptionsPage();
+        break;
+      case 'open-onboarding':
+        void sendMsg({ type: 'options:open', hash: 'onboarding' });
         break;
       case 'copy': {
         if (currentPayload) void copyText(renderPlainText(currentPayload));
@@ -1379,11 +1400,14 @@ export function mountPanel(opts: MountOptions): PanelHandle {
    */
   let touchStart = { x: 0, y: 0, at: 0 };
   const onPointerDown = (ev: PointerEvent): void => {
-    if ((ev.target as HTMLElement).closest('[data-action]')) return;
     if (mobile) {
+      // 手机上没有别的指针用途：无论落点是不是按钮都要记起点。
+      // 之前这条早退写在 mobile 分支之前，落在按钮条上的下滑拿的是**上一次**手势的
+      // 起点去算位移，于是"有时能关、有时关不掉" —— 位置越偏越容易失灵。
       touchStart = { x: ev.clientX, y: ev.clientY, at: Date.now() };
       return;
     }
+    if ((ev.target as HTMLElement).closest('[data-action]')) return;
     dragging = true;
     hasDragged = false;
     const rect = panel?.getBoundingClientRect();
@@ -1404,12 +1428,15 @@ export function mountPanel(opts: MountOptions): PanelHandle {
     if (mobile) {
       const dx = ev.clientX - touchStart.x;
       const dy = ev.clientY - touchStart.y;
+      // 起点必须是这一轮才记的：手指按在标题栏外、松手落在标题栏上的情况不该误关面板
+      const fresh = touchStart.at > 0 && Date.now() - touchStart.at < 1500;
       // 往下滑一段就收起面板（面板本身是全屏的，不需要"移动"它）
-      if (isSwipeDownDismiss({ startX: touchStart.x, startY: touchStart.y, endX: ev.clientX, endY: ev.clientY })) {
+      if (fresh && isSwipeDownDismiss({ startX: touchStart.x, startY: touchStart.y, endX: ev.clientX, endY: ev.clientY })) {
         minimize();
       } else if (exceedsTouchSlop(dx, dy)) {
         // 横向或向上乱滑：不做事，只是别误触发页面的点击
       }
+      touchStart = { x: 0, y: 0, at: 0 };
       return;
     }
     const wasDragging = dragging;
@@ -1420,6 +1447,10 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   head?.addEventListener('pointerdown', onPointerDown);
   head?.addEventListener('pointermove', onPointerMove);
   head?.addEventListener('pointerup', onPointerUp);
+  // 手势被系统打断（来电、切后台）：清掉起点，别让残留坐标影响下一次
+  head?.addEventListener('pointercancel', () => {
+    touchStart = { x: 0, y: 0, at: 0 };
+  });
   // 双击标题栏：忘了拖到哪去了就复位到默认右下角（顺手清掉记忆）
   head?.addEventListener('dblclick', (ev) => {
     if ((ev.target as HTMLElement).closest('[data-action]')) return;

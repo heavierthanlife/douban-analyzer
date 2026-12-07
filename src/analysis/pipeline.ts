@@ -35,7 +35,14 @@ import {
 } from '../lexicon/store.js';
 import { novelTerms, renderLexiconGlossary, scanLexicon, type LexiconHit } from '../lexicon/scan.js';
 import { segmentComments } from './segmenter.js';
-import { planBudget } from '../shared/token-budget.js';
+import { planBudget, estimateTokens } from '../shared/token-budget.js';
+import {
+  costOf,
+  describeEstimate,
+  estimatePlan,
+  spendLimitMessage,
+  type Price,
+} from '../shared/cost.js';
 import {
   buildDirectPrompt,
   buildFallbackPrompt,
@@ -87,6 +94,11 @@ export interface RunAnalysisOptions {
   lexiconLoader?: (groupId: string, groupName: string) => Promise<import('../shared/types.js').GroupLexicon | null>;
   /** 词典有更新时回写（累计证据 / 新建议 / 命中次数） */
   onLexiconUpdate?: (lexicon: import('../shared/types.js').GroupLexicon) => Promise<void> | void;
+  /**
+   * 花钱的边界。price 拿不到就不传 —— 那种情况下不显示金额、也不设上限
+   * （没有单价就没有"多少钱"这回事，硬设一个 token 上限对用户没意义）。
+   */
+  spend?: { price: Price; limitCny?: number };
 }
 
 export interface CitationRef {
@@ -116,6 +128,8 @@ export interface RunAnalysisOutput {
   idSet: Set<string>;
   calls: number;
   tokens: { prompt: number; completion: number };
+  /** 本次估算花费（元）；没有单价时为 undefined */
+  costCny?: number;
   mode: { mode: AnalysisResult['mode']; reason: string };
   incremental: { isIncremental: boolean; added: number; note: string };
   total: number;
@@ -137,6 +151,32 @@ export async function runAnalysis(opts: RunAnalysisOptions): Promise<RunAnalysis
   let calls = 0;
   /** 因为输出超长而精简重试成功的段数（最后合并成一条提示，不逐段刷屏） */
   const tokens = { prompt: 0, completion: 0 };
+  const spend = opts.spend;
+  let spentCny = 0;
+
+  /**
+   * 发请求之前先算一下"这一发要花多少"，超上限就直接停。
+   *
+   * 停的方式是抛错而不是静默截断：用户看到的是"上限"和"怎么改"，
+   * 而不是一个看起来正常、其实少了几段的总结。
+   */
+  const guardSpend = (messages: ChatMessage[], maxTokens: number): void => {
+    if (!spend) return;
+    const promptTokens = messages.reduce((n, m) => n + estimateTokens(m.content), 0) + 24;
+    const next = costOf(promptTokens, Math.round(maxTokens * 0.55), spend.price);
+    const limit = spend.limitCny ?? 0;
+    if (limit > 0 && spentCny + next > limit) {
+      throw new Error(spendLimitMessage(spentCny, next, limit, calls));
+    }
+  };
+
+  const accountSpend = (resp: { usage?: { promptTokens?: number; completionTokens?: number } }, messages: ChatMessage[], maxTokens: number): void => {
+    if (!spend) return;
+    const promptTokens =
+      resp.usage?.promptTokens ?? messages.reduce((n, m) => n + estimateTokens(m.content), 0) + 24;
+    const completionTokens = resp.usage?.completionTokens ?? Math.round(maxTokens * 0.55);
+    spentCny += costOf(promptTokens, completionTokens, spend.price);
+  };
 
   const emit = (e: ProgressEvent): void => onProgress?.(e);
   const ensureNotAborted = (): void => {
@@ -152,10 +192,12 @@ export async function runAnalysis(opts: RunAnalysisOptions): Promise<RunAnalysis
     jsonMode = false,
   ): Promise<import('../shared/types.js').LlmResponse> => {
     ensureNotAborted();
+    guardSpend(messages, maxTokens);
     const resp = await chat({ messages, temperature, maxTokens, label, thinking, jsonMode, signal: opts.signal });
     calls += 1;
     if (resp.usage?.promptTokens) tokens.prompt += resp.usage.promptTokens;
     if (resp.usage?.completionTokens) tokens.completion += resp.usage.completionTokens;
+    accountSpend(resp, messages, maxTokens);
     return resp;
   };
 
@@ -172,6 +214,7 @@ export async function runAnalysis(opts: RunAnalysisOptions): Promise<RunAnalysis
   ): Promise<string> => {
     ensureNotAborted();
     let streamed = 0;
+    guardSpend(messages, maxTokens);
     const resp = await chat({
       messages,
       temperature,
@@ -191,6 +234,7 @@ export async function runAnalysis(opts: RunAnalysisOptions): Promise<RunAnalysis
     calls += 1;
     if (resp.usage?.promptTokens) tokens.prompt += resp.usage.promptTokens;
     if (resp.usage?.completionTokens) tokens.completion += resp.usage.completionTokens;
+    accountSpend(resp, messages, maxTokens);
     return resp.text;
   };
 
@@ -379,6 +423,13 @@ export async function runAnalysis(opts: RunAnalysisOptions): Promise<RunAnalysis
   const idSet = new Set(comments.map((c) => c.id));
   const target = plan.target;
   const segments = segmentComments(target, budget.segmentBudget);
+
+  // 真正开跑之前先把"大概要花多少"报给用户：此刻分段已定，是唯一能算准的时点
+  if (spend) {
+    const perSegmentText = segments.map((seg) => seg.comments.reduce((n, c) => n + estimateTokens(c.text), 0));
+    const est = estimatePlan(perSegmentText, segments.length, budget, spend.price);
+    emit({ stage: 'map', message: describeEstimate(est, spend.limitCny), percent: 52 });
+  }
 
 
   const COMPACT_HINT =
@@ -759,6 +810,7 @@ export async function runAnalysis(opts: RunAnalysisOptions): Promise<RunAnalysis
     idSet,
     calls,
     tokens,
+    ...(spend ? { costCny: spentCny } : {}),
     mode: decision,
     incremental: { isIncremental: plan.isIncremental, added: plan.added, note: plan.note },
     total: comments.length,
