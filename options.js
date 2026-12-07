@@ -1872,26 +1872,35 @@ async function deleteSavedTarget(id) {
     toast(`\u5220\u9664\u5931\u8D25\uFF1A${err instanceof Error ? err.message : String(err)}`);
   }
 }
+var tutorialHubOpen = false;
 function renderTutorialHub() {
   const slot = document.getElementById("tutorial-hub");
   if (!slot) return;
+  const open = tutorialHubOpen;
   slot.innerHTML = `
-    <div class="tour-hub">
-      <div class="tour-hub-head">
-        <strong>\u{1F4D6} \u6559\u7A0B</strong>
-        <span class="hint">\u4E09\u5957\u5206\u5F00\u8BB2\uFF0C\u5404\u5728\u5404\u7684\u9875\u9762\u81EA\u52A8\u51FA\u73B0\u4E00\u6B21 \xB7 \u770B\u8FC7\u4E5F\u80FD\u5728\u8FD9\u91CD\u770B</span>
-      </div>
-      ${TOUR_CATALOG.map(
+    <div class="tour-hub${open ? " open" : ""}">
+      <button class="tour-hub-toggle" data-tour-toggle aria-expanded="${open ? "true" : "false"}">
+        <span class="tour-hub-title">\u{1F4D6} \u6559\u7A0B</span>
+        <span class="tour-hub-summary">\u8BBE\u7F6E\u9875 \xB7 \u8BBA\u575B\u9875 \xB7 \u697C\u5185\u9875\uFF0C\u5404\u5728\u81EA\u5DF1\u7684\u9875\u9762\u4E0A\u51FA\u73B0\u4E00\u6B21</span>
+        <span class="tour-hub-chev">${open ? "\u6536\u8D77" : "\u91CD\u770B"}</span>
+      </button>
+      <div class="tour-hub-list"${open ? "" : " hidden"}>
+        ${TOUR_CATALOG.map(
     (t) => `
-        <button class="tour-row" data-tour-scope="${t.scope}">
-          <span class="tour-row-main">
-            <span class="tour-row-title">${escapeHtml(t.title)}</span>
-            <span class="tour-row-desc">${escapeHtml(t.desc)}</span>
-          </span>
-          <span class="tour-row-btn">\u91CD\u770B</span>
-        </button>`
+          <button class="tour-row" data-tour-scope="${t.scope}">
+            <span class="tour-row-main">
+              <span class="tour-row-title">${escapeHtml(t.title)}</span>
+              <span class="tour-row-desc">${escapeHtml(t.desc)}</span>
+            </span>
+            <span class="tour-row-btn">\u770B</span>
+          </button>`
   ).join("")}
+      </div>
     </div>`;
+  slot.querySelector("[data-tour-toggle]")?.addEventListener("click", () => {
+    tutorialHubOpen = !tutorialHubOpen;
+    renderTutorialHub();
+  });
   slot.querySelectorAll("[data-tour-scope]").forEach((row) => {
     row.addEventListener("click", () => {
       const scope = row.dataset["tourScope"];

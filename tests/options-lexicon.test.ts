@@ -599,14 +599,38 @@ describe('分析参数：追问开关', () => {
 
 
 describe('教程中心：三套教程各在各的页面', () => {
-  it('顶部列出三个入口，每套都能单独重看', async () => {
+  it('默认折叠成一行，不占首屏四行高度', async () => {
     const h = boot();
     await wait(100);
+    const list = h.window.document.querySelector('.tour-hub-list') as HTMLElement;
+    expect(list.hasAttribute('hidden')).toBe(true);
+    const toggle = h.window.document.querySelector('[data-tour-toggle]') as HTMLElement;
+    expect(toggle.textContent).toContain('📖 教程');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    // 三行还在 DOM 里，只是折叠着
+    expect(h.window.document.querySelectorAll('[data-tour-scope]')).toHaveLength(3);
+  });
+
+  it('点一下展开，再点收起', async () => {
+    const h = boot();
+    await wait(100);
+    const doc = h.window.document;
+    h.click('[data-tour-toggle]');
+    expect((doc.querySelector('.tour-hub-list') as HTMLElement).hasAttribute('hidden')).toBe(false);
+    expect(doc.querySelector('[data-tour-toggle]')?.getAttribute('aria-expanded')).toBe('true');
+    h.click('[data-tour-toggle]');
+    expect((doc.querySelector('.tour-hub-list') as HTMLElement).hasAttribute('hidden')).toBe(true);
+  });
+
+  it('展开后三行对应三个页面，每行都能单独重看', async () => {
+    const h = boot();
+    await wait(100);
+    h.click('[data-tour-toggle]');
     const rows = h.window.document.querySelectorAll('[data-tour-scope]');
     expect(rows).toHaveLength(3);
     const scopes = [...rows].map((r) => (r as HTMLElement).dataset['tourScope']);
     expect(scopes).toEqual(['options', 'group', 'topic']);
-    for (const row of rows) expect(row.textContent).toContain('重看');
+    for (const row of rows) expect(row.textContent).toContain('看');
   });
 
   it('第一次打开设置页自动弹「设置页」那套，停在第一步', async () => {
@@ -623,6 +647,7 @@ describe('教程中心：三套教程各在各的页面', () => {
     const h = boot({}, { tutorialSeen: { options: 1 } });
     await wait(120);
     expect(h.window.document.querySelector('.tour-root')).toBeNull();
+    h.click('[data-tour-toggle]');
     h.click('[data-tour-scope="options"]');
     expect(h.window.document.querySelector('.tour-root')).toBeTruthy();
   });
@@ -636,6 +661,7 @@ describe('教程中心：三套教程各在各的页面', () => {
   it('在设置页看论坛页/楼内页那套时，先说明"这里只是说明，动手请回那个页面"', async () => {
     const h = boot({}, { tutorialSeen: { options: 1 } });
     await wait(100);
+    h.click('[data-tour-toggle]');
     h.click('[data-tour-scope="group"]');
     const body = h.window.document.querySelector('.tour-body')?.textContent ?? '';
     expect(body).toContain('论坛页（小组列表）');
