@@ -222,31 +222,46 @@
         background: var(--card); color: var(--text); font: inherit;
       }
 
-      /* ── 教程中心：三行入口，点哪套看哪套 ── */
+      /* ── 教程入口：默认折叠成一行，点开才是三行目录 ── */
       .tour-hub {
-        display: flex; flex-direction: column; gap: 2px;
-        margin: 0 0 16px; padding: 6px 4px;
-        border: 1px solid var(--line); border-radius: 12px; background: var(--card);
+        margin: 0 0 16px; padding: 2px;
+        border: 1px solid var(--line); border-radius: 11px; background: var(--card);
       }
-      .tour-hub-head {
-        display: flex; align-items: baseline; gap: 8px;
-        padding: 6px 10px 8px;
+      .tour-hub-toggle {
+        display: flex; align-items: center; gap: 10px; width: 100%;
+        padding: 8px 12px; border: none; border-radius: 9px;
+        background: transparent; color: inherit; font: inherit;
+        text-align: left; cursor: pointer;
       }
-      .tour-hub-head strong { font-size: 13px; }
-      .tour-hub-head .hint { margin: 0; font-size: 12px; }
+      .tour-hub-toggle:hover { background: var(--accent-soft); }
+      .tour-hub-title { font-weight: 600; font-size: 13px; flex: 0 0 auto; }
+      .tour-hub-summary {
+        flex: 1; min-width: 0; font-size: 12px; color: var(--muted);
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      .tour-hub-chev {
+        flex: 0 0 auto; font-size: 12px; padding: 3px 10px;
+        border-radius: 7px; border: 1px solid var(--line); color: var(--muted);
+      }
+      .tour-hub-toggle:hover .tour-hub-chev { border-color: var(--accent); color: var(--accent); }
+      .tour-hub-list { display: flex; flex-direction: column; gap: 1px; padding: 2px 2px 4px; }
+      .tour-hub-list[hidden] { display: none; }
       .tour-row {
         display: flex; align-items: center; gap: 10px;
-        padding: 8px 10px; border-radius: 9px;
+        padding: 7px 10px; border-radius: 8px;
         border: none; background: transparent; color: inherit;
         font: inherit; text-align: left; cursor: pointer;
       }
       .tour-row:hover { background: var(--accent-soft); }
-      .tour-row-main { flex: 1; min-width: 0; }
-      .tour-row-title { font-weight: 600; font-size: 13px; }
-      .tour-row-desc { font-size: 12px; color: var(--muted); line-height: 1.5; }
+      .tour-row-main { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+      .tour-row-title { font-weight: 600; font-size: 12.5px; flex: 0 0 auto; }
+      .tour-row-desc {
+        font-size: 11.5px; color: var(--muted); line-height: 1.5;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
       .tour-row-btn {
-        flex: 0 0 auto; padding: 5px 12px; border-radius: 8px;
-        border: 1px solid var(--line); font-size: 12px;
+        flex: 0 0 auto; padding: 2px 9px; border-radius: 7px;
+        border: 1px solid var(--line); font-size: 11.5px; color: var(--muted);
       }
       .tour-row:hover .tour-row-btn { border-color: var(--accent); color: var(--accent); }
     </style>

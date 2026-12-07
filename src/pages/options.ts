@@ -621,26 +621,44 @@ async function deleteSavedTarget(id: string): Promise<void> {
  * 三套教程（设置页 / 论坛页 / 楼内页）都从这里重看。做成三行而不是三张卡：
  * 它就是一张目录，占一屏太贵了；但放在首屏第一块，找不到才是问题。
  */
+/**
+ * 设置页顶部的「教程」。
+ *
+ * 默认**折叠成一行**：它只是个目录，不该占掉首屏四行的高度；
+ * 需要重看某一套时点开就行。展开状态不记忆 —— 每次打开设置页都从一行开始，
+ * 反正真正的教程会自动弹（弹过一次之后才会需要这里）。
+ */
+let tutorialHubOpen = false;
+
 function renderTutorialHub(): void {
   const slot = document.getElementById('tutorial-hub');
   if (!slot) return;
+  const open = tutorialHubOpen;
   slot.innerHTML = `
-    <div class="tour-hub">
-      <div class="tour-hub-head">
-        <strong>📖 教程</strong>
-        <span class="hint">三套分开讲，各在各的页面自动出现一次 · 看过也能在这重看</span>
+    <div class="tour-hub${open ? ' open' : ''}">
+      <button class="tour-hub-toggle" data-tour-toggle aria-expanded="${open ? 'true' : 'false'}">
+        <span class="tour-hub-title">📖 教程</span>
+        <span class="tour-hub-summary">设置页 · 论坛页 · 楼内页，各在自己的页面上出现一次</span>
+        <span class="tour-hub-chev">${open ? '收起' : '重看'}</span>
+      </button>
+      <div class="tour-hub-list"${open ? '' : ' hidden'}>
+        ${TOUR_CATALOG.map(
+          (t) => `
+          <button class="tour-row" data-tour-scope="${t.scope}">
+            <span class="tour-row-main">
+              <span class="tour-row-title">${escapeHtml(t.title)}</span>
+              <span class="tour-row-desc">${escapeHtml(t.desc)}</span>
+            </span>
+            <span class="tour-row-btn">看</span>
+          </button>`,
+        ).join('')}
       </div>
-      ${TOUR_CATALOG.map(
-        (t) => `
-        <button class="tour-row" data-tour-scope="${t.scope}">
-          <span class="tour-row-main">
-            <span class="tour-row-title">${escapeHtml(t.title)}</span>
-            <span class="tour-row-desc">${escapeHtml(t.desc)}</span>
-          </span>
-          <span class="tour-row-btn">重看</span>
-        </button>`,
-      ).join('')}
     </div>`;
+
+  slot.querySelector('[data-tour-toggle]')?.addEventListener('click', () => {
+    tutorialHubOpen = !tutorialHubOpen;
+    renderTutorialHub();
+  });
   slot.querySelectorAll<HTMLElement>('[data-tour-scope]').forEach((row) => {
     row.addEventListener('click', () => {
       const scope = row.dataset['tourScope'];
