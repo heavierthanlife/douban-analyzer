@@ -30,7 +30,9 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
     lead: '分析用的「大脑」。选一家、填个 Key，就这么多。',
     body: `
       <ul class="ob-list">
-        <li><b>新手先用便宜的</b>：DeepSeek、智谱 GLM、Kimi、通义 —— 一个长帖通常几分钱。</li>
+        <li><b>现在就能跑</b>：设置里已经内置了一个<b>免费预设</b>，不填 Key 也能分析 ——
+            但它是多人共用的免费额度、<b>效果一般</b>，下面第 2 步会说明怎么"轻蹬"。</li>
+        <li><b>想正经用就换便宜的</b>：DeepSeek、智谱 GLM、Kimi、通义 —— 一个长帖通常几分钱。</li>
         <li>手里有别的 Key 也行：49 家里挑，或者填任意 <b>OpenAI 兼容地址</b>。</li>
         <li>列表里的 <i>plan</i> 标记表示这家有套餐/包月，跑量大更划算。</li>
       </ul>
@@ -87,7 +89,32 @@ export function stepLabel(index: number, total = ONBOARDING_STEPS.length): {
   };
 }
 
+/**
+ * 「你现在用的是免费预设」这条提示。
+ *
+ * 单独拎出来是因为它有三个必须说清楚的点，而这三个点最容易让人踩坑：
+ *  - 效果一般（比付费模型糙，别把它的结论当准）
+ *  - 是多人共用的额度（RPM 100 / TPM 200 万），猛跑会被限流
+ *  - 所以只能"轻蹬"：小帖试手、别开批量、被限流就歇一会儿
+ *
+ * 只在当前真的在用免费预设时注入 —— 已经换了自己 Key 的人不该再看到这段话。
+ */
+export const FREE_PRESET_NOTE = `
+  <div class="ob-warn">
+    <b>⚠️ 你现在用的是内置免费预设（天翼AI / xing4.1-preview）</b>
+    <ul class="ob-list ob-num">
+      <li>能跑通，但<b>效果一般</b>：话题分得粗、长楼的细节容易漏，别拿它当定论。</li>
+      <li><b>要轻蹬</b>：额度是<b>多人共用</b>的（RPM 100 / TPM 200 万），
+          一次别跑几百层的大楼 —— 先拿 <b>100 层以内</b>的小帖试手。</li>
+      <li>别开<b>批量分析</b>（一次十几帖必然撞限流）。</li>
+      <li>报「请求过于频繁」/ 429 就歇几分钟再试，不用重装卸载。</li>
+    </ul>
+    想正经用，就在右边换成自己的 Key —— 一个长帖也就几分钱，质量差一大截。
+  </div>`;
+
 export interface OnboardingOptions {
+  /** 当前激活的是不是内置免费预设；是才注入上面那段提示 */
+  freePresetActive?: boolean;
   /** 点「去选供应商」时把设置页滚到供应商卡片 */
   onPickProvider?: () => void;
   /** 关闭时回调（记 seen） */
@@ -133,7 +160,8 @@ export function openOnboarding(opts: OnboardingOptions = {}): void {
     const step = ONBOARDING_STEPS[index]!;
     q('.ob-title').textContent = step.title;
     q('.ob-lead').textContent = step.lead;
-    q('.ob-body').innerHTML = step.body;
+    const freeNote = index === 1 && opts.freePresetActive ? FREE_PRESET_NOTE : '';
+    q('.ob-body').innerHTML = freeNote + step.body;
     const { primary, prev } = stepLabel(index);
     const nextBtn = q<HTMLButtonElement>('[data-ob="next"]');
     nextBtn.textContent = primary;

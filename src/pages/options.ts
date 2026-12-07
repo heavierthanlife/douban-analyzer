@@ -641,7 +641,10 @@ function renderOnboardBanner(): void {
 
 /** 打开向导；「去选供应商」把左边列表滚进视野并聚焦搜索框 */
 function openWizard(): void {
+  const config = state.config;
   openOnboarding({
+    // 已经换了自己 Key 的人不该再看到"你在用免费预设"这段话
+    freePresetActive: Boolean(config && activeTargetId(config) === FREE_PRESET.targetId),
     onPickProvider: () => {
       const list = document.getElementById('pv-list');
       list?.scrollIntoView({ behavior: 'smooth', block: 'center' });

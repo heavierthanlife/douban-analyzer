@@ -933,7 +933,9 @@ var ONBOARDING_STEPS = [
     lead: "\u5206\u6790\u7528\u7684\u300C\u5927\u8111\u300D\u3002\u9009\u4E00\u5BB6\u3001\u586B\u4E2A Key\uFF0C\u5C31\u8FD9\u4E48\u591A\u3002",
     body: `
       <ul class="ob-list">
-        <li><b>\u65B0\u624B\u5148\u7528\u4FBF\u5B9C\u7684</b>\uFF1ADeepSeek\u3001\u667A\u8C31 GLM\u3001Kimi\u3001\u901A\u4E49 \u2014\u2014 \u4E00\u4E2A\u957F\u5E16\u901A\u5E38\u51E0\u5206\u94B1\u3002</li>
+        <li><b>\u73B0\u5728\u5C31\u80FD\u8DD1</b>\uFF1A\u8BBE\u7F6E\u91CC\u5DF2\u7ECF\u5185\u7F6E\u4E86\u4E00\u4E2A<b>\u514D\u8D39\u9884\u8BBE</b>\uFF0C\u4E0D\u586B Key \u4E5F\u80FD\u5206\u6790 \u2014\u2014
+            \u4F46\u5B83\u662F\u591A\u4EBA\u5171\u7528\u7684\u514D\u8D39\u989D\u5EA6\u3001<b>\u6548\u679C\u4E00\u822C</b>\uFF0C\u4E0B\u9762\u7B2C 2 \u6B65\u4F1A\u8BF4\u660E\u600E\u4E48"\u8F7B\u8E6C"\u3002</li>
+        <li><b>\u60F3\u6B63\u7ECF\u7528\u5C31\u6362\u4FBF\u5B9C\u7684</b>\uFF1ADeepSeek\u3001\u667A\u8C31 GLM\u3001Kimi\u3001\u901A\u4E49 \u2014\u2014 \u4E00\u4E2A\u957F\u5E16\u901A\u5E38\u51E0\u5206\u94B1\u3002</li>
         <li>\u624B\u91CC\u6709\u522B\u7684 Key \u4E5F\u884C\uFF1A49 \u5BB6\u91CC\u6311\uFF0C\u6216\u8005\u586B\u4EFB\u610F <b>OpenAI \u517C\u5BB9\u5730\u5740</b>\u3002</li>
         <li>\u5217\u8868\u91CC\u7684 <i>plan</i> \u6807\u8BB0\u8868\u793A\u8FD9\u5BB6\u6709\u5957\u9910/\u5305\u6708\uFF0C\u8DD1\u91CF\u5927\u66F4\u5212\u7B97\u3002</li>
       </ul>
@@ -983,6 +985,18 @@ function stepLabel(index, total = ONBOARDING_STEPS.length) {
     prev: index > 0
   };
 }
+var FREE_PRESET_NOTE = `
+  <div class="ob-warn">
+    <b>\u26A0\uFE0F \u4F60\u73B0\u5728\u7528\u7684\u662F\u5185\u7F6E\u514D\u8D39\u9884\u8BBE\uFF08\u5929\u7FFCAI / xing4.1-preview\uFF09</b>
+    <ul class="ob-list ob-num">
+      <li>\u80FD\u8DD1\u901A\uFF0C\u4F46<b>\u6548\u679C\u4E00\u822C</b>\uFF1A\u8BDD\u9898\u5206\u5F97\u7C97\u3001\u957F\u697C\u7684\u7EC6\u8282\u5BB9\u6613\u6F0F\uFF0C\u522B\u62FF\u5B83\u5F53\u5B9A\u8BBA\u3002</li>
+      <li><b>\u8981\u8F7B\u8E6C</b>\uFF1A\u989D\u5EA6\u662F<b>\u591A\u4EBA\u5171\u7528</b>\u7684\uFF08RPM 100 / TPM 200 \u4E07\uFF09\uFF0C
+          \u4E00\u6B21\u522B\u8DD1\u51E0\u767E\u5C42\u7684\u5927\u697C \u2014\u2014 \u5148\u62FF <b>100 \u5C42\u4EE5\u5185</b>\u7684\u5C0F\u5E16\u8BD5\u624B\u3002</li>
+      <li>\u522B\u5F00<b>\u6279\u91CF\u5206\u6790</b>\uFF08\u4E00\u6B21\u5341\u51E0\u5E16\u5FC5\u7136\u649E\u9650\u6D41\uFF09\u3002</li>
+      <li>\u62A5\u300C\u8BF7\u6C42\u8FC7\u4E8E\u9891\u7E41\u300D/ 429 \u5C31\u6B47\u51E0\u5206\u949F\u518D\u8BD5\uFF0C\u4E0D\u7528\u91CD\u88C5\u5378\u8F7D\u3002</li>
+    </ul>
+    \u60F3\u6B63\u7ECF\u7528\uFF0C\u5C31\u5728\u53F3\u8FB9\u6362\u6210\u81EA\u5DF1\u7684 Key \u2014\u2014 \u4E00\u4E2A\u957F\u5E16\u4E5F\u5C31\u51E0\u5206\u94B1\uFF0C\u8D28\u91CF\u5DEE\u4E00\u5927\u622A\u3002
+  </div>`;
 function openOnboarding(opts = {}) {
   document.querySelector(".ob-backdrop")?.remove();
   let index = 0;
@@ -1013,7 +1027,8 @@ function openOnboarding(opts = {}) {
     const step = ONBOARDING_STEPS[index];
     q(".ob-title").textContent = step.title;
     q(".ob-lead").textContent = step.lead;
-    q(".ob-body").innerHTML = step.body;
+    const freeNote = index === 1 && opts.freePresetActive ? FREE_PRESET_NOTE : "";
+    q(".ob-body").innerHTML = freeNote + step.body;
     const { primary, prev } = stepLabel(index);
     const nextBtn = q('[data-ob="next"]');
     nextBtn.textContent = primary;
@@ -1562,7 +1577,10 @@ function renderOnboardBanner() {
   document.getElementById("ob-open")?.addEventListener("click", () => openWizard());
 }
 function openWizard() {
+  const config = state.config;
   openOnboarding({
+    // 已经换了自己 Key 的人不该再看到"你在用免费预设"这段话
+    freePresetActive: Boolean(config && activeTargetId(config) === FREE_PRESET.targetId),
     onPickProvider: () => {
       const list = document.getElementById("pv-list");
       list?.scrollIntoView({ behavior: "smooth", block: "center" });

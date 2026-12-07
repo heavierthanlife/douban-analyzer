@@ -265,6 +265,16 @@
       .ob-list { margin: 0 0 10px; padding-left: 20px; font-size: 13px; line-height: 1.75; }
       .ob-list li { margin-bottom: 3px; }
       .ob-num { padding-left: 22px; }
+      .ob-warn {
+        font-size: 12.5px; line-height: 1.7;
+        border: 1px solid rgba(179, 38, 30, 0.35);
+        background: rgba(179, 38, 30, 0.07);
+        border-radius: 9px; padding: 10px 12px; margin-bottom: 10px;
+      }
+      .ob-warn > b { color: #b3261e; }
+      body.dark .ob-warn { border-color: rgba(240, 138, 132, 0.4); background: rgba(240, 138, 132, 0.1); }
+      body.dark .ob-warn > b { color: #f08a84; }
+      .ob-warn .ob-list { margin: 6px 0 4px; font-size: 12.5px; }
       .ob-tip {
         font-size: 12.5px; line-height: 1.7; color: var(--muted);
         background: var(--bg); border: 1px dashed var(--line);

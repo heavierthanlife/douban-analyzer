@@ -3,7 +3,7 @@ import { JSDOM } from 'jsdom';
 import { build } from 'esbuild';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FREE_PRESET } from '../src/providers/free-preset.js';
-import { ONBOARDING_STEPS, stepLabel } from '../src/pages/onboarding.js';
+import { FREE_PRESET_NOTE, ONBOARDING_STEPS, stepLabel } from '../src/pages/onboarding.js';
 
 /**
  * 设置页的「本组代号词典」必须能展开编辑。
@@ -695,5 +695,53 @@ describe('诊断包导出（脱敏）', () => {
     // 配置里的 Key 一个字都不许出现
     expect(text).not.toContain('sk-mimo');
     expect(text).not.toContain('"keys"');
+  });
+});
+
+
+describe('向导里必须说清楚「你现在用的是免费预设」', () => {
+  const onFree = { providerId: 'custom', baseUrl: FREE_PRESET.baseUrl, model: FREE_PRESET.model };
+
+  it('用着免费预设时，第 2 步给出效果/限流/轻蹬三点', async () => {
+    const h = boot(onFree);
+    await wait(100);
+    h.click('#ob-open');
+    const doc = h.window.document;
+    // 第 1 步先别吵，翻到第 2 步才提示（那时用户正在决定要不要填 Key）
+    expect(doc.querySelector('.ob-warn')).toBeNull();
+    doc.querySelector<HTMLElement>('[data-ob="next"]')?.dispatchEvent(
+      new h.window.MouseEvent('click', { bubbles: true }),
+    );
+    const warn = doc.querySelector('.ob-warn');
+    expect(warn).toBeTruthy();
+    const text = warn?.textContent ?? '';
+    expect(text).toContain('效果一般');
+    expect(text).toContain('轻蹬');
+    expect(text).toContain('RPM 100');
+    expect(text).toContain('100 层以内');
+    expect(text).toContain('批量分析');
+  });
+
+  it('已经换了自己 Key 的人不该再看到这段话', async () => {
+    const h = boot(); // 默认 providerId: mimo，不是免费预设
+    await wait(100);
+    h.click('#ob-open');
+    h.window.document.querySelector<HTMLElement>('[data-ob="next"]')?.dispatchEvent(
+      new h.window.MouseEvent('click', { bubbles: true }),
+    );
+    expect(h.window.document.querySelector('.ob-warn')).toBeNull();
+  });
+
+  it('第 1 步就说明"现在不填 Key 也能跑"，先别让人以为必须先注册', async () => {
+    const h = boot();
+    await wait(100);
+    h.click('#ob-open');
+    const lead = h.window.document.querySelector('.ob-body')?.textContent ?? '';
+    expect(lead).toContain('内置了一个');
+    expect(lead).toContain('免费预设');
+  });
+
+  it('提示文案本身不含任何真实 Key（只有说明，没有凭据）', () => {
+    expect(FREE_PRESET_NOTE).not.toMatch(/sk-|github_pat_|Bearer\s+\w/);
   });
 });
