@@ -9,15 +9,13 @@ import { escapeHtml } from '../../shared/text.js';
 import { openLightbox } from './lightbox.js';
 import { setNativeOverlayLock, setNativePullGesture } from '../overlay-lock.js';
 import { attachPullToPrev } from '../pull-pager.js';
+import { collectTopic, likeTopic, readTopicActionState, voteComment } from './douban-actions.js';
 import {
-  actionEndpointCandidates,
   clickOriginalAndVerify,
   findCollectControl,
   findCommentVoteControl,
-  findOriginalCommentNode,
   readOriginalCommentLiked,
   readOriginalTopicState,
-  postDoubanAction,
 } from './orig-actions.js';
 import { parseGroupFromDoc, parseGroupThreadsFromDoc, type ParsedGroupPage, type ParsedGroupThread } from './group-parser.js';
 import {
@@ -94,6 +92,8 @@ html.da-app-dark {
 const NATIVE_UI_CSS = `
 :host {
   all: initial;
+  /* 宿主绝不能成为滚动容器，否则里面 position:sticky 的工具栏就失效了 */
+  overflow: visible;
   --nu-bg: #f2f3f5;
   --nu-card: #ffffff;
   --nu-fg: #1f2328;
@@ -136,6 +136,8 @@ const NATIVE_UI_CSS = `
   position: sticky;
   top: 0;
   z-index: 20;
+  /* 让工具栏在整页滚动时常驻；父级不能是被 overflow 变成的滚动容器 */
+  will-change: transform;
   background: var(--nu-card);
   border-bottom: 1px solid var(--nu-border);
   padding: 8px 10px;
@@ -164,13 +166,12 @@ const NATIVE_UI_CSS = `
   font-weight: 600;
 }
 .nu-chip.ai {
-  margin-left: auto;
   background: var(--nu-accent-soft);
   border-color: var(--nu-accent);
   color: var(--nu-accent-fg);
   font-weight: 650;
 }
-/* 帖子楼里 AI 按钮不再甩到最右边（单手够不着），紧跟在后 */
+/* AI 按钮紧跟筛选条，不再甩到最右边（单手够不着） */
 .nu-topic-bar .nu-chip.ai {
   margin-left: 2px;
 }
@@ -1217,9 +1218,9 @@ function renderTopicShell(
 
     wrap.innerHTML = `
       <div class="nu-sticky nu-topic-bar">
-        <button class="nu-chip ${filter === 'all' ? 'on' : ''}" data-act="f-all">全部 (${flat.length})</button>
+        <button class="nu-chip ${filter === 'all' ? 'on' : ''}" data-act="f-all">看全楼</button>
         <button class="nu-chip ${filter === 'op' ? 'on' : ''}" data-act="f-op">只看楼主</button>
-        <button class="nu-chip" data-act="hot-top5">🔥 高赞前 5</button>
+        <button class="nu-chip" data-act="hot-top5">高赞</button>
         ${
           totalPages > 1
             ? `<button class="nu-chip nu-page-chip" data-act="page-pick">第 ${visiblePageNo()}/${totalPages} 页</button>`
@@ -1841,81 +1842,73 @@ function renderTopicShell(
         const item = flatComments().find((c) => c.cid === cid);
         if (!item) break;
         const nextLiked = !item.isLiked;
-        const origBtn = findCommentVoteControl(cid);
-        if (origBtn) {
-          const res = clickOriginalAndVerify(origBtn, () => readOriginalCommentLiked(cid), nextLiked);
+        void voteComment(cid, post.ck, nextLiked).then((res) => {
           if (res.ok) {
             item.isLiked = nextLiked;
-            item.likes = Math.max(0, item.likes + (nextLiked ? 1 : -1));
+            item.likes = res.voteCount ?? Math.max(0, item.likes + (nextLiked ? 1 : -1));
             paint();
-          } else {
-            showMiniToast(shadow, `点赞没成功：${res.reason}`);
+            return;
           }
-          break;
-        }
-        // 页面上找不到控件（改版/异步渲染）：直接走豆瓣自己的端点，成功后照样更新
-        if (!findOriginalCommentNode(cid)) {
-          showMiniToast(shadow, '这一层在原页面里找不到，可能已被删除');
-          break;
-        }
-        void postDoubanAction(actionEndpointCandidates('comment-vote', { topicId: post.topicId, cid }), post.ck).then(
-          (r) => {
-            if (r.ok) {
+          // 接口不行再退回「点网页上那个按钮」，点完同样要回读校验
+          const origBtn = findCommentVoteControl(cid);
+          if (origBtn) {
+            const dom = clickOriginalAndVerify(origBtn, () => readOriginalCommentLiked(cid), nextLiked);
+            if (dom.ok) {
               item.isLiked = nextLiked;
               item.likes = Math.max(0, item.likes + (nextLiked ? 1 : -1));
               paint();
-            } else {
-              showMiniToast(shadow, '豆瓣没有接受这次点赞，稍后再试');
+              return;
             }
-          },
-        );
-        break;
-      }
-      case 'like-post': {
-        const nextLiked = !post.isLiked;
-        const control = document.querySelector<HTMLElement>(
-          '.action-react .react-btn, .topic-opt .lnk-like, a[data-type="like"]',
-        );
-        const el = control;
-        if (el) {
-          const res = clickOriginalAndVerify(el, () => readOriginalTopicState('like'), nextLiked);
-          if (res.ok) {
-            post.isLiked = nextLiked;
-            post.likeCount = Math.max(0, post.likeCount + (nextLiked ? 1 : -1));
-            paint();
-            break;
           }
-        }
-        void postDoubanAction(actionEndpointCandidates('topic-like', { topicId: post.topicId }), post.ck).then((r) => {
-          if (r.ok) {
-            post.isLiked = nextLiked;
-            post.likeCount = Math.max(0, post.likeCount + (nextLiked ? 1 : -1));
-            paint();
-          } else {
-            showMiniToast(shadow, '豆瓣没有接受这次点赞，稍后再试');
-          }
+          showMiniToast(shadow, `点赞没成功：${res.reason}`);
         });
         break;
       }
+
+      case 'like-post': {
+        const nextLiked = !post.isLiked;
+        void likeTopic(post.topicId, post.ck, nextLiked).then((res) => {
+          if (res.ok) {
+            post.isLiked = nextLiked;
+            post.likeCount = res.state ? res.state.reactionCount : Math.max(0, post.likeCount + (nextLiked ? 1 : -1));
+            paint();
+            return;
+          }
+          const control = document.querySelector<HTMLElement>(
+            '.action-react .react-btn, .topic-opt .lnk-like, a[data-type="like"]',
+          );
+          if (control) {
+            const dom = clickOriginalAndVerify(control, () => readOriginalTopicState('like'), nextLiked);
+            if (dom.ok) {
+              post.isLiked = nextLiked;
+              post.likeCount = Math.max(0, post.likeCount + (nextLiked ? 1 : -1));
+              paint();
+              return;
+            }
+          }
+          showMiniToast(shadow, `点赞没成功：${res.reason}`);
+        });
+        break;
+      }
+
       case 'fav-post': {
         const nextCollected = !post.isCollected;
-        const control = findCollectControl();
-        if (control) {
-          const res = clickOriginalAndVerify(control, () => readOriginalTopicState('fav'), nextCollected);
+        void collectTopic(post.topicId, post.ck, nextCollected).then((res) => {
           if (res.ok) {
             post.isCollected = nextCollected;
             paint();
-            break;
+            return;
           }
-        }
-        // 原页面没有收藏控件（或点了没反应）：走豆瓣接口，仍然以接口明确回 ok 为准
-        void postDoubanAction(actionEndpointCandidates('topic-fav', { topicId: post.topicId }), post.ck).then((r) => {
-          if (r.ok) {
-            post.isCollected = nextCollected;
-            paint();
-          } else {
-            showMiniToast(shadow, '收藏没成功：豆瓣没有响应，可稍后再试或到网页收藏一次');
+          const control = findCollectControl();
+          if (control) {
+            const dom = clickOriginalAndVerify(control, () => readOriginalTopicState('fav'), nextCollected);
+            if (dom.ok) {
+              post.isCollected = nextCollected;
+              paint();
+              return;
+            }
           }
+          showMiniToast(shadow, `收藏没成功：${res.reason}`);
         });
         break;
       }
@@ -2027,6 +2020,37 @@ function renderTopicShell(
 
   paint();
   syncPullGestureMode();
+
+  /**
+   * 收藏/点赞的真值以豆瓣接口为准。
+   *
+   * 网页里的「已收藏」类名经常是渲染时的旧状态（我们又是通过接口操作的），
+   * 所以进楼时拉一次真值，只就地改按钮，不做整页重绘（免得打断阅读位置）。
+   */
+  void readTopicActionState(post.topicId).then((state) => {
+    if (!state) return;
+    let changed = false;
+    if (state.isCollected !== post.isCollected) {
+      post.isCollected = state.isCollected;
+      changed = true;
+    }
+    if (Number.isFinite(state.reactionCount) && state.reactionCount !== post.likeCount) {
+      post.likeCount = state.reactionCount;
+      changed = true;
+    }
+    if (state.reacted !== null && state.reacted !== post.isLiked) {
+      post.isLiked = state.reacted;
+      changed = true;
+    }
+    if (!changed) return;
+    const favBtn = wrap.querySelector<HTMLElement>('[data-act="fav-post"]');
+    if (favBtn) favBtn.textContent = post.isCollected ? '⭐ 已藏' : '☆ 收藏';
+    const likeBtn = wrap.querySelector<HTMLElement>('[data-act="like-post"]');
+    if (likeBtn) {
+      likeBtn.classList.toggle('on', post.isLiked);
+      likeBtn.textContent = `👍 ${post.likeCount || '赞'}`;
+    }
+  });
 
   // ---------- 恢复上次阅读位置（必要时先把那一页补下来） ----------
   if (restoreFloor > 0) {
