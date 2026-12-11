@@ -153,6 +153,30 @@ describe('真实 HTTP 往返', () => {
     mode = 'ok';
   });
 
+  it('显式 /responses 端点即使 /models 200，也会进一步实测 /responses 通道本身', async () => {
+    const seenUrls: string[] = [];
+    const customFetch = (async (url: string) => {
+      seenUrls.push(url);
+      if (url.endsWith('/models')) {
+        return new Response(JSON.stringify({ data: [{ id: 'gpt-5' }] }), { status: 200 });
+      }
+      if (url.endsWith('/responses')) {
+        return new Response(JSON.stringify({ status: 'completed', output_text: 'pong' }), { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    }) as never;
+
+    const result = await testConnection({
+      preset: { ...preset(), baseUrl: 'https://api.subq.ai/v1/responses' },
+      apiKey: 'sk-x',
+      model: 'gpt-5',
+      fetchImpl: customFetch,
+    });
+    expect(result.ok).toBe(true);
+    expect(result.via).toBe('chat');
+    expect(seenUrls).toEqual(['https://api.subq.ai/v1/models', 'https://api.subq.ai/v1/responses']);
+  });
+
   it('401 被翻译成可读错误', async () => {
     mode = 'unauthorized';
     await expect(

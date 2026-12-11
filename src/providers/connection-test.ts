@@ -1,6 +1,6 @@
 import type { ProviderPreset } from '../shared/types.js';
 import { discoverModels, type ModelInfo } from './discovery.js';
-import { sendChat, LlmHttpError, type FetchLike } from './adapters/openai.js';
+import { isResponsesEndpoint, sendChat, LlmHttpError, type FetchLike } from './adapters/openai.js';
 
 export interface ConnectionTestResult {
   ok: boolean;
@@ -52,14 +52,18 @@ export async function testConnection(opts: ConnectionTestOptions): Promise<Conne
         models: ids,
       };
     }
-    return {
-      ok: true,
-      via: 'models',
-      status: 200,
-      latencyMs,
-      message: `Key 有效，发现 ${ids.length} 个可用模型`,
-      models: ids,
-    };
+    // 显式指定了 /responses 端点且选好了模型时，不能只看 /models 200 就报成功，
+    // 再发一个最小请求确认 /responses 本身可用（很多网关 /models 通但 /responses 路径不同）
+    if (!(isResponsesEndpoint(effective.baseUrl) && model)) {
+      return {
+        ok: true,
+        via: 'models',
+        status: 200,
+        latencyMs,
+        message: `Key 有效，发现 ${ids.length} 个可用模型`,
+        models: ids,
+      };
+    }
   }
 
   if (modelsError instanceof LlmHttpError) {

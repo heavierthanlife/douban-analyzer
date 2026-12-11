@@ -41,6 +41,13 @@ describe('自定义供应商以 URL 为身份', () => {
     expect(normalizeBaseUrl('  https://api.example.com/v1/completions ')).toBe(
       'https://api.example.com/v1',
     );
+    // /responses 是显式协议选择（走 OpenAI Responses API），必须保留后缀不被剥掉
+    expect(normalizeBaseUrl('https://api.subq.ai/v1/responses/')).toBe(
+      'https://api.subq.ai/v1/responses',
+    );
+    expect(endpointKey('custom', 'https://api.subq.ai/v1/responses')).not.toBe(
+      endpointKey('custom', 'https://api.subq.ai/v1'),
+    );
   });
 
   it('同一 URL 的几种写法是同一个端点；不同 URL 是不同端点', () => {

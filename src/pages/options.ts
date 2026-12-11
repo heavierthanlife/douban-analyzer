@@ -287,9 +287,12 @@ function renderDetail(): void {
       <label>Base URL（${urlEditable ? '自己填' : '内置，不可改'}）</label>
       <div class="ro">
         ${urlEditable
-          ? `<input type="text" id="pv-url" value="${escapeHtml(baseUrl)}" placeholder="https://your-gateway/v1" style="flex:1;font-family:ui-monospace,monospace" />`
+          ? `<input type="text" id="pv-url" value="${escapeHtml(baseUrl)}" placeholder="https://your-gateway/v1 或 .../v1/responses" style="flex:1;font-family:ui-monospace,monospace" />`
           : `<code id="pv-url-text">${escapeHtml(baseUrl)}</code><button id="pv-copy" title="复制">复制</button>`}
       </div>
+      ${urlEditable
+        ? '<p class="hint">填根地址（如 <code>.../v1</code>）走 Chat Completions；若中转站只开 Responses API，直接填完整 <code>.../v1/responses</code>。</p>'
+        : ''}
     </div>
 
     <div class="field">

@@ -36,8 +36,18 @@ export function createSseDeltaParser(): {
     }
     try {
       const json = JSON.parse(data) as {
+        type?: unknown;
+        delta?: unknown;
         choices?: { delta?: { content?: unknown }; text?: unknown }[];
       };
+      // OpenAI Responses API 流式事件：response.output_text.delta / response.completed
+      if (json.type === 'response.completed' || json.type === 'response.done') {
+        done = true;
+        return null;
+      }
+      if (json.type === 'response.output_text.delta') {
+        return typeof json.delta === 'string' ? json.delta : null;
+      }
       const choice = json.choices?.[0];
       const delta = choice?.delta?.content ?? choice?.text;
       return typeof delta === 'string' ? delta : null;

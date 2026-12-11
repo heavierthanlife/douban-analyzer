@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildChatRequest, chatCompletionsUrl, describeHttpError, extractText, extractUsage, modelsUrl, normalizeApiBase, sendChat } from '../src/providers/adapters/openai.js';
+import { buildChatRequest, chatCompletionsUrl, describeHttpError, extractFinishReason, extractText, extractUsage, isResponsesEndpoint, modelsUrl, normalizeApiBase, sendChat } from '../src/providers/adapters/openai.js';
 import { findProvider } from '../src/providers/catalog.js';
 import { quirksFor } from '../src/providers/quirks.js';
 import { parseModelList } from '../src/providers/discovery.js';
@@ -343,5 +343,87 @@ describe('超时 vs 被中断', () => {
         { timeoutMs: 60_000 },
       ),
     ).rejects.toThrow(/请求被中断/);
+  });
+});
+
+describe('OpenAI Responses API（/v1/responses 后缀）', () => {
+  const respPreset = {
+    ...findProvider('custom')!,
+    baseUrl: 'https://api.subq.ai/v1/responses',
+  };
+
+  it('chatCompletionsUrl 不再往 /responses 后拼接 /chat/completions，modelsUrl 则自动剥掉 /responses 拼 /models', () => {
+    expect(isResponsesEndpoint('https://api.subq.ai/v1/responses')).toBe(true);
+    expect(isResponsesEndpoint('https://api.subq.ai/v1/responses/')).toBe(true);
+    expect(isResponsesEndpoint('https://api.subq.ai/v1')).toBe(false);
+
+    expect(chatCompletionsUrl(respPreset)).toBe('https://api.subq.ai/v1/responses');
+    expect(normalizeApiBase('https://api.subq.ai/v1/responses')).toBe('https://api.subq.ai/v1');
+    expect(modelsUrl(respPreset)).toBe('https://api.subq.ai/v1/models');
+  });
+
+  it('请求体使用 instructions + input + max_output_tokens(>=16) + text.format', () => {
+    const built = buildChatRequest({
+      ...base,
+      preset: respPreset,
+      maxTokens: 1,
+      jsonMode: true,
+      thinking: 'high',
+      messages: [
+        { role: 'system', content: '你是分析助手' },
+        { role: 'user', content: '总结一下' },
+      ],
+    });
+    expect(built.url).toBe('https://api.subq.ai/v1/responses');
+    const body = JSON.parse(String(built.init.body)) as Record<string, unknown>;
+    expect(body['messages']).toBeUndefined();
+    expect(body['instructions']).toBe('你是分析助手');
+    expect(body['input']).toEqual([{ role: 'user', content: '总结一下' }]);
+    expect(body['max_output_tokens']).toBe(16);
+    expect(body['text']).toEqual({ format: { type: 'json_object' } });
+    expect(body['reasoning']).toEqual({ effort: 'high' });
+  });
+
+  it('extractText / extractUsage / extractFinishReason 正确解析 Responses API 响应结构', () => {
+    const sample = {
+      id: 'resp_1',
+      status: 'completed',
+      output: [
+        { type: 'reasoning', summary: [{ type: 'summary_text', text: '思考过程' }] },
+        { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '{"ok":true}' }] },
+      ],
+      usage: { input_tokens: 120, output_tokens: 30, total_tokens: 150 },
+    };
+    expect(extractText(sample)).toBe('{"ok":true}');
+    expect(extractUsage(sample)).toEqual({ promptTokens: 120, completionTokens: 30, totalTokens: 150 });
+    expect(extractFinishReason(sample)).toBe('stop');
+    expect(extractFinishReason({ status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' } })).toBe('length');
+    expect(extractText({ output_text: '快捷输出' })).toBe('快捷输出');
+  });
+
+  it('遇到 Unsupported parameter: temperature 的 400 时自动去掉 temperature 重试成功', async () => {
+    let calls = 0;
+    const res = await sendChat(
+      {
+        preset: respPreset,
+        apiKey: 'sk-test',
+        model: 'gpt-5',
+        temperature: 0.2,
+        maxTokens: 64,
+        messages: [{ role: 'user', content: 'hi' }],
+      },
+      (async (_url: string, init?: RequestInit) => {
+        calls += 1;
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        if (calls === 1) {
+          expect(body['temperature']).toBe(0.2);
+          return new Response('{"error":"Unsupported parameter: temperature"}', { status: 400 });
+        }
+        expect(body['temperature']).toBeUndefined();
+        return new Response(JSON.stringify({ status: 'completed', output_text: 'pong' }), { status: 200 });
+      }) as never,
+    );
+    expect(calls).toBe(2);
+    expect(res.text).toBe('pong');
   });
 });
