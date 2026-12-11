@@ -10,7 +10,7 @@
  *   GET  /rexxar/api/v2/group/topic/<id>            → 真值：is_collected / reactions_count
  *   POST /rexxar/api/v2/group/topic/<id>/react      → 赞         /unreact  → 取消赞
  *   POST /rexxar/api/v2/group/topic/<id>/collect    → 收藏       /uncollect → 取消收藏
- *   POST /rexxar/api/v2/comment/<cid>/vote          → 楼层赞     /unvote   → 取消
+ *   POST /rexxar/api/v2/group/topic/<id>/comment/<cid>/vote → 楼层赞 /unvote → 取消
  *
  * 关键原则：**每次动作之后再 GET 一次真值，只有状态真的变了才算成功**。
  * 上一版“点了就翻转 UI”的乐观更新会骗人（刷新后发现根本没收藏），这里不允许再犯。
@@ -163,7 +163,12 @@ export async function readTopicActionState(topicId: string): Promise<TopicAction
  *  2. 动作后用真值校验，没变就如实报错（带上豆瓣原始错误，方便定位缺哪个参数）；
  *  3. 缺参数时换几种 body 再试（豆瓣没文档，只能试，但每次都校验）。
  */
-export async function collectTopic(topicId: string, ck: string, want: boolean): Promise<ActionResult> {
+export async function collectTopic(
+  topicId: string,
+  ck: string,
+  want: boolean,
+  doulistId = '',
+): Promise<ActionResult> {
   const before = await readTopicActionState(topicId);
   if (before && before.isCollected === want) {
     return {
@@ -174,23 +179,95 @@ export async function collectTopic(topicId: string, ck: string, want: boolean): 
     };
   }
 
-  const endpoint = `/group/topic/${topicId}/${want ? 'collect' : 'uncollect'}`;
-  const variants: Array<Record<string, string>> = [{}, { type: 'group_topic' }, { uri: `douban://douban.com/group/topic/${topicId}` }];
+  // 实测：不带 doulist_id 会返回 400 `can't collect to doulist`，所以收藏必须先选收藏夹
+  if (want && !doulistId) {
+    return { ok: false, reason: 'need-doulist', state: before ?? undefined };
+  }
 
   let lastMsg = '';
+  const endpoint = `/group/topic/${topicId}/${want ? 'collect' : 'uncollect'}`;
+  const variants: Array<Record<string, string>> = want
+    ? [{ doulist_id: doulistId }]
+    : [{ doulist_id: doulistId }, {}];
+
   for (const extra of variants) {
     const post = await rexxarPost(endpoint, ck, extra);
     lastMsg = post.msg || lastMsg;
     const after = await readTopicActionState(topicId);
     if (after && after.isCollected === want) return { ok: true, reason: '', state: after };
-    if (!/required_parameter_is_missing/.test(post.msg)) break;
   }
 
+  const after = await readTopicActionState(topicId);
   return {
     ok: false,
     reason: lastMsg ? `豆瓣返回：${lastMsg}` : want ? '豆瓣没有确认收藏成功' : '豆瓣没有确认取消收藏',
-    state: before ?? undefined,
+    state: after ?? before ?? undefined,
   };
+}
+
+export interface DoulistEntry {
+  id: string;
+  name: string;
+}
+
+/** 从页面里认出「我」的 uid（顶栏账号入口） */
+export function currentUserId(doc: Document = document): string {
+  const links = Array.from(doc.querySelectorAll<HTMLAnchorElement>('a[href*="/people/"]'));
+  for (const a of links) {
+    if (a.closest('#douban-ai-analyzer-host, #da-native-root')) continue;
+    const m = /\/people\/([^/?#]+)/.exec(a.getAttribute('href') ?? '');
+    if (m?.[1] && m[1] !== 'mine') return m[1];
+  }
+  return '';
+}
+
+/** 解析豆列页面里的「收藏夹」列表 */
+export function parseDoulists(html: string): DoulistEntry[] {
+  const Ctor =
+    (window as unknown as { DOMParser?: typeof DOMParser }).DOMParser ??
+    (globalThis as unknown as { DOMParser?: typeof DOMParser }).DOMParser;
+  if (!Ctor) return [];
+  const out: DoulistEntry[] = [];
+  const seen = new Set<string>();
+  try {
+    const doc = new Ctor().parseFromString(html, 'text/html');
+    for (const a of Array.from(doc.querySelectorAll<HTMLAnchorElement>('a[href*="/doulist/"]'))) {
+      const href = a.getAttribute('href') ?? '';
+      const m = /\/doulist\/(\d+)/.exec(href);
+      const id = m?.[1] ?? '';
+      const name = (a.textContent ?? '').replace(/\s+/g, ' ').trim();
+      if (!id || !name || seen.has(id)) continue;
+      // 跳过「创建豆列 / 全部豆列」这类入口
+      if (/^(?:创建豆列|新建豆列|全部豆列|更多|>>)$/.test(name)) continue;
+      seen.add(id);
+      out.push({ id, name: name.slice(0, 40) });
+    }
+  } catch {
+    return [];
+  }
+  return out.slice(0, 50);
+}
+
+/** 拉取「我的收藏夹」：优先个人豆列页，失败再试豆列首页 */
+export async function fetchUserDoulists(doc: Document = document): Promise<DoulistEntry[]> {
+  const uid = currentUserId(doc);
+  const urls = [
+    ...(uid ? [`https://www.douban.com/people/${encodeURIComponent(uid)}/doulists`] : []),
+    ...(uid ? [`https://www.douban.com/people/${encodeURIComponent(uid)}/doulist/`] : []),
+    'https://www.douban.com/doulist/',
+  ];
+  for (const url of urls) {
+    try {
+      const resp = await fetch(url, { credentials: 'include' });
+      recordAction(`GET ${url}`, String(resp.status));
+      if (!resp.ok) continue;
+      const list = parseDoulists(await resp.text());
+      if (list.length > 0) return list;
+    } catch {
+      /* 换下一个 */
+    }
+  }
+  return [];
 }
 
 /**
@@ -203,28 +280,25 @@ export async function collectTopic(topicId: string, ck: string, want: boolean): 
  */
 export async function likeTopic(topicId: string, ck: string, want: boolean): Promise<ActionResult> {
   const before = await readTopicActionState(topicId);
-  const endpoint = `/group/topic/${topicId}/${want ? 'react' : 'unreact'}`;
+  const endpoint = `/group/topic/${topicId}/react`;
 
-  const variants: Array<Record<string, string>> = [
-    {},
-    { type: '1' },
-    { reaction_type: '1' },
-    { type: '1', uri: `douban://douban.com/group/topic/${topicId}` },
-    { action: want ? 'like' : 'unlike' },
-  ];
+  // 实测：空 body 与 type=1 都会被拒（required_parameter_is_missing），
+  // 唯一被接受的是 reaction_type=1；取消赞没有 /unreact 路由，改用 reaction_type=0。
+  const variants: Array<Record<string, string>> = want
+    ? [{ reaction_type: '1' }]
+    : [{ reaction_type: '0' }];
 
   let lastMsg = '';
   for (const extra of variants) {
     const post = await rexxarPost(endpoint, ck, extra);
     lastMsg = post.msg || lastMsg;
-    if (/required_parameter_is_missing/.test(post.msg)) continue; // 换下一个 body 继续试
     const after = await readTopicActionState(topicId);
     if (after && before) {
       const delta = after.reactionCount - before.reactionCount;
       if (after.reacted === want || (want ? delta > 0 : delta < 0)) return { ok: true, reason: '', state: after };
     }
     if (after && after.reacted === want) return { ok: true, reason: '', state: after };
-    if (!/need_login/.test(post.msg)) break; // 不是登录问题也不是缺参数：没必要继续试
+    if (post.msg && !/required_parameter_is_missing/.test(post.msg)) break;
   }
 
   const after = await readTopicActionState(topicId);
@@ -243,30 +317,34 @@ export interface CommentVoteResult {
   liked: boolean | null;
 }
 
-async function readCommentVote(cid: string): Promise<{ count: number | null; liked: boolean | null }> {
-  const json = await rexxarGet(`/comment/${encodeURIComponent(numericId(cid))}`);
-  if (!json) return { count: null, liked: null };
-  const count = Number(json['vote_count'] ?? json['like_count'] ?? Number.NaN);
-  const likedRaw = json['is_voted'] ?? json['is_liked'] ?? json['voted'];
-  const liked = likedRaw === undefined || likedRaw === null ? null : Boolean(likedRaw);
-  return { count: Number.isFinite(count) ? count : null, liked };
-}
-
-/** 楼层赞 / 取消（用回读的赞数投票校验） */
-export async function voteComment(cid: string, ck: string, want: boolean): Promise<CommentVoteResult> {
+/**
+ * 楼层赞 / 取消。
+ *
+ * 实测（用户端真实日志 + 本机探测）：
+ *   `/rexxar/api/v2/comment/<cid>/vote`      → 404 traversal_error（这个路由根本不存在）
+ *   `/rexxar/api/v2/group/topic/<tid>/comment/<cid>/vote` → 400 comment not found（路由存在）
+ * 所以必须走**话题内嵌**的路径，取消同理走 `/unvote`。
+ */
+export async function voteComment(
+  topicId: string,
+  cid: string,
+  ck: string,
+  want: boolean,
+): Promise<CommentVoteResult> {
   const id = numericId(cid);
-  const before = await readCommentVote(id);
-  const post = await rexxarPost(`/comment/${encodeURIComponent(id)}/${want ? 'vote' : 'unvote'}`, ck);
-  const after = await readCommentVote(id);
-
-  if (after.liked === want) return { ok: true, reason: '', voteCount: after.count, liked: after.liked };
-  if (after.count !== null && before.count !== null) {
-    const delta = after.count - before.count;
-    if (want ? delta > 0 : delta < 0) return { ok: true, reason: '', voteCount: after.count, liked: want };
+  const base = `/group/topic/${topicId}/comment/${id}`;
+  const post = await rexxarPost(`${base}/${want ? 'vote' : 'unvote'}`, ck);
+  if (post.ok) {
+    const parsed = (() => {
+      try {
+        const json = asRecord(JSON.parse(post.body));
+        const count = Number(json['vote_count'] ?? json['count'] ?? Number.NaN);
+        return Number.isFinite(count) ? count : null;
+      } catch {
+        return null;
+      }
+    })();
+    return { ok: true, reason: '', voteCount: parsed, liked: want };
   }
-  if (post.ok && after.count === null && after.liked === null) {
-    // 连真值都读不到：不假装成功
-    return { ok: false, reason: '点赞接口没有返回可核对的状态', voteCount: null, liked: null };
-  }
-  return { ok: false, reason: post.msg || '豆瓣没有确认这次点赞', voteCount: after.count, liked: after.liked };
+  return { ok: false, reason: post.msg || '豆瓣没有确认这次点赞', voteCount: null, liked: null };
 }

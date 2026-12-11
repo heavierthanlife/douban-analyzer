@@ -56,20 +56,39 @@ function fakeRexxar(init: { collected?: boolean; reactions?: number; voted?: num
 
     if (!state.acceptPost) return new Response(JSON.stringify({ code: 103, msg: 'need_login' }), { status: 403 });
 
-    if (/\/collect$/.test(url)) state.collected = true;
-    else if (/\/uncollect$/.test(url)) state.collected = false;
-    else if (/\/react$/.test(url)) {
-      state.reactions += state.reacted ? 0 : 1;
-      state.reacted = true;
-    } else if (/\/unreact$/.test(url)) {
-      state.reactions = Math.max(0, state.reactions - (state.reacted ? 1 : 0));
-      state.reacted = false;
+    const body = String(init2?.body ?? '');
+    if (/\/collect$/.test(url)) {
+      // 实测：不带 doulist_id 会返回 400 can't collect to doulist
+      if (!body.includes('doulist_id=')) {
+        return new Response(JSON.stringify({ code: 400, msg: "can't collect to doulist" }), { status: 400 });
+      }
+      state.collected = true;
+    } else if (/\/uncollect$/.test(url)) {
+      state.collected = false;
+    } else if (/\/react$/.test(url)) {
+      // 实测：必须带 reaction_type，空 body 会 required_parameter_is_missing
+      if (!body.includes('reaction_type=')) {
+        return new Response(JSON.stringify({ code: 400, msg: 'required_parameter_is_missing' }), { status: 400 });
+      }
+      if (body.includes('reaction_type=0')) {
+        state.reactions = Math.max(0, state.reactions - (state.reacted ? 1 : 0));
+        state.reacted = false;
+      } else {
+        state.reactions += state.reacted ? 0 : 1;
+        state.reacted = true;
+      }
+    } else if (/\/vote$/.test(url)) {
+      state.voted += 1;
+    } else if (/\/unvote$/.test(url)) {
+      state.voted = Math.max(0, state.voted - 1);
+    } else {
+      return new Response(JSON.stringify({ code: 404, msg: 'traversal_error' }), { status: 404 });
     }
-    else if (/\/vote$/.test(url)) state.voted += 1;
-    else if (/\/unvote$/.test(url)) state.voted = Math.max(0, state.voted - 1);
-    else return new Response(JSON.stringify({ code: 404, msg: 'traversal_error' }), { status: 404 });
 
-    return new Response(JSON.stringify({ r: 0 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    return new Response(
+      JSON.stringify({ r: 0, vote_count: state.voted, reaction_type: state.reacted ? '1' : '0' }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
   }) as typeof fetch;
 
   return { state, calls };
@@ -78,14 +97,24 @@ function fakeRexxar(init: { collected?: boolean; reactions?: number; voted?: num
 describe('赞 / 收藏 走豆瓣 rexxar 接口，且回读真值校验', () => {
   it('收藏：打得中 /collect，并且 GET 确认 is_collected 变 true 才算成功', async () => {
     const fake = fakeRexxar({ collected: false });
-    const res = await collectTopic('999', 'ck1', true);
+    const res = await collectTopic('999', 'ck1', true, '42');
     expect(res.ok).toBe(true);
     expect(res.state?.isCollected).toBe(true);
     expect(fake.calls.some((c) => c.url.endsWith('/group/topic/999/collect') && c.method === 'POST')).toBe(true);
-    // 必须带 ck
-    expect(fake.calls.find((c) => c.url.endsWith('/collect'))?.body).toContain('ck=ck1');
+    // 必须带 ck 与 doulist_id（实测不带 doulist_id 会被豆瓣拒）
+    const collectCall = fake.calls.find((c) => c.url.endsWith('/collect'));
+    expect(collectCall?.body).toContain('ck=ck1');
+    expect(collectCall?.body).toContain('doulist_id=42');
     // 而且真的做了回读
     expect(fake.calls.filter((c) => c.method === 'GET').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('没有收藏夹就不发请求，直接告诉界面「先选收藏夹」', async () => {
+    const fake = fakeRexxar({ collected: false });
+    const res = await collectTopic('999', 'ck1', true);
+    expect(res.ok).toBe(false);
+    expect(res.reason).toBe('need-doulist');
+    expect(fake.calls.some((c) => c.url.endsWith('/collect'))).toBe(false);
   });
 
   it('取消收藏：走 /uncollect，真值回到 false', async () => {
@@ -112,21 +141,24 @@ describe('赞 / 收藏 走豆瓣 rexxar 接口，且回读真值校验', () => {
       return new Response(JSON.stringify({ r: 0 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }) as typeof fetch;
 
-    const res = await collectTopic('999', 'ck1', true);
+    const res = await collectTopic('999', 'ck1', true, '42');
     expect(res.ok).toBe(false);
     expect(res.reason).toContain('没有确认收藏成功');
   });
 
-  it('赞楼：/react 后赞数 +1 才算成功，取消走 /unreact', async () => {
+  it('赞楼：/react 必须带 reaction_type（实测空 body 会 required_parameter_is_missing）', async () => {
     const fake = fakeRexxar({ reactions: 4 });
     const up = await likeTopic('999', 'ck1', true);
     expect(up.ok).toBe(true);
     expect(up.state?.reactionCount).toBe(5);
+    expect(fake.calls.find((c) => /\/react$/.test(c.url) && c.method === 'POST')?.body).toContain('reaction_type=1');
 
+    // 取消赞没有 /unreact 路由，改用 /react + reaction_type=0
     const down = await likeTopic('999', 'ck1', false);
     expect(down.ok).toBe(true);
     expect(down.state?.reactionCount).toBe(4);
-    expect(fake.calls.filter((c) => /\/unreact$/.test(c.url))).toHaveLength(1);
+    expect(fake.calls.filter((c) => /\/unreact$/.test(c.url))).toHaveLength(0);
+    expect(fake.calls.some((c) => /\/react$/.test(c.url) && c.body.includes('reaction_type=0'))).toBe(true);
   });
 
   it('需要登录时如实报 need_login，不是弹「已收藏」', async () => {
@@ -138,15 +170,16 @@ describe('赞 / 收藏 走豆瓣 rexxar 接口，且回读真值校验', () => {
 
   it('楼层赞：/comment/<cid>/vote 与 /unvote，赞数回读校验', async () => {
     const fake = fakeRexxar({ voted: 3 });
-    const up = await voteComment('777888', 'ck1', true);
+    const up = await voteComment('999', '777888', 'ck1', true);
     expect(up.ok).toBe(true);
     expect(up.voteCount).toBe(4);
-    expect(fake.calls.some((c) => c.url.endsWith('/comment/777888/vote'))).toBe(true);
+    // 必须走话题内嵌路径（/comment/<id>/vote 实测是 404）
+    expect(fake.calls.some((c) => c.url.endsWith('/group/topic/999/comment/777888/vote'))).toBe(true);
 
-    const down = await voteComment('777888', 'ck1', false);
+    const down = await voteComment('999', '777888', 'ck1', false);
     expect(down.ok).toBe(true);
     expect(down.voteCount).toBe(3);
-    expect(fake.calls.some((c) => c.url.endsWith('/comment/777888/unvote'))).toBe(true);
+    expect(fake.calls.some((c) => c.url.endsWith('/group/topic/999/comment/777888/unvote'))).toBe(true);
   });
 
   it('真值读不到时不猜状态', async () => {

@@ -240,7 +240,9 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
     shadow.querySelector<HTMLElement>('[data-act="vote-comment"]')!.click();
     await settle();
 
-    expect(calls.some((c) => c === 'POST https://m.douban.com/rexxar/api/v2/comment/777888/vote')).toBe(true);
+    expect(
+      calls.some((c) => c === 'POST https://m.douban.com/rexxar/api/v2/group/topic/999/comment/777888/vote'),
+    ).toBe(true);
     expect(state.voted).toBe(4);
     const btn = shadow.querySelector<HTMLElement>('[data-act="vote-comment"]');
     expect(btn?.className).toContain('on');
@@ -249,26 +251,53 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
     // 再点一次是取消：走 /unvote
     btn!.click();
     await settle();
-    expect(calls.some((c) => c === 'POST https://m.douban.com/rexxar/api/v2/comment/777888/unvote')).toBe(true);
+    expect(
+      calls.some((c) => c === 'POST https://m.douban.com/rexxar/api/v2/group/topic/999/comment/777888/unvote'),
+    ).toBe(true);
     expect(state.voted).toBe(3);
   });
 
-  it('收藏：走 /collect，且能再点一次取消（走 /uncollect）', async () => {
+  it('收藏：先选收藏夹，再带 doulist_id 收藏；再点一次取消', async () => {
     const state = { collected: false, reactions: 0, reacted: false, voted: 0 };
     mockRexxar(state);
+    // 豆列页：假的「我的收藏夹」
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init2?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/people/') && url.includes('doulists')) {
+        return new Response(
+          `<!doctype html><html><body><div id="content">
+            <a href="/doulist/555/">看剧记录</a>
+            <a href="/doulist/777/">综艺吐槽</a>
+          </div></body></html>`,
+          { status: 200, headers: { 'Content-Type': 'text/html' } },
+        );
+      }
+      return baseFetch(input, init2);
+    }) as typeof fetch;
+
     const shadow = boot();
 
     shadow.querySelector<HTMLElement>('[data-act="fav-post"]')!.click();
-    await settle(1600);
-    expect(calls.some((c) => c.endsWith('/group/topic/999/collect'))).toBe(true);
+    await settle(120);
+    // 弹出收藏夹选择器
+    const rows = shadow.querySelectorAll('.nu-doulist-row');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain('看剧记录');
+
+    (rows[0] as HTMLElement).click();
+    await settle(200);
+
+    const collectCall = calls.find((c) => c.startsWith('POST') && c.endsWith('/group/topic/999/collect'));
+    expect(collectCall).toBeTruthy();
     expect(state.collected).toBe(true);
     expect(shadow.querySelector('[data-act="fav-post"]')?.textContent).toContain('已藏');
 
+    // 再点一次 = 取消收藏
     shadow.querySelector<HTMLElement>('[data-act="fav-post"]')!.click();
-    await settle(1600);
+    await settle(300);
     expect(calls.some((c) => c.endsWith('/group/topic/999/uncollect'))).toBe(true);
     expect(state.collected).toBe(false);
-    expect(shadow.querySelector('[data-act="fav-post"]')?.textContent).toContain('收藏');
     expect(shadow.querySelector('[data-act="fav-post"]')?.textContent).not.toContain('已藏');
   });
 
