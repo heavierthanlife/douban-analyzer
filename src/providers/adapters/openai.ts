@@ -79,7 +79,14 @@ export function buildChatRequest(
   // null 表示连关闭参数都不发（用于 400 后的降级重试）
   const thinking: ThinkingLevel | null =
     request.thinking === null ? null : (request.thinking ?? 'off');
-  const omitTemp = Boolean((request as { omitTemperature?: boolean }).omitTemperature);
+  const flags = request as {
+    omitTemperature?: boolean;
+    omitMaxTokens?: boolean;
+    omitInstructions?: boolean;
+  };
+  const omitTemp = Boolean(flags.omitTemperature);
+  const omitMaxTokens = Boolean(flags.omitMaxTokens);
+  const omitInstructions = Boolean(flags.omitInstructions);
   const prepared = prepareMessages(messages, preset);
 
   let body: Record<string, unknown>;
@@ -94,13 +101,20 @@ export function buildChatRequest(
     const input = prepared
       .filter((m) => m.role !== 'system')
       .map((m) => ({ role: m.role, content: m.content }));
+    if (omitInstructions && instructions) {
+      if (input.length > 0 && input[0]?.role === 'user') {
+        input[0] = { role: 'user', content: `${instructions}\n\n${input[0].content}` };
+      } else {
+        input.unshift({ role: 'user', content: instructions });
+      }
+    }
     body = {
       model,
       input: input.length > 0 ? input : [{ role: 'user', content: '' }],
-      max_output_tokens: Math.max(16, Math.floor(maxTokens)),
       stream: false,
     };
-    if (instructions) body['instructions'] = instructions;
+    if (!omitMaxTokens) body['max_output_tokens'] = Math.max(16, Math.floor(maxTokens));
+    if (instructions && !omitInstructions) body['instructions'] = instructions;
     if (!omitTemp) body['temperature'] = temperature;
     if (request.jsonMode) {
       body['text'] = { format: { type: 'json_object' } };
@@ -470,24 +484,72 @@ export async function sendChat(
   let latencyMs = Date.now() - startedAt;
   let usedStream = false;
 
-  // 某些厂商/模型不认思考/温度/非流式参数，会直接 400。
-  // 与其让用户自己排查，不如自动调整参数重试一次——档位降级比整轮失败好。
+  // 某些厂商/模型不认思考/JSON格式/温度/非流式/instructions/max_output_tokens 等参数，会直接 400。
+  // 可能多个参数同时不支持且服务端每次只报一个，因此按错误逐步剥离（最多 4 轮），避免误伤仍可用的参数（如 jsonMode）。
   const isResponses = isResponsesEndpoint(request.preset.baseUrl);
-  const level = request.thinking === null ? null : (request.thinking ?? 'off');
-  const hadThinkingParams =
-    (level !== null && Object.keys(thinkingParams(request.preset, level)).length > 0) ||
-    (isResponses && (level === 'low' || level === 'high'));
-  const badTemp = !resp.ok && (resp.status === 400 || resp.status === 422) && /temperature/i.test(text);
-  const needsStream = !resp.ok && (resp.status === 400 || resp.status === 422) && /stream/i.test(text);
-  const hadExtraParams = hadThinkingParams || Boolean(request.jsonMode) || badTemp || needsStream;
-  if (!resp.ok && (resp.status === 400 || resp.status === 422) && hadExtraParams) {
-    activeReq = {
-      ...activeReq,
-      thinking: null,
-      jsonMode: false,
-      ...(badTemp ? { omitTemperature: true } : {}),
-    } as LlmRequest;
-    usedStream = needsStream;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    if (resp.ok || (resp.status !== 400 && resp.status !== 422)) break;
+    const reqFlags = activeReq as {
+      omitTemperature?: boolean;
+      omitMaxTokens?: boolean;
+      omitInstructions?: boolean;
+    };
+    const curLevel = activeReq.thinking === null ? null : (activeReq.thinking ?? 'off');
+    const hasThinking =
+      (curLevel !== null && Object.keys(thinkingParams(activeReq.preset, curLevel)).length > 0) ||
+      (isResponses && (curLevel === 'low' || curLevel === 'high'));
+    const hasJsonMode = Boolean(activeReq.jsonMode);
+
+    const badTemp = !reqFlags.omitTemperature && /temperature/i.test(text);
+    const badMaxTokens = isResponses && !reqFlags.omitMaxTokens && /max_output_tokens|max_tokens/i.test(text);
+    const badInstructions = isResponses && !reqFlags.omitInstructions && /instructions/i.test(text);
+    const needsStream = !usedStream && /stream/i.test(text);
+    const badFormat = hasJsonMode && /(?:text\.format|response_format|json_object|\btext\b)/i.test(text);
+    const badThinking = hasThinking && /(?:reasoning|thinking|enable_thinking)/i.test(text);
+
+    const nextReq: LlmRequest & {
+      omitTemperature?: boolean;
+      omitMaxTokens?: boolean;
+      omitInstructions?: boolean;
+    } = { ...activeReq };
+    let nextStream: boolean = usedStream;
+    let changed = false;
+
+    if (badTemp) {
+      nextReq.omitTemperature = true;
+      changed = true;
+    }
+    if (badMaxTokens) {
+      nextReq.omitMaxTokens = true;
+      changed = true;
+    }
+    if (badInstructions) {
+      nextReq.omitInstructions = true;
+      changed = true;
+    }
+    if (needsStream) {
+      nextStream = true;
+      changed = true;
+    }
+    if (badFormat) {
+      nextReq.jsonMode = false;
+      changed = true;
+    }
+    if (badThinking) {
+      nextReq.thinking = null;
+      changed = true;
+    }
+
+    // 报错没点名具体字段时（例如泛泛的 "bad param"），降级剥离 thinking / jsonMode
+    if (!changed && (hasThinking || hasJsonMode)) {
+      if (hasThinking) nextReq.thinking = null;
+      if (hasJsonMode) nextReq.jsonMode = false;
+      changed = true;
+    }
+    if (!changed) break;
+
+    activeReq = nextReq;
+    usedStream = nextStream;
     const retried = await executeOnce(activeReq, usedStream);
     resp = retried.resp;
     text = retried.text;

@@ -578,4 +578,69 @@ describe('OpenAI Responses API（/v1/responses 后缀）', () => {
     );
     expect(res.text).toBe('你好');
   });
+
+  it('/responses 多参数逐个 400（stream / text.format / temperature / max_output_tokens / instructions）会多轮递进剥离并保留其余可用参数', async () => {
+    const seen: Record<string, unknown>[] = [];
+    const res = await sendChat(
+      {
+        preset: respPreset,
+        apiKey: 'sk-test',
+        model: 'gpt-5-codex',
+        temperature: 0.2,
+        maxTokens: 512,
+        jsonMode: true,
+        messages: [
+          { role: 'system', content: '只输出 JSON' },
+          { role: 'user', content: '分析' },
+        ],
+      },
+      (async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        seen.push(body);
+        if (body['stream'] === false) {
+          return new Response('{"detail":"Stream must be set to true"}', { status: 400 });
+        }
+        if (body['text']) {
+          return new Response('{"error":"Unsupported parameter: text.format"}', { status: 400 });
+        }
+        if ('temperature' in body) {
+          return new Response('{"error":"Unsupported parameter: temperature"}', { status: 400 });
+        }
+        if ('max_output_tokens' in body) {
+          return new Response('{"error":"Unsupported parameter: max_output_tokens"}', { status: 400 });
+        }
+        return new Response(
+          'data: {"type":"response.output_text.delta","delta":"{\\"ok\\":true}"}\n\ndata: {"type":"response.completed"}\n\n',
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }) as never,
+    );
+    expect(seen).toHaveLength(5);
+    expect(res.text).toBe('{"ok":true}');
+
+    // 仅 temperature 不支持时，不误伤 jsonMode（保留 text.format）
+    let secondBody: Record<string, unknown> = {};
+    let n = 0;
+    const resKeepJson = await sendChat(
+      {
+        preset: respPreset,
+        apiKey: 'sk-test',
+        model: 'gpt-5',
+        temperature: 0.2,
+        maxTokens: 256,
+        jsonMode: true,
+        messages: [{ role: 'user', content: 'json' }],
+      },
+      (async (_url: string, init?: RequestInit) => {
+        n += 1;
+        const b = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        if (n === 1) return new Response('{"error":"Unsupported parameter: temperature"}', { status: 400 });
+        secondBody = b;
+        return new Response(JSON.stringify({ status: 'completed', output_text: '{"a":1}' }), { status: 200 });
+      }) as never,
+    );
+    expect(resKeepJson.text).toBe('{"a":1}');
+    expect(secondBody['temperature']).toBeUndefined();
+    expect(secondBody['text']).toEqual({ format: { type: 'json_object' } });
+  });
 });

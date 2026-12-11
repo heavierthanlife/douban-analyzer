@@ -671,7 +671,7 @@ function createBaseSseDeltaParser(extractCompleted, onMeta) {
         }
         return null;
       }
-      if (json.type === "response.completed" || json.type === "response.done") {
+      if (json.type === "response.completed" || json.type === "response.done" || json.type === "response.incomplete") {
         const payload = json.response ?? json;
         onMeta?.onCompleted?.(payload);
         const fallback = !sawDelta && extractCompleted ? extractCompleted(payload) : "";
@@ -812,19 +812,31 @@ function buildChatRequest(request, fetchImpl) {
   const { preset: preset2, model, messages, temperature, maxTokens, signal } = request;
   const quirk = quirksFor(preset2.id);
   const thinking = request.thinking === null ? null : request.thinking ?? "off";
-  const omitTemp = Boolean(request.omitTemperature);
+  const flags = request;
+  const omitTemp = Boolean(flags.omitTemperature);
+  const omitMaxTokens = Boolean(flags.omitMaxTokens);
+  const omitInstructions = Boolean(flags.omitInstructions);
   const prepared = prepareMessages(messages, preset2);
   let body;
   if (isResponsesEndpoint(preset2.baseUrl)) {
     const instructions = prepared.filter((m) => m.role === "system").map((m) => m.content).join("\n\n").trim();
     const input = prepared.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content }));
+    if (omitInstructions && instructions) {
+      if (input.length > 0 && input[0]?.role === "user") {
+        input[0] = { role: "user", content: `${instructions}
+
+${input[0].content}` };
+      } else {
+        input.unshift({ role: "user", content: instructions });
+      }
+    }
     body = {
       model,
       input: input.length > 0 ? input : [{ role: "user", content: "" }],
-      max_output_tokens: Math.max(16, Math.floor(maxTokens)),
       stream: false
     };
-    if (instructions) body["instructions"] = instructions;
+    if (!omitMaxTokens) body["max_output_tokens"] = Math.max(16, Math.floor(maxTokens));
+    if (instructions && !omitInstructions) body["instructions"] = instructions;
     if (!omitTemp) body["temperature"] = temperature;
     if (request.jsonMode) {
       body["text"] = { format: { type: "json_object" } };
@@ -1132,19 +1144,53 @@ async function sendChat(request, fetchImpl, opts = {}) {
   let latencyMs = Date.now() - startedAt;
   let usedStream = false;
   const isResponses = isResponsesEndpoint(request.preset.baseUrl);
-  const level = request.thinking === null ? null : request.thinking ?? "off";
-  const hadThinkingParams = level !== null && Object.keys(thinkingParams(request.preset, level)).length > 0 || isResponses && (level === "low" || level === "high");
-  const badTemp = !resp.ok && (resp.status === 400 || resp.status === 422) && /temperature/i.test(text);
-  const needsStream = !resp.ok && (resp.status === 400 || resp.status === 422) && /stream/i.test(text);
-  const hadExtraParams = hadThinkingParams || Boolean(request.jsonMode) || badTemp || needsStream;
-  if (!resp.ok && (resp.status === 400 || resp.status === 422) && hadExtraParams) {
-    activeReq = {
-      ...activeReq,
-      thinking: null,
-      jsonMode: false,
-      ...badTemp ? { omitTemperature: true } : {}
-    };
-    usedStream = needsStream;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    if (resp.ok || resp.status !== 400 && resp.status !== 422) break;
+    const reqFlags = activeReq;
+    const curLevel = activeReq.thinking === null ? null : activeReq.thinking ?? "off";
+    const hasThinking = curLevel !== null && Object.keys(thinkingParams(activeReq.preset, curLevel)).length > 0 || isResponses && (curLevel === "low" || curLevel === "high");
+    const hasJsonMode = Boolean(activeReq.jsonMode);
+    const badTemp = !reqFlags.omitTemperature && /temperature/i.test(text);
+    const badMaxTokens = isResponses && !reqFlags.omitMaxTokens && /max_output_tokens|max_tokens/i.test(text);
+    const badInstructions = isResponses && !reqFlags.omitInstructions && /instructions/i.test(text);
+    const needsStream = !usedStream && /stream/i.test(text);
+    const badFormat = hasJsonMode && /(?:text\.format|response_format|json_object|\btext\b)/i.test(text);
+    const badThinking = hasThinking && /(?:reasoning|thinking|enable_thinking)/i.test(text);
+    const nextReq = { ...activeReq };
+    let nextStream = usedStream;
+    let changed = false;
+    if (badTemp) {
+      nextReq.omitTemperature = true;
+      changed = true;
+    }
+    if (badMaxTokens) {
+      nextReq.omitMaxTokens = true;
+      changed = true;
+    }
+    if (badInstructions) {
+      nextReq.omitInstructions = true;
+      changed = true;
+    }
+    if (needsStream) {
+      nextStream = true;
+      changed = true;
+    }
+    if (badFormat) {
+      nextReq.jsonMode = false;
+      changed = true;
+    }
+    if (badThinking) {
+      nextReq.thinking = null;
+      changed = true;
+    }
+    if (!changed && (hasThinking || hasJsonMode)) {
+      if (hasThinking) nextReq.thinking = null;
+      if (hasJsonMode) nextReq.jsonMode = false;
+      changed = true;
+    }
+    if (!changed) break;
+    activeReq = nextReq;
+    usedStream = nextStream;
     const retried = await executeOnce(activeReq, usedStream);
     resp = retried.resp;
     text = retried.text;
@@ -4253,7 +4299,8 @@ async function runAnalysis(opts) {
     if (parsed === null && resp.reasoning) parsed = extractJson(resp.reasoning);
     parsed = unwrapShape(parsed, isDigest);
     if (truncated) {
-      const bigger = Math.min(8192, Math.max(maxTokens * 2, maxTokens + 1024));
+      const bigger = Math.min(8192, Math.max(maxTokens * 2, maxTokens + 2048));
+      const retryThinking = settings.thinking === "high" ? "low" : settings.thinking;
       let retry;
       try {
         retry = await callModel(
@@ -4264,13 +4311,16 @@ async function runAnalysis(opts) {
           Math.min(settings.temperature, 0.2),
           bigger,
           `${label}\xB7\u7CBE\u7B80\u91CD\u8BD5`,
-          settings.thinking,
+          retryThinking,
           true
         );
       } catch (err) {
         throw new Error(`${label}\xB7\u7CBE\u7B80\u91CD\u8BD5\uFF1A${err instanceof Error ? err.message : String(err)}`);
       }
-      const retryAccepted = takeIt(extractJson(retry.text), label, isDigest, sink);
+      let retryParsed = extractJson(retry.text);
+      if (retryParsed === null && retry.reasoning) retryParsed = extractJson(retry.reasoning);
+      retryParsed = unwrapShape(retryParsed, isDigest);
+      const retryAccepted = takeIt(retryParsed, label, isDigest, sink);
       if (retryAccepted !== null) {
         return retryAccepted;
       }
@@ -4343,6 +4393,8 @@ async function runAnalysis(opts) {
         return await runSegment(comments2, label, segmentIndex, sink);
       } catch (err) {
         if (signal?.aborted) throw err;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg) sink.push(msg);
         return null;
       }
     };
@@ -4351,6 +4403,11 @@ async function runAnalysis(opts) {
       standouts: parts.flatMap((p) => p.standouts).slice(0, 8),
       openQuestions: [...new Set(parts.flatMap((p) => p.openQuestions))].slice(0, 8)
     });
+    const summarizeFailReason = (sinks) => {
+      const last = sinks.flat().filter(Boolean).pop();
+      if (!last) return "\u6A21\u578B\u8F93\u51FA\u8D85\u957F\u6216\u4E0D\u662F JSON";
+      return last.length > 140 ? `${last.slice(0, 140)}\u2026` : last;
+    };
     const worker = async () => {
       for (; ; ) {
         const i = nextIndex;
@@ -4379,10 +4436,10 @@ async function runAnalysis(opts) {
               warnings.push(`\u7B2C ${n} \u6BB5\u62C6\u6210\u4E24\u534A\u91CD\u8BD5\uFF0C\u53EA\u6062\u590D\u4E86 ${parts.length}/2 \u4EFD\u5185\u5BB9`);
             }
           } else {
-            warnings.push(`\u7B2C ${n} \u6BB5\u672A\u80FD\u4EA7\u51FA\u7ED3\u6784\u5316\u7ED3\u679C\uFF08\u6A21\u578B\u8F93\u51FA\u8D85\u957F\u6216\u4E0D\u662F JSON\uFF09\uFF0C\u5DF2\u8DF3\u8FC7`);
+            warnings.push(`\u7B2C ${n} \u6BB5\u672A\u80FD\u4EA7\u51FA\u7ED3\u6784\u5316\u7ED3\u679C\uFF08${summarizeFailReason([sink, ...partSinks])}\uFF09\uFF0C\u5DF2\u8DF3\u8FC7`);
           }
         } else {
-          warnings.push(`\u7B2C ${n} \u6BB5\u672A\u80FD\u4EA7\u51FA\u7ED3\u6784\u5316\u7ED3\u679C\uFF08\u6A21\u578B\u8F93\u51FA\u8D85\u957F\u6216\u4E0D\u662F JSON\uFF09\uFF0C\u5DF2\u8DF3\u8FC7`);
+          warnings.push(`\u7B2C ${n} \u6BB5\u672A\u80FD\u4EA7\u51FA\u7ED3\u6784\u5316\u7ED3\u679C\uFF08${summarizeFailReason([sink])}\uFF09\uFF0C\u5DF2\u8DF3\u8FC7`);
         }
         if (digest) slots[i] = digest;
         finished += 1;
