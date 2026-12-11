@@ -138,7 +138,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun desiredUaFor(url: String): String =
-        if (DoubanRouter.isLoginPage(url)) mobileUserAgent else desktopUserAgent
+        if (!DoubanRouter.isDoubanHost(url) || DoubanRouter.isLoginPage(url)) mobileUserAgent else desktopUserAgent
 
     private fun setUa(view: WebView, ua: String) {
         if (view.settings.userAgentString != ua) {
@@ -355,6 +355,19 @@ class MainActivity : AppCompatActivity() {
                     }
                     return false
                 }
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    // 第三方网页在 App 内用 Mobile UA 打开，返回时回到原楼与原位置
+                    if (layer != "detail") {
+                        openDetailPage(url)
+                        return true
+                    }
+                    if (view.settings.userAgentString != mobileUserAgent) {
+                        setUa(view, mobileUserAgent)
+                        view.loadUrl(url)
+                        return true
+                    }
+                    return false
+                }
                 openExternal(url)
                 return true
             }
@@ -407,6 +420,11 @@ class MainActivity : AppCompatActivity() {
                 if (DoubanRouter.isDoubanHost(url) && contentAppJs.isNotEmpty()) {
                     val prefix = "window.__DA_ROLE__='$layer';"
                     view.evaluateJavascript(prefix + contentAppJs, null)
+                } else if (url.startsWith("http://") || url.startsWith("https://")) {
+                    view.evaluateJavascript(
+                        "(function(){if(!document.querySelector('meta[name=viewport]')){var m=document.createElement('meta');m.name='viewport';m.content='width=device-width,initial-scale=1';(document.head||document.documentElement).appendChild(m);}if(!document.getElementById('da-ext-fit')){var s=document.createElement('style');s.id='da-ext-fit';s.textContent='html,body{max-width:100%!important;overflow-x:hidden!important}img,video,table{max-width:100%!important;height:auto!important}';(document.head||document.documentElement).appendChild(s);}})();",
+                        null
+                    )
                 }
             }
         }

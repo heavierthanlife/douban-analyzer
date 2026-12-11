@@ -78,7 +78,13 @@ function sanitizeRichHtml(el: Element | null, baseHref: string): { html: string;
   }
   const images: string[] = [];
   for (const img of Array.from(clone.querySelectorAll('img'))) {
-    const src = img.getAttribute('data-original-url') || img.getAttribute('src') || '';
+    const src =
+      img.getAttribute('data-original-url') ||
+      img.getAttribute('data-original') ||
+      img.getAttribute('data-src') ||
+      img.getAttribute('data-photo-url') ||
+      img.getAttribute('src') ||
+      '';
     if (!src) {
       img.remove();
       continue;
@@ -154,7 +160,50 @@ export function parseCommentsFromDoc(
     }
 
     const contentEl = li.querySelector('.reply-content, p.reply-content');
-    const { html: contentHtml, images } = sanitizeRichHtml(contentEl, baseHref);
+    const parsedContent = sanitizeRichHtml(contentEl, baseHref);
+    let contentHtml = parsedContent.html;
+    const images = [...parsedContent.images];
+
+    // 豆瓣桌面端回复附图常放在 .reply-doc 下的兄弟节点（.cmt-img / .comment-photos），不在 .reply-content 里
+    const seenImgs = new Set(images);
+    const extraImgs: string[] = [];
+    for (const img of Array.from(li.querySelectorAll('img'))) {
+      if (
+        img.closest('.user-face') ||
+        img.closest('.reply-quote') ||
+        img.closest('.operation_div') ||
+        (contentEl && contentEl.contains(img))
+      ) {
+        continue;
+      }
+      const rawSrc =
+        img.getAttribute('data-original-url') ||
+        img.getAttribute('data-original') ||
+        img.getAttribute('data-src') ||
+        img.getAttribute('data-photo-url') ||
+        img.getAttribute('src') ||
+        '';
+      if (!rawSrc || /icon|emoji|smiley|emoticon/i.test(rawSrc)) continue;
+      let abs = rawSrc;
+      try {
+        abs = new URL(rawSrc, baseHref).toString();
+      } catch {
+        /* 保留 */
+      }
+      if (seenImgs.has(abs)) continue;
+      seenImgs.add(abs);
+      images.push(abs);
+      extraImgs.push(abs);
+    }
+    if (extraImgs.length > 0) {
+      const escapedImgs = extraImgs
+        .map((u) => {
+          const safe = u.replace(/"/g, '&quot;').replace(/</g, '&lt;');
+          return `<img src="${safe}" data-da-img="${safe}" alt="" loading="lazy" />`;
+        })
+        .join('');
+      contentHtml += `<div class="nu-cmt-imgs">${escapedImgs}</div>`;
+    }
 
     const voteEl = li.querySelector('.comment-vote, .lnk-fav, a[data-cid].comment-vote');
     const likes = parseIntSafe(voteEl?.textContent);
