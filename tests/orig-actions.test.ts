@@ -1,0 +1,221 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { JSDOM } from 'jsdom';
+import {
+  actionEndpointCandidates,
+  clickOriginalAndVerify,
+  findCollectControl,
+  findCommentVoteControl,
+  findOriginalCommentNode,
+  findTopicLikeControl,
+  postDoubanAction,
+  readOriginalCommentLiked,
+  readOriginalTopicState,
+  sameCid,
+} from '../src/app/native-ui/orig-actions.js';
+import { installNativeViews } from '../src/app/native-ui/native-views.js';
+
+const origWindow = globalThis.window;
+const origDocument = globalThis.document;
+const origFetch = globalThis.fetch;
+const origChrome = (globalThis as unknown as { chrome?: unknown }).chrome;
+
+afterEach(() => {
+  (globalThis as unknown as { window: unknown }).window = origWindow;
+  (globalThis as unknown as { document: unknown }).document = origDocument;
+  globalThis.fetch = origFetch;
+  (globalThis as unknown as { chrome?: unknown }).chrome = origChrome;
+});
+
+function setDoc(html: string, url = 'https://www.douban.com/group/topic/999/'): JSDOM {
+  const dom = new JSDOM(html, { url });
+  (globalThis as unknown as { window: unknown }).window = dom.window;
+  (globalThis as unknown as { document: unknown }).document = dom.window.document;
+  return dom;
+}
+
+describe('点赞/收藏控件定位：不再依赖单一类名', () => {
+  it('cid 容忍 comment- 前缀，data-cid 与 id 两种写法都能命中', () => {
+    expect(sameCid('comment-123', '123')).toBe(true);
+    expect(sameCid('123', '123')).toBe(true);
+    expect(sameCid('124', '123')).toBe(false);
+
+    const dom = setDoc(`<!doctype html><html><body><div id="content"><ul id="comments">
+      <li class="comment-item" data-cid="aaa-111"><div class="operation_div"><a class="comment-vote">赞 (2)</a></div></li>
+      <li class="comment-item" id="222"><div class="operation_div"><a class="lnk-vote">赞</a></div></li>
+      <li class="comment-item" id="comment-333"><div class="operation_div"><span>已赞</span></div></li>
+    </ul></div></body></html>`);
+    const doc = dom.window.document;
+
+    expect(findOriginalCommentNode('aaa-111', doc)?.getAttribute('data-cid')).toBe('aaa-111');
+    expect(findOriginalCommentNode('222', doc)?.getAttribute('id')).toBe('222');
+    expect(findOriginalCommentNode('333', doc)?.getAttribute('id')).toBe('comment-333');
+
+    expect(findCommentVoteControl('aaa-111', doc)?.textContent).toContain('赞 (2)');
+    expect(findCommentVoteControl('222', doc)?.className).toBe('lnk-vote');
+    // 只有「已赞」文字、没有可点节点的层：认出来但不当按钮
+    expect(findCommentVoteControl('333', doc)?.textContent).toContain('已赞');
+  });
+
+  it('收藏控件：类名、href、纯文字三条路都能找到，且跳过我们自己的浮层', () => {
+    const byClass = setDoc(
+      `<!doctype html><html><body><div id="content"><a class="lnk-fav">收藏</a></div></body></html>`,
+    );
+    expect(findCollectControl(byClass.window.document)?.className).toBe('lnk-fav');
+
+    const byHref = setDoc(
+      `<!doctype html><html><body><div id="content"><a href="/collection/new?target=1">收起来</a></div></body></html>`,
+    );
+    expect(findCollectControl(byHref.window.document)?.getAttribute('href')).toContain('/collection/new');
+
+    const byText = setDoc(
+      `<!doctype html><html><body><div id="content"><div class="topic-opt">
+        <span><a href="javascript:;">收藏</a></span>
+      </div></div></body></html>`,
+    );
+    expect(findCollectControl(byText.window.document)?.textContent).toBe('收藏');
+
+    // 只有我们自己的浮层里有「收藏」，不能误认
+    const onlyOurs = setDoc(
+      `<!doctype html><html><body><div id="douban-ai-analyzer-host"><a>收藏</a></div><div id="content"></div></body></html>`,
+    );
+    expect(findCollectControl(onlyOurs.window.document)).toBeNull();
+  });
+
+  it('楼赞控件能被找到，未点赞/已点赞状态读得出来', () => {
+    const doc = setDoc(
+      `<!doctype html><html><body><div id="content"><div class="action-react">
+        <a class="react-btn">赞 <span class="react-num">18</span></a>
+      </div></div></body></html>`,
+    ).window.document;
+    const el = findTopicLikeControl(doc);
+    expect(el?.className).toBe('react-btn');
+    expect(readOriginalTopicState('like', doc)).toBe(false);
+
+    el!.className = 'react-btn active';
+    expect(readOriginalTopicState('like', doc)).toBe(true);
+  });
+});
+
+describe('点完必须回读校验，绝不假装成功', () => {
+  it('状态真的翻转才算成功；控件没反应要如实报错', () => {
+    const dom = setDoc(
+      `<!doctype html><html><body><div id="comments"><li class="comment-item" id="5">
+        <a class="comment-vote">赞 (1)</a></li></div></body></html>`,
+    );
+    const doc = dom.window.document;
+    const btn = findCommentVoteControl('5', doc)!;
+
+    // 模拟豆瓣的成功行为：点完把类名改成 voted
+    btn.addEventListener('click', () => btn.classList.add('voted'));
+    let state = readOriginalCommentLiked('5', doc);
+    expect(state).toBe(false);
+    const ok = clickOriginalAndVerify(btn, () => readOriginalCommentLiked('5', doc), true);
+    expect(ok.ok).toBe(true);
+    expect(ok.changed).toBe(true);
+
+    // 换一个点了没反应的控件
+    const deadDom = setDoc(
+      `<!doctype html><html><body><div id="comments"><li class="comment-item" id="6">
+        <a class="comment-vote">赞 (1)</a></li></div></body></html>`,
+    );
+    const deadBtn = findCommentVoteControl('6', deadDom.window.document)!;
+    const fail = clickOriginalAndVerify(deadBtn, () => readOriginalCommentLiked('6', deadDom.window.document), true);
+    expect(fail.ok).toBe(false);
+    expect(fail.reason).toContain('没有接受');
+
+    // 找不到控件时也不能说成功
+    expect(clickOriginalAndVerify(null, () => null, true).ok).toBe(false);
+  });
+
+  it('原页面没有控件时走 AJAX 端点，只有明确 ok 才认', async () => {
+    const urls = actionEndpointCandidates('topic-fav', { topicId: '999' });
+    expect(urls[0]).toBe('https://www.douban.com/j/group/topic/999/collections');
+
+    const calls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      return new Response('{"r":1}', { status: 200 });
+    }) as typeof fetch;
+    const bad = await postDoubanAction(urls, 'ck');
+    expect(bad.ok).toBe(false);
+    expect(calls.length).toBe(urls.length);
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/collections')) return new Response('{"r":0}', { status: 200 });
+      return new Response('nope', { status: 200 });
+    }) as typeof fetch;
+    const good = await postDoubanAction(urls, 'ck');
+    expect(good.ok).toBe(true);
+    expect(good.endpoint).toContain('/collections');
+  });
+});
+
+describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效', () => {
+  const TOPIC = `<!doctype html><html><body>
+    <div id="content">
+      <h1>动作联调楼</h1>
+      <div class="topic-content"><div class="topic-doc">
+        <h3><span class="from">来自: <a href="/people/op/">楼主</a></span></h3>
+        <div class="topic-richtext"><p>主楼</p></div>
+      </div>
+      <div class="action-react"><a class="react-btn">赞 <span class="react-num">18</span></a></div>
+      <div class="topic-opt"><a class="lnk-fav">收藏</a></div>
+      </div>
+      <ul id="comments">
+        <li class="comment-item" id="777888">
+          <div class="user-face"><a href="/people/u1/"></a></div>
+          <div class="reply-doc"><h4><a href="/people/u1/">用户一</a></h4>
+          <p class="reply-content">第 1 层</p>
+          <div class="operation_div"><a class="comment-vote">赞 (3)</a></div></div>
+        </li>
+      </ul>
+      <form name="comment_form" action="/group/topic/999/add_comment"><input type="hidden" name="ck" value="ck999"></form>
+    </div>
+  </body></html>`;
+
+  function boot(): ShadowRoot {
+    const dom = setDoc(TOPIC);
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      storage: { local: { get: async () => ({}), set: async () => undefined } },
+    };
+    installNativeViews();
+    return dom.window.document.getElementById('da-native-root')!.shadowRoot!;
+  }
+
+  it('楼层赞：页面用 <li id="777888"> 也能点中并更新计数', () => {
+    const shadow = boot();
+    const origVote = document.querySelector<HTMLElement>('#comments li[id="777888"] .comment-vote')!;
+    let clicked = 0;
+    origVote.addEventListener('click', () => {
+      clicked += 1;
+      origVote.classList.add('voted');
+    });
+
+    shadow.querySelector<HTMLElement>('[data-act="vote-comment"]')!.click();
+    expect(clicked).toBe(1);
+    const btn = shadow.querySelector<HTMLElement>('[data-act="vote-comment"]');
+    expect(btn?.className).toContain('on');
+    expect(btn?.textContent).toContain('4');
+  });
+
+  it('收藏：找到 .lnk-fav 并点中，状态跟着变', () => {
+    const shadow = boot();
+    const origFav = document.querySelector<HTMLElement>('.lnk-fav')!;
+    origFav.addEventListener('click', () => origFav.classList.add('active'));
+
+    shadow.querySelector<HTMLElement>('[data-act="fav-post"]')!.click();
+    expect(origFav.className).toContain('active');
+    expect(shadow.querySelector('[data-act="fav-post"]')?.textContent).toContain('已藏');
+  });
+
+  it('赞楼：找到 .react-btn 并点中，计数 +1', () => {
+    const shadow = boot();
+    const origLike = document.querySelector<HTMLElement>('.react-btn')!;
+    origLike.addEventListener('click', () => origLike.classList.add('active'));
+
+    shadow.querySelector<HTMLElement>('[data-act="like-post"]')!.click();
+    expect(origLike.className).toContain('active');
+    expect(shadow.querySelector('[data-act="like-post"]')?.textContent).toContain('19');
+  });
+});
