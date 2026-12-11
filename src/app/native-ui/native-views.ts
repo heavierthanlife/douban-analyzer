@@ -19,9 +19,17 @@ import {
   type ParsedTopicPage,
 } from './topic-parser.js';
 import {
+  CACHE_CAP_OPTIONS,
   cachedPageStarts,
+  clearTopicCache,
   DEFAULT_PAGE_SIZE,
+  formatBytes,
+  getCacheCap,
+  pruneIdleTopics,
   readCachedTopic,
+  setCacheCap,
+  topicCacheBytes,
+  topicCacheStats,
   writeCachedReadFloor,
   writeCachedTopicPage,
 } from './topic-cache.js';
@@ -48,13 +56,22 @@ const HIDE_ORIG_CSS = `
 #db-global-nav,
 #db-nav-group,
 #wrapper,
-#footer {
+#footer,
+#da-quick-nav-host,
+#da-app-clean-style {
   display: none !important;
 }
 body {
   margin: 0 !important;
   padding: 0 !important;
   background: transparent !important;
+}
+/* 让画布跟准原生界面同色，避免最底下露出一条没被覆盖的浅色空白 */
+html {
+  background: #f2f3f5 !important;
+}
+html.da-app-dark {
+  background: #101317 !important;
 }
 `;
 
@@ -91,8 +108,13 @@ const NATIVE_UI_CSS = `
   min-height: 100vh;
   background: var(--nu-bg);
   color: var(--nu-fg);
-  padding-bottom: 72px;
+  /* 准原生界面里右下角的浮动 AI 按钮是隐藏的，原来那 72px 纯属浪费，只留一点收尾留白 */
+  padding-bottom: 16px;
   box-sizing: border-box;
+}
+/* 帖子楼有固定底栏，正文要给底栏让出位置，否则最后一层会被压住 */
+.nu-wrap.has-bar {
+  padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
 }
 .nu-sticky {
   position: sticky;
@@ -131,6 +153,24 @@ const NATIVE_UI_CSS = `
   border-color: var(--nu-accent);
   color: var(--nu-accent-fg);
   font-weight: 650;
+}
+/* 帖子楼里 AI 按钮不再甩到最右边（单手够不着），紧跟在后 */
+.nu-topic-bar .nu-chip.ai {
+  margin-left: 2px;
+}
+/* 窄屏收紧胶囊，让「全部 / 只看楼主 / 高赞 / 页码 / 主题 / AI」在 360px 宽内一屏排完 */
+@media (max-width: 480px) {
+  .nu-topic-bar {
+    gap: 5px;
+    padding: 7px 8px;
+  }
+  .nu-topic-bar .nu-chip {
+    padding: 5px 8px;
+    font-size: 12px;
+  }
+}
+.nu-page-chip {
+  font-variant-numeric: tabular-nums;
 }
 .nu-card {
   background: var(--nu-card);
@@ -728,6 +768,161 @@ const NATIVE_UI_CSS = `
   background: var(--nu-card);
   color: var(--nu-fg);
 }
+.nu-resume-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--nu-accent-soft);
+  border: 1px solid var(--nu-accent);
+  color: var(--nu-accent-fg);
+  font: 600 12px/1.3 system-ui, sans-serif;
+}
+.nu-resume-bar[hidden] {
+  display: none;
+}
+.nu-resume-bar span {
+  flex: 1;
+  min-width: 0;
+}
+.nu-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  background: rgba(0, 0, 0, 0.42);
+  display: flex;
+  align-items: flex-end;
+  animation: nu-fade 0.12s ease;
+}
+.nu-sheet {
+  width: 100%;
+  max-height: 72vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--nu-card);
+  color: var(--nu-fg);
+  border-radius: 14px 14px 0 0;
+  border-top: 1px solid var(--nu-border);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.nu-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--nu-border);
+  font: 650 13.5px/1.3 system-ui, sans-serif;
+}
+.nu-sheet-body {
+  padding: 10px 12px 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.nu-hot-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  text-align: left;
+  padding: 9px 10px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--nu-border);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.nu-hot-rank {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  border-radius: 10px;
+  background: var(--nu-accent-soft);
+  color: var(--nu-accent-fg);
+  font: 700 11.5px/20px system-ui, sans-serif;
+  text-align: center;
+}
+.nu-hot-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nu-hot-title {
+  font: 600 12.5px/1.3 system-ui, sans-serif;
+  color: var(--nu-fg);
+}
+.nu-hot-excerpt {
+  font: 400 12px/1.45 system-ui, sans-serif;
+  color: var(--nu-muted);
+  word-break: break-word;
+}
+.nu-page-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+  gap: 8px;
+}
+.nu-page-cell {
+  height: 38px;
+  border-radius: 8px;
+  border: 1px solid var(--nu-border);
+  background: transparent;
+  color: var(--nu-fg);
+  font: 500 14px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+.nu-page-cell.cached {
+  border-color: var(--nu-accent);
+}
+.nu-page-cell.active {
+  background: var(--nu-accent);
+  border-color: var(--nu-accent);
+  color: #fff;
+  font-weight: 700;
+}
+.nu-sheet-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--nu-border);
+  font: 500 12px/1.4 system-ui, sans-serif;
+  color: var(--nu-muted);
+}
+.nu-sheet-hint {
+  margin: 10px 0 0;
+  font: 400 11.5px/1.5 system-ui, sans-serif;
+  color: var(--nu-muted);
+}
+.nu-act-btn.danger {
+  color: #e5534b;
+  border-color: rgba(229, 83, 75, 0.4);
+}
+.nu-cache-kv {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 2px;
+  border-bottom: 1px solid var(--nu-border);
+  font: 500 12.5px/1.4 system-ui, sans-serif;
+}
+.nu-cache-kv span:last-child {
+  color: var(--nu-accent-fg);
+  font-variant-numeric: tabular-nums;
+}
+.nu-cache-caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
 .nu-reply-error {
   margin: 6px 0 0;
   padding: 7px 9px;
@@ -790,6 +985,8 @@ function isDarkPreferred(): boolean {
 
 function toggleDarkEverywhere(nextDark: boolean): void {
   const bridge = (window as unknown as { __DA_ANDROID__?: { setDarkMode?: (d: boolean) => void } }).__DA_ANDROID__;
+  // 原网页那层（html.da-app-dark）必须跟着一起切，否则底部留白与私信/设置页的底色会对不上
+  document.documentElement.classList.toggle('da-app-dark', nextDark);
   bridge?.setDarkMode?.(nextDark);
   (window as unknown as { __daSyncPanelDark?: (d: boolean) => void }).__daSyncPanelDark?.(nextDark);
   activeController?.setDark(nextDark);
@@ -832,7 +1029,7 @@ function renderTopicShell(
   shadow.appendChild(style);
 
   const wrap = document.createElement('div');
-  wrap.className = isDarkPreferred() ? 'nu-wrap dark' : 'nu-wrap';
+  wrap.className = isDarkPreferred() ? 'nu-wrap has-bar dark' : 'nu-wrap has-bar';
   shadow.appendChild(wrap);
 
   // 下拉「加载上一页」的提示条单独挂（不参与 paint 的 innerHTML 重绘，否则每帧都会闪）
@@ -849,8 +1046,7 @@ function renderTopicShell(
   const entryStart = initial.pageStart || 0;
   pages.set(entryStart, [...initial.comments]);
 
-  let filter: 'all' | 'op' | 'hot' = 'all';
-  let sortOrder: 'asc' | 'desc' = 'asc';
+  let filter: 'all' | 'op' = 'all';
   let replyTo: ParsedTopicComment | null = null;
   let loadingNext = false;
   let loadingPrev = false;
@@ -929,16 +1125,11 @@ function renderTopicShell(
     let view = [...flat];
     if (filter === 'op') {
       view = view.filter((c) => c.isOp);
-    } else if (filter === 'hot') {
-      view = view.filter((c) => c.likes > 0).sort((a, b) => b.likes - a.likes);
-    }
-    if (sortOrder === 'desc' && filter !== 'hot') {
-      view.reverse();
     }
 
     // 「全部 + 正序」时按页铺开，中间缺页就明确标出缺口，绝不拿相邻页冒充
     const rowList: Array<{ kind: 'comment'; comment: ParsedTopicComment } | { kind: 'gap'; start: number }> = [];
-    if (filter === 'all' && sortOrder === 'asc') {
+    if (filter === 'all') {
       let prevStart: number | null = null;
       for (const start of sortedStarts()) {
         if (prevStart !== null && start - prevStart > pageSize) {
@@ -986,11 +1177,15 @@ function renderTopicShell(
           </div>`;
 
     wrap.innerHTML = `
-      <div class="nu-sticky">
+      <div class="nu-sticky nu-topic-bar">
         <button class="nu-chip ${filter === 'all' ? 'on' : ''}" data-act="f-all">全部 (${flat.length})</button>
         <button class="nu-chip ${filter === 'op' ? 'on' : ''}" data-act="f-op">只看楼主</button>
-        <button class="nu-chip ${filter === 'hot' ? 'on' : ''}" data-act="f-hot">高赞</button>
-        <button class="nu-chip" data-act="sort">${sortOrder === 'asc' ? '正序 ↑' : '倒序 ↓'}</button>
+        <button class="nu-chip" data-act="hot-top5">🔥 高赞前 5</button>
+        ${
+          totalPages > 1
+            ? `<button class="nu-chip nu-page-chip" data-act="page-pick">第 ${visiblePageNo()}/${totalPages} 页</button>`
+            : ''
+        }
         <button class="nu-chip" data-act="dark">${darkIcon}</button>
         <button class="nu-chip ai" data-act="ai">🤖 AI 总结</button>
       </div>
@@ -1013,6 +1208,12 @@ function renderTopicShell(
           ? `<button class="nu-page-edge" data-act="load-prev">↑ 加载第 ${prevPageNo} 页（也可在页面顶部下拉）</button>`
           : '<div class="nu-page-edge done">已是第 1 页</div>'
       }
+
+      <div class="nu-resume-bar" hidden>
+        <span data-role="resume-text"></span>
+        <button class="nu-act-btn" data-act="resume-top">回到顶部</button>
+        <button class="nu-act-btn" data-act="resume-hide">✕</button>
+      </div>
 
       <div class="nu-comment-list" data-role="comments-box">
         ${
@@ -1401,6 +1602,149 @@ function renderTopicShell(
     }
   }
 
+  // ---------- 页码：跟着滚动实时变化，点开可跳页 ----------
+  const visiblePageNo = (): number => {
+    const floor = detectTopFloor();
+    return Math.min(totalPages, Math.max(1, Math.ceil((floor || 1) / pageSize)));
+  };
+
+  const syncPageChip = (): void => {
+    const chip = wrap.querySelector<HTMLElement>('[data-act="page-pick"]');
+    if (chip) chip.textContent = `第 ${visiblePageNo()}/${totalPages} 页`;
+  };
+
+  const closeSheets = (): void => {
+    shadow.querySelector('.nu-sheet-backdrop')?.remove();
+    setNativeOverlayLock('sheet', false);
+  };
+
+  /** 通用小抽屉：从底部弹出，不覆盖楼层本身（高赞、跳页都用它） */
+  const openSheet = (title: string, bodyHtml: string): HTMLElement => {
+    closeSheets();
+    const backdrop = document.createElement('div');
+    backdrop.className = 'nu-sheet-backdrop';
+    backdrop.innerHTML = `
+      <div class="nu-sheet">
+        <div class="nu-sheet-head">
+          <span>${escapeHtml(title)}</span>
+          <button class="nu-act-btn" data-sheet="close">关闭</button>
+        </div>
+        <div class="nu-sheet-body">${bodyHtml}</div>
+      </div>`;
+    backdrop.addEventListener('click', (ev) => {
+      if (ev.target === backdrop || (ev.target as HTMLElement).closest('[data-sheet="close"]')) closeSheets();
+    });
+    shadow.appendChild(backdrop);
+    setNativeOverlayLock('sheet', true, closeSheets);
+    return backdrop.querySelector<HTMLElement>('.nu-sheet-body')!;
+  };
+
+  const excerptOf = (html: string, max = 46): string => {
+    const text = html
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return text.length > max ? `${text.slice(0, max)}…` : text;
+  };
+
+  const flashComment = (el: HTMLElement): void => {
+    el.scrollIntoView({ block: 'start' });
+    window.scrollBy(0, -52);
+    el.classList.add('flash');
+    window.setTimeout(() => el.classList.remove('flash'), 1500);
+  };
+
+  const jumpToComment = (cid: string): boolean => {
+    const el = wrap.querySelector<HTMLElement>(`.nu-comment[data-cid="${cid}"]`);
+    if (!el) return false;
+    flashComment(el);
+    return true;
+  };
+
+  const goToPage = (pageNo: number): void => {
+    const start = Math.max(0, (pageNo - 1) * pageSize);
+    const first = pages.get(start)?.[0];
+    if (first && jumpToComment(first.cid)) return;
+    const dir: 'next' | 'prev' = start < minStart() ? 'prev' : 'next';
+    void loadPageAt(start, dir).then((ok) => {
+      if (!ok) {
+        showMiniToast(shadow, '这一页没加载成功，可下拉重试');
+        return;
+      }
+      const target = pages.get(start)?.[0];
+      if (target) {
+        const raf = window.requestAnimationFrame ?? ((cb: FrameRequestCallback) => window.setTimeout(cb, 16));
+        raf(() => jumpToComment(target.cid));
+      }
+    });
+  };
+
+  /** 🔥 高赞前 5：只在抽屉里看排名，绝不替换楼层本来的顺序 */
+  const openHotSheet = (): void => {
+    const top = flatComments()
+      .filter((c) => c.likes > 0)
+      .sort((a, b) => b.likes - a.likes)
+      .slice(0, 5);
+    if (top.length === 0) {
+      showMiniToast(shadow, '这楼还没有被赞过的楼层');
+      return;
+    }
+    const body = top
+      .map(
+        (c, idx) => `<button class="nu-hot-row" data-sheet="goto" data-cid="${escapeHtml(c.cid)}">
+          <span class="nu-hot-rank">${idx + 1}</span>
+          <span class="nu-hot-main">
+            <span class="nu-hot-title">#${c.floor} ${escapeHtml(c.authorName)} · 👍 ${c.likes}</span>
+            <span class="nu-hot-excerpt">${escapeHtml(excerptOf(c.contentHtml))}</span>
+          </span>
+        </button>`,
+      )
+      .join('');
+    const sheetBody = openSheet('🔥 高赞前 5（楼层顺序不变）', body);
+    sheetBody.addEventListener('click', (ev) => {
+      const row = (ev.target as HTMLElement).closest<HTMLElement>('[data-sheet="goto"]');
+      if (!row) return;
+      const cid = row.dataset['cid'] ?? '';
+      closeSheets();
+      if (!jumpToComment(cid)) showMiniToast(shadow, '该楼层不在已缓存页中');
+    });
+  };
+
+  const openPageSheet = (): void => {
+    const loadedPages = new Set(sortedStarts().map((s) => Math.floor(s / pageSize) + 1));
+    const current = visiblePageNo();
+    const cells = Array.from({ length: totalPages }, (_, i) => i + 1)
+      .map(
+        (p) =>
+          `<button class="nu-page-cell ${p === current ? 'active' : ''} ${loadedPages.has(p) ? 'cached' : ''}"
+             data-sheet="page" data-page="${p}">${p}</button>`,
+      )
+      .join('');
+    const sheetBody = openSheet(
+      `跳转页码（当前第 ${current}/${totalPages} 页 · 已缓存 ${loadedPages.size} 页）`,
+      `<div class="nu-page-grid">${cells}</div>
+       <div class="nu-sheet-foot">
+         <span>本楼缓存 ${formatBytes(topicCacheBytes(post.topicId))}</span>
+         <button class="nu-act-btn" data-sheet="drop-cache">🗑 删掉本楼缓存</button>
+       </div>`,
+    );
+    sheetBody.addEventListener('click', (ev) => {
+      const target = ev.target as HTMLElement;
+      if (target.closest('[data-sheet="drop-cache"]')) {
+        clearTopicCache(post.topicId);
+        closeSheets();
+        showMiniToast(shadow, '已删掉本楼缓存（当前已读的楼层仍在页面上）');
+        return;
+      }
+      const cell = target.closest<HTMLElement>('[data-sheet="page"]');
+      if (!cell) return;
+      const pageNo = Number.parseInt(cell.dataset['page'] ?? '', 10);
+      closeSheets();
+      if (Number.isFinite(pageNo) && pageNo > 0) goToPage(pageNo);
+    });
+  };
+
   wrap.addEventListener('click', (ev) => {
     const target = ev.target as HTMLElement;
     const img = target.closest<HTMLImageElement>('img[data-da-img]');
@@ -1426,13 +1770,11 @@ function renderTopicShell(
         filter = 'op';
         paint();
         break;
-      case 'f-hot':
-        filter = 'hot';
-        paint();
+      case 'hot-top5':
+        openHotSheet();
         break;
-      case 'sort':
-        sortOrder = sortOrder === 'asc' ? 'desc' : 'asc';
-        paint();
+      case 'page-pick':
+        openPageSheet();
         break;
       case 'dark':
         toggleDarkEverywhere(!wrap.classList.contains('dark'));
@@ -1519,6 +1861,15 @@ function renderTopicShell(
         void loadPageAt(minStart() - pageSize, 'prev');
         break;
       }
+      case 'resume-top': {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        (wrap.querySelector('.nu-resume-bar') as HTMLElement | null)?.setAttribute('hidden', '');
+        break;
+      }
+      case 'resume-hide': {
+        (wrap.querySelector('.nu-resume-bar') as HTMLElement | null)?.setAttribute('hidden', '');
+        break;
+      }
       case 'load-gap': {
         const start = Number.parseInt(actEl.dataset['start'] ?? '', 10);
         if (!Number.isFinite(start) || start < 0) break;
@@ -1557,9 +1908,16 @@ function renderTopicShell(
 
   // ---------- 滚动：自动续页 + 记忆楼层 ----------
   let autoLoadTimer: number | null = null;
+  let pageChipTimer: number | null = null;
   window.addEventListener(
     'scroll',
     () => {
+      if (pageChipTimer === null) {
+        pageChipTimer = window.setTimeout(() => {
+          pageChipTimer = null;
+          syncPageChip();
+        }, 120);
+      }
       if (savedFloorTimer !== null) window.clearTimeout(savedFloorTimer);
       savedFloorTimer = window.setTimeout(() => {
         savedFloorTimer = null;
@@ -1569,7 +1927,7 @@ function renderTopicShell(
       if (autoLoadTimer !== null) window.clearTimeout(autoLoadTimer);
       autoLoadTimer = window.setTimeout(() => {
         autoLoadTimer = null;
-        if (loadingNext || loadingPrev || filter !== 'all' || sortOrder !== 'asc') return;
+        if (loadingNext || loadingPrev || filter !== 'all') return;
         if (!hasNextPage()) return;
         const docEl = document.documentElement;
         const nearBottom = (window.scrollY || 0) + window.innerHeight >= docEl.scrollHeight - 900;
@@ -1598,9 +1956,17 @@ function renderTopicShell(
       window.scrollBy(0, -52);
       return true;
     };
+    const showResumeBar = (): void => {
+      const bar = wrap.querySelector<HTMLElement>('.nu-resume-bar');
+      const text = bar?.querySelector<HTMLElement>('[data-role="resume-text"]');
+      if (!bar) return;
+      if (text) text.textContent = `上次读到 #${targetFloor}`;
+      bar.removeAttribute('hidden');
+    };
     const raf = window.requestAnimationFrame ?? ((cb: FrameRequestCallback) => window.setTimeout(cb, 16));
     raf(() => {
       if (jump()) {
+        showResumeBar();
         showMiniToast(shadow, `已回到上次阅读位置 #${targetFloor}`);
         return;
       }
@@ -1610,6 +1976,7 @@ function renderTopicShell(
           const ok = await loadPageAt(maxStart() + pageSize, 'next');
           if (!ok) break;
           if (jump()) {
+            showResumeBar();
             showMiniToast(shadow, `已回到上次阅读位置 #${targetFloor}`);
             return;
           }
@@ -1791,6 +2158,7 @@ function renderMyGroupsShell(
       <div class="nu-dir-bar">
         <input class="nu-dir-search" data-role="dir-search" placeholder="${escapeHtml(placeholder)}" value="${escapeHtml(query)}" />
         ${loadingMine && groups.length > 0 ? '<span class="nu-chip" style="opacity:.75;cursor:default">同步中…</span>' : ''}
+        <button class="nu-chip" data-mact="cache">🗄️ 缓存</button>
         <button class="nu-chip" data-mact="dark">${darkIcon}</button>
         <button class="nu-chip" data-mact="orig">原网页</button>
       </div>
@@ -1859,8 +2227,76 @@ function renderMyGroupsShell(
       meta = toggleDirectoryPin(meta, gid, groups);
       void saveDirectoryMeta(meta);
       paint();
+    } else if (act === 'cache') {
+      openCacheSheet();
     }
   });
+
+  /** 阅读缓存的总览 / 上限 / 手动清理（只在页面上下文里才读得到 localStorage） */
+  const openCacheSheet = (): void => {
+    shadow.querySelector('.nu-sheet-backdrop')?.remove();
+    const backdrop = document.createElement('div');
+    backdrop.className = 'nu-sheet-backdrop';
+    const close = (): void => {
+      backdrop.remove();
+      setNativeOverlayLock('sheet', false);
+    };
+    const renderBody = (): void => {
+      const stats = topicCacheStats();
+      const cap = getCacheCap();
+      backdrop.innerHTML = `
+        <div class="nu-sheet">
+          <div class="nu-sheet-head">
+            <span>🗄️ 阅读缓存</span>
+            <button class="nu-act-btn" data-cact="close">关闭</button>
+          </div>
+          <div class="nu-sheet-body">
+            <div class="nu-cache-kv"><span>已缓存楼数</span><span>${stats.topics} 栋</span></div>
+            <div class="nu-cache-kv"><span>占用空间</span><span>${formatBytes(stats.bytes)}</span></div>
+            <div class="nu-cache-kv"><span>上限</span><span>${formatBytes(cap)}</span></div>
+            <div class="nu-cache-caps">
+              ${CACHE_CAP_OPTIONS.map(
+                (bytes) =>
+                  `<button class="nu-chip ${bytes === cap ? 'on' : ''}" data-cact="cap" data-bytes="${bytes}">${formatBytes(bytes)}</button>`,
+              ).join('')}
+            </div>
+            <p class="nu-sheet-hint">超出上限会按「最久没读」自动淘汰。清空只删缓存，不动分析历史。</p>
+            <div class="nu-sheet-foot">
+              <button class="nu-act-btn" data-cact="idle">清理 30 天未读</button>
+              <button class="nu-act-btn danger" data-cact="clear">🗑 清空全部缓存</button>
+            </div>
+          </div>
+        </div>`;
+    };
+    renderBody();
+    backdrop.addEventListener('click', (ev) => {
+      const target = ev.target as HTMLElement;
+      if (target === backdrop) {
+        close();
+        return;
+      }
+      const actEl2 = target.closest<HTMLElement>('[data-cact]');
+      const cact = actEl2?.dataset['cact'];
+      if (cact === 'close') close();
+      else if (cact === 'cap') {
+        const bytes = Number.parseInt(actEl2?.dataset['bytes'] ?? '', 10);
+        if (Number.isFinite(bytes)) {
+          setCacheCap(bytes);
+          renderBody();
+        }
+      } else if (cact === 'idle') {
+        const removed = pruneIdleTopics(30);
+        renderBody();
+        showMiniToast(shadow, removed > 0 ? `已清理 ${removed} 栋久未阅读的缓存` : '没有超过 30 天未读的缓存');
+      } else if (cact === 'clear') {
+        clearTopicCache();
+        renderBody();
+        showMiniToast(shadow, '阅读缓存已清空');
+      }
+    });
+    shadow.appendChild(backdrop);
+    setNativeOverlayLock('sheet', true, close);
+  };
 
   paint();
 
@@ -2087,7 +2523,11 @@ export function installNativeViews(): NativeUiController {
   };
   activeController = ctrl;
   (window as unknown as { __daSetNativeUi?: (on: boolean) => void }).__daSetNativeUi = ctrl.setEnabled;
-  (window as unknown as { __daSetNativeDark?: (d: boolean) => void }).__daSetNativeDark = ctrl.setDark;
+  const prevSetNativeDark = (window as unknown as { __daSetNativeDark?: (d: boolean) => void }).__daSetNativeDark;
+  (window as unknown as { __daSetNativeDark?: (d: boolean) => void }).__daSetNativeDark = (dark: boolean) => {
+    prevSetNativeDark?.(dark);
+    ctrl.setDark(dark);
+  };
 
   return ctrl;
 }

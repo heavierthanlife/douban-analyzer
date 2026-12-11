@@ -4793,6 +4793,7 @@
       const selCount = items.filter((i) => selected.has(i.topicId)).length;
       const unchanged = items.filter((i) => i.prevTotal !== null && i.diff <= 0).length;
       const changed = items.filter((i) => i.prevTotal !== null && i.diff > 0).length;
+      const analyzedCount = items.filter((i) => i.prevTotal !== null).length;
       container.innerHTML = `
       <div class="da-batch-head">
         <strong>\u{1F3B5} \u975E\u5E38\u597D\u97F3\u7EFC\u7EC4\uFF0C\u4F7F\u6211\u6478\u9C7C\u4E4B\u9B42\u65CB\u8F6C</strong>
@@ -4804,6 +4805,8 @@
         <button class="da-mini" data-batch-action="recent10">\u6700\u65B0 10</button>
         <button class="da-mini" data-batch-action="hot5">\u70ED\u8BAE 5</button>
         <button class="da-mini" data-batch-action="hot10">\u70ED\u8BAE 10</button>
+        <!-- \u53EA\u628A\u300C\u5DF2\u5206\u6790\u8FC7\u3001\u53C8\u6709\u65B0\u56DE\u590D\u300D\u7684\u697C\u52FE\u4E0A\uFF1A\u8DD1\u7684\u65F6\u5019\u53EA\u628A\u65B0\u697C\u5C42\u9001\u8FDB\u6A21\u578B -->
+        <button class="da-mini" data-batch-action="incremental" ${changed ? "" : "disabled"}>\u{1F501} \u53EA\u589E\u91CF${changed ? ` ${changed}` : ""}</button>
         <!-- \u6E05\u7A7A\u8DDF\u5FEB\u6377\u9009\u62E9\u653E\u4E00\u8D77\uFF1A\u4EE5\u524D\u538B\u5728\u957F\u5217\u8868\u5E95\u4E0B\uFF0C\u8981\u6EDA\u5230\u5E95\u624D\u591F\u5F97\u7740 -->
         <button class="da-mini soft-warn" data-batch-action="clear">\u6E05\u7A7A</button>
       </div>
@@ -4815,8 +4818,9 @@
       ${v.note ? `<div class="da-caveat">${escapeHtml(v.note)}</div>` : ""}
       <div class="da-batch-summary da-muted">
         \u5DF2\u9009 <strong data-role="sel-count">${selCount}</strong> / ${items.length}
-        ${changed ? ` \xB7 <span class="da-batch-new">${changed} \u6761\u6709\u65B0\u56DE\u590D</span>` : ""}
-        ${unchanged ? ` \xB7 ${unchanged} \u6761\u65E0\u65B0\u56DE\u590D\uFF08\u4F1A\u81EA\u52A8\u8DF3\u8FC7\uFF09` : ""}
+        ${analyzedCount ? ` \xB7 ${analyzedCount} \u6761\u5DF2\u5206\u6790\u8FC7` : ""}
+        ${changed ? ` \xB7 <span class="da-batch-new">${changed} \u6761\u6709\u65B0\u56DE\u590D\uFF08\u53EA\u589E\u91CF\u8DD1\u65B0\u697C\u5C42\uFF09</span>` : ""}
+        ${unchanged ? ` \xB7 ${unchanged} \u6761\u65E0\u65B0\u56DE\u590D\uFF08\u81EA\u52A8\u8DF3\u8FC7\uFF09` : ""}
       </div>
       <div class="da-batch-list">${items.map((i) => itemRow(i, selected.has(i.topicId))).join("")}</div>
       <div class="da-batch-actions da-batch-sticky">
@@ -4841,9 +4845,12 @@
         (i) => `<button class="da-batch-confirm-row ${selected.has(i.topicId) ? "on" : "off"}" data-batch-action="toggle" data-id="${escapeHtml(i.topicId)}">
               <span class="da-batch-title">${escapeHtml(shortTitle(i.title, 26))}</span>
               <span class="da-batch-new">+${i.diff} \u65B0\u56DE\u590D</span>
-              <span class="da-batch-toggle">${selected.has(i.topicId) ? "\u{1F504} \u91CD\u5206\u6790" : "\u23ED\uFE0F \u8DF3\u8FC7"}</span>
+              <span class="da-batch-toggle">${selected.has(i.topicId) ? `\u{1F501} \u589E\u91CF +${i.diff}` : "\u23ED\uFE0F \u8DF3\u8FC7"}</span>
             </button>`
       ).join("")}
+      </div>
+      <div class="da-caveat">
+        \u6709\u65B0\u56DE\u590D\u7684\u697C\u8D70<b>\u589E\u91CF</b>\uFF1A\u53EA\u628A\u4E0A\u6B21\u5206\u6790\u4E4B\u540E\u7684\u65B0\u697C\u5C42\u9001\u8FDB\u6A21\u578B\uFF0C\u4E0D\u662F\u4ECE\u5934\u91CD\u8DD1\u3002
       </div>
       <div class="da-batch-actions">
         <button class="da-mini" data-batch-action="back">\u2190 \u8FD4\u56DE</button>
@@ -5063,6 +5070,18 @@
             break;
           }
           selected = new Set(hits.slice(0, n).map((i) => i.topicId));
+          saveSelection();
+          render();
+          break;
+        }
+        case "incremental": {
+          const items = view.kind === "picker" ? view.items : [];
+          const picked = items.filter((i) => i.prevTotal !== null && i.diff > 0);
+          if (picked.length === 0) {
+            deps.toast("\u6CA1\u6709\u300C\u5DF2\u5206\u6790 + \u6709\u65B0\u56DE\u590D\u300D\u7684\u697C\uFF1B\u6CA1\u5206\u6790\u8FC7\u7684\u8BF7\u7528\u300C\u6700\u65B0 5 / \u5168\u9009\u300D");
+            break;
+          }
+          selected = new Set(picked.map((i) => i.topicId));
           saveSelection();
           render();
           break;

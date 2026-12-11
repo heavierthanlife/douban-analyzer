@@ -160,6 +160,7 @@ export function createBatchPanel(deps: BatchPanelDeps): BatchPanelHandle {
     const selCount = items.filter((i) => selected.has(i.topicId)).length;
     const unchanged = items.filter((i) => i.prevTotal !== null && i.diff <= 0).length;
     const changed = items.filter((i) => i.prevTotal !== null && i.diff > 0).length;
+    const analyzedCount = items.filter((i) => i.prevTotal !== null).length;
 
     container.innerHTML = `
       <div class="da-batch-head">
@@ -172,6 +173,8 @@ export function createBatchPanel(deps: BatchPanelDeps): BatchPanelHandle {
         <button class="da-mini" data-batch-action="recent10">最新 10</button>
         <button class="da-mini" data-batch-action="hot5">热议 5</button>
         <button class="da-mini" data-batch-action="hot10">热议 10</button>
+        <!-- 只把「已分析过、又有新回复」的楼勾上：跑的时候只把新楼层送进模型 -->
+        <button class="da-mini" data-batch-action="incremental" ${changed ? '' : 'disabled'}>🔁 只增量${changed ? ` ${changed}` : ''}</button>
         <!-- 清空跟快捷选择放一起：以前压在长列表底下，要滚到底才够得着 -->
         <button class="da-mini soft-warn" data-batch-action="clear">清空</button>
       </div>
@@ -183,8 +186,9 @@ export function createBatchPanel(deps: BatchPanelDeps): BatchPanelHandle {
       ${v.note ? `<div class="da-caveat">${escapeHtml(v.note)}</div>` : ''}
       <div class="da-batch-summary da-muted">
         已选 <strong data-role="sel-count">${selCount}</strong> / ${items.length}
-        ${changed ? ` · <span class="da-batch-new">${changed} 条有新回复</span>` : ''}
-        ${unchanged ? ` · ${unchanged} 条无新回复（会自动跳过）` : ''}
+        ${analyzedCount ? ` · ${analyzedCount} 条已分析过` : ''}
+        ${changed ? ` · <span class="da-batch-new">${changed} 条有新回复（只增量跑新楼层）</span>` : ''}
+        ${unchanged ? ` · ${unchanged} 条无新回复（自动跳过）` : ''}
       </div>
       <div class="da-batch-list">${items.map((i) => itemRow(i, selected.has(i.topicId))).join('')}</div>
       <div class="da-batch-actions da-batch-sticky">
@@ -216,10 +220,13 @@ export function createBatchPanel(deps: BatchPanelDeps): BatchPanelHandle {
             (i) => `<button class="da-batch-confirm-row ${selected.has(i.topicId) ? 'on' : 'off'}" data-batch-action="toggle" data-id="${escapeHtml(i.topicId)}">
               <span class="da-batch-title">${escapeHtml(shortTitle(i.title, 26))}</span>
               <span class="da-batch-new">+${i.diff} 新回复</span>
-              <span class="da-batch-toggle">${selected.has(i.topicId) ? '🔄 重分析' : '⏭️ 跳过'}</span>
+              <span class="da-batch-toggle">${selected.has(i.topicId) ? `🔁 增量 +${i.diff}` : '⏭️ 跳过'}</span>
             </button>`,
           )
           .join('')}
+      </div>
+      <div class="da-caveat">
+        有新回复的楼走<b>增量</b>：只把上次分析之后的新楼层送进模型，不是从头重跑。
       </div>
       <div class="da-batch-actions">
         <button class="da-mini" data-batch-action="back">← 返回</button>
@@ -475,6 +482,19 @@ export function createBatchPanel(deps: BatchPanelDeps): BatchPanelHandle {
           break;
         }
         selected = new Set(hits.slice(0, n).map((i) => i.topicId));
+        saveSelection();
+        render();
+        break;
+      }
+      case 'incremental': {
+        // 只勾「已分析过、又有新回复」的楼：跑的时候走增量，只把新楼层送进模型
+        const items = view.kind === 'picker' ? view.items : [];
+        const picked = items.filter((i) => i.prevTotal !== null && i.diff > 0);
+        if (picked.length === 0) {
+          deps.toast('没有「已分析 + 有新回复」的楼；没分析过的请用「最新 5 / 全选」');
+          break;
+        }
+        selected = new Set(picked.map((i) => i.topicId));
         saveSelection();
         render();
         break;

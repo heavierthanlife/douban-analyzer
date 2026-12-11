@@ -108,6 +108,113 @@ html, body {
   -webkit-text-size-adjust: 100%;
 }
 html.da-app-dark a { color: var(--da-c-accent) !important; }
+/* ───────────────── 暗色：把原网页（私信 / 豆瓣设置 / 任何非准原生页）真正压暗 ─────────────────
+   以前的暗色只改了 CSS 变量，豆瓣自己写死的 #333 文字、白底卡片完全不认，于是字全融进背景。
+   这一层直接对着元素开火，并且用 :where(...) 兜底把正文文字统一提亮。 */
+html.da-app-dark {
+  color-scheme: dark;
+}
+html.da-app-dark,
+html.da-app-dark body {
+  background: #101317 !important;
+  color: #e6e8eb !important;
+}
+html.da-app-dark #wrapper,
+html.da-app-dark #content,
+html.da-app-dark #app,
+html.da-app-dark #root,
+html.da-app-dark .article,
+html.da-app-dark .grid-16-8,
+html.da-app-dark .main,
+html.da-app-dark .extra,
+html.da-app-dark .aside,
+html.da-app-dark table,
+html.da-app-dark tbody,
+html.da-app-dark tr,
+html.da-app-dark td,
+html.da-app-dark th,
+html.da-app-dark ul,
+html.da-app-dark ol,
+html.da-app-dark li,
+html.da-app-dark dl,
+html.da-app-dark dt,
+html.da-app-dark dd,
+html.da-app-dark form,
+html.da-app-dark fieldset,
+html.da-app-dark section,
+html.da-app-dark article,
+html.da-app-dark header,
+html.da-app-dark footer,
+html.da-app-dark div:not([class*="banner"]) {
+  background-color: transparent;
+  border-color: #2c3138;
+}
+/* 卡片 / 列表项 / 弹窗底 */
+html.da-app-dark .comment-item,
+html.da-app-dark .doumail-list li,
+html.da-app-dark .doumail-item,
+html.da-app-dark .mail-item,
+html.da-app-dark .list-item,
+html.da-app-dark .item,
+html.da-app-dark .card,
+html.da-app-dark .panel,
+html.da-app-dark .box,
+html.da-app-dark .block,
+html.da-app-dark [class*="card"],
+html.da-app-dark [class*="Card"],
+html.da-app-dark [class*="item"],
+html.da-app-dark [class*="Item"] {
+  background-color: #1b1f24 !important;
+  border-color: #2c3138 !important;
+  color: #e6e8eb !important;
+}
+/* 正文文字兜底：除了链接和按钮内部，一律亮色，绝不再融进背景 */
+html.da-app-dark :where(#wrapper, #content, #app, #root)
+  :where(p, span, div, li, td, th, dd, dt, h1, h2, h3, h4, h5, h6, strong, em, b, i, small, label, time, pre, code, figcaption)
+  :not(a *):not(button *):not(.da-badge):not(.da-chip) {
+  color: #e6e8eb !important;
+}
+html.da-app-dark .doumail-list a,
+html.da-app-dark #content a,
+html.da-app-dark #app a {
+  color: #4ade80 !important;
+}
+/* 输入框 / 下拉 / 文本域：私信正文、豆瓣设置的填空栏都在这一条里 */
+html.da-app-dark input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]),
+html.da-app-dark textarea,
+html.da-app-dark select {
+  background-color: #22262b !important;
+  color: #e6e8eb !important;
+  border: 1px solid #3a4048 !important;
+  border-radius: 8px !important;
+}
+html.da-app-dark input::placeholder,
+html.da-app-dark textarea::placeholder {
+  color: #8b95a1 !important;
+}
+html.da-app-dark input[type="submit"],
+html.da-app-dark input[type="button"],
+html.da-app-dark button {
+  background-color: #262b31 !important;
+  color: #e6e8eb !important;
+  border: 1px solid #3a4048 !important;
+}
+html.da-app-dark hr,
+html.da-app-dark .line,
+html.da-app-dark .sep {
+  border-color: #2c3138 !important;
+  background-color: #2c3138 !important;
+}
+html.da-app-dark img {
+  background-color: transparent;
+}
+html.da-app-dark blockquote,
+html.da-app-dark .quote {
+  background-color: #23272d !important;
+  color: #cfd6de !important;
+  border-left-color: #3a4048 !important;
+}
+
 
 /* 隐藏占 76px 高的网页大绿导航头（App 顶栏已有搜索与切换，底栏已有小组） */
 #db-nav-group .nav-primary,
@@ -772,6 +879,79 @@ button, input, select, textarea {
 }
 `;
 
+/**
+ * 暗色兜底：CSS 只能覆盖猜得到的类名，豆瓣的私信/设置页是各时期不同的结构与内联样式。
+ * 这里按计算样式兜一遍 —— 亮背景压暗、深文字提亮、浅边框压暗。
+ *
+ * 只对「非准原生」页面生效（准原生界面自带完整暗色），并且每个元素只处理一次，
+ * 不会在滚动或输入时反复算样式。
+ */
+const DARKENED_ATTR = 'data-da-darkened';
+
+function parseColor(css: string): [number, number, number, number] | null {
+  const m = /rgba?\(([^)]+)\)/.exec(css);
+  if (!m) return null;
+  const raw = m[1];
+  if (!raw) return null;
+  const parts = raw
+    .split(/[,\s/]+/)
+    .map((v) => Number.parseFloat(v))
+    .filter((v) => Number.isFinite(v));
+  const r = parts[0];
+  const g = parts[1];
+  const b = parts[2];
+  if (r === undefined || g === undefined || b === undefined) return null;
+  return [r, g, b, parts[3] ?? 1];
+}
+
+function relLuminance(r: number, g: number, b: number): number {
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+}
+
+export function darkenOriginalPage(): void {
+  const dark = document.documentElement.classList.contains('da-app-dark');
+  if (!dark) return;
+  // 准原生界面整页接管时，原页面是隐藏的，没必要再算一遍样式
+  if (document.getElementById('da-native-root')) return;
+  const scope = document.querySelector('#wrapper, #content, #app, #root') ?? document.body;
+  if (!scope) return;
+  const nodes: HTMLElement[] = [];
+  for (const el of Array.from(scope.querySelectorAll<HTMLElement>('*'))) {
+    if (nodes.length >= 1200) break;
+    if (el.hasAttribute(DARKENED_ATTR)) continue;
+    if (el.closest('#douban-ai-analyzer-host, #da-quick-nav-host, #da-native-root')) continue;
+    const tag = el.tagName;
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'IMG' || tag === 'SVG' || tag === 'VIDEO' || tag === 'IFRAME') continue;
+    nodes.push(el);
+  }
+  for (const el of nodes) {
+    el.setAttribute(DARKENED_ATTR, '1');
+    const cs = window.getComputedStyle(el);
+    const bg = parseColor(cs.backgroundColor);
+    if (bg && bg[3] > 0.35 && relLuminance(bg[0], bg[1], bg[2]) > 0.72) {
+      el.style.setProperty('background-color', '#1b1f24', 'important');
+    }
+    const fg = parseColor(cs.color);
+    if (fg && fg[3] > 0.35 && relLuminance(fg[0], fg[1], fg[2]) < 0.5) {
+      el.style.setProperty('color', '#e6e8eb', 'important');
+    }
+    const border = parseColor(cs.borderTopColor);
+    if (border && border[3] > 0.35 && relLuminance(border[0], border[1], border[2]) > 0.78) {
+      el.style.setProperty('border-color', '#2c3138', 'important');
+    }
+  }
+}
+
+/** 关掉暗色时把我们改过的内联样式撤回，避免切回亮色后还留着深色块 */
+export function restoreOriginalPageColors(): void {
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>(`[${DARKENED_ATTR}]`))) {
+    el.style.removeProperty('background-color');
+    el.style.removeProperty('color');
+    el.style.removeProperty('border-color');
+    el.removeAttribute(DARKENED_ATTR);
+  }
+}
+
 function syncAccountSettingStyle(enabled: boolean): void {
   const existing = document.getElementById(ACCOUNT_STYLE_ID);
   if (enabled && isDoubanAccountSettingPage()) {
@@ -860,6 +1040,11 @@ export function installDoubanCleaner(): void {
   }).__DA_ANDROID__;
   const syncCleanDark = (dark: boolean): void => {
     document.documentElement.classList.toggle('da-app-dark', dark);
+    if (dark) {
+      darkenOriginalPage();
+    } else {
+      restoreOriginalPageColors();
+    }
   };
   if (bridge?.getDarkMode) syncCleanDark(bridge.getDarkMode());
   const prevDarkSetter = (window as unknown as { __daSetNativeDark?: (d: boolean) => void }).__daSetNativeDark;
@@ -891,6 +1076,9 @@ export function installDoubanCleaner(): void {
 
   if (isDoubanLoginPage()) return;
 
+  // 首帧之后再兜一次暗色：字体/布局稳定后计算样式才准
+  window.setTimeout(() => darkenOriginalPage(), 400);
+
   const Observer = window.MutationObserver ?? (globalThis as { MutationObserver?: typeof MutationObserver }).MutationObserver;
   if (!Observer) return;
   let timer: number | null = null;
@@ -903,6 +1091,7 @@ export function installDoubanCleaner(): void {
       simplifyGroupChrome(document);
       syncAccountSettingStyle(true);
       mountQuickNav(document);
+      darkenOriginalPage();
     }, 250);
   });
   obs.observe(document.documentElement, { childList: true, subtree: true });

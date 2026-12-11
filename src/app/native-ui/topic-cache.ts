@@ -49,10 +49,15 @@ export interface CacheIndexEntry {
 }
 
 export const DEFAULT_PAGE_SIZE = 100;
-export const MAX_CACHE_BYTES = 3_500_000;
+/** 默认上限，可在「我的小组 → 🗄️ 缓存」里改 */
+export const DEFAULT_CACHE_BYTES = 4_000_000;
+export const CACHE_CAP_OPTIONS = [2_000_000, 4_000_000, 8_000_000, 16_000_000] as const;
+/** 兼容旧名字：外部只读用途 */
+export const MAX_CACHE_BYTES = DEFAULT_CACHE_BYTES;
 
 const TOPIC_PREFIX = 'da_topic_cache_v1:';
 const INDEX_KEY = 'da_topic_cache_index_v1';
+const CAP_KEY = 'da_topic_cache_cap_v1';
 
 let storageOverride: CacheStorage | null = null;
 
@@ -72,6 +77,52 @@ function store(): CacheStorage | null {
 
 export function topicCacheKey(topicId: string): string {
   return `${TOPIC_PREFIX}${topicId}`;
+}
+
+/** 当前生效的缓存上限（字节） */
+export function getCacheCap(): number {
+  const s = store();
+  if (!s) return DEFAULT_CACHE_BYTES;
+  try {
+    const raw = Number(s.getItem(CAP_KEY));
+    if (Number.isFinite(raw) && raw >= 500_000) return raw;
+  } catch {
+    /* ignore */
+  }
+  return DEFAULT_CACHE_BYTES;
+}
+
+/** 调整缓存上限；调小会立刻按最久未读淘汰超出部分 */
+export function setCacheCap(bytes: number): number {
+  const s = store();
+  const safe = Math.max(500_000, Math.round(bytes));
+  if (s) {
+    try {
+      s.setItem(CAP_KEY, String(safe));
+    } catch {
+      /* ignore */
+    }
+  }
+  pruneTopicCache('', safe);
+  return safe;
+}
+
+/** 单栋楼占多少字节（0 = 没有缓存） */
+export function topicCacheBytes(topicId: string): number {
+  const s = store();
+  if (!s) return 0;
+  try {
+    return s.getItem(topicCacheKey(topicId))?.length ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** 人话字节数 */
+export function formatBytes(bytes: number): string {
+  if (bytes <= 0) return '0 KB';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 function readIndex(): CacheIndexEntry[] {
@@ -251,7 +302,7 @@ export function writeCachedTopicPage(input: MergePageInput): CachedTopic {
     },
     updatedAt: at,
   };
-  return persist(next, MAX_CACHE_BYTES);
+  return persist(next, getCacheCap());
 }
 
 /** 记录上次读到的楼层（用于「退出楼之后回到上次看的楼层」） */
@@ -259,7 +310,7 @@ export function writeCachedReadFloor(topicId: string, floor: number, at = Date.n
   if (!topicId || floor <= 0) return;
   const cached = readCachedTopic(topicId);
   if (!cached) return;
-  persist({ ...cached, readFloor: floor, readAt: at, updatedAt: cached.updatedAt }, MAX_CACHE_BYTES);
+  persist({ ...cached, readFloor: floor, readAt: at, updatedAt: cached.updatedAt }, getCacheCap());
 }
 
 /** 已缓存的页起始偏移，升序 */
@@ -306,7 +357,7 @@ export function topicCacheStats(): { topics: number; bytes: number } {
 }
 
 /** 按「最近最少使用」淘汰，keepTopicId 对应的楼永远保留 */
-export function pruneTopicCache(keepTopicId = '', maxBytes = MAX_CACHE_BYTES): void {
+export function pruneTopicCache(keepTopicId = '', maxBytes = getCacheCap()): void {
   const s = store();
   if (!s) return;
   const entries = readIndex();
@@ -352,4 +403,23 @@ export function clearTopicCache(topicId?: string): void {
     }
   }
   writeIndex([]);
+}
+
+/** 清掉超过 N 天没读过的楼（用户手动清理用） */
+export function pruneIdleTopics(maxAgeDays: number, now = Date.now()): number {
+  const s = store();
+  if (!s) return 0;
+  const cutoff = now - Math.max(1, maxAgeDays) * 86_400_000;
+  let removed = 0;
+  for (const entry of readIndex()) {
+    if (entry.updatedAt > cutoff) continue;
+    try {
+      s.removeItem(topicCacheKey(entry.topicId));
+      removed += 1;
+    } catch {
+      /* ignore */
+    }
+  }
+  if (removed > 0) writeIndex(readIndex().filter((e) => e.updatedAt > cutoff));
+  return removed;
 }
