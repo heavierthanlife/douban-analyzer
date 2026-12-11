@@ -26,6 +26,9 @@ async function bootClient(): Promise<void> {
   installNativeViews();
   // 准原生视图关掉时（原网页模式）也要能「页首继续上滑进上一页」
   installOriginalPullPager();
+
+  // 告诉宿主「这一层已经画好了」：宿主会把它从透明淡入，避免先闪一下电脑版
+  (window as unknown as { __DA_ANDROID__?: { contentReady?: () => void } }).__DA_ANDROID__?.contentReady?.();
 }
 
 void bootClient();

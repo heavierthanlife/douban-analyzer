@@ -1003,6 +1003,108 @@ export function setResponsiveMode(enabled: boolean): void {
   }
 }
 
+/**
+ * 把「豆瓣 App 专用链接」还原成能在 WebView 里直接打开的普通网页地址。
+ *
+ * 豆瓣的这类链接有好几种马甲：
+ *  - douban://douban.com/group/topic/123
+ *  - doubanapp/dispatch?uri=%2Fgroup%2Ftopic%2F123&...
+ *  - https://www.douban.com/doubanapp/dispatch?url=https%3A%2F%2F...
+ * 以前这些链接在 App 里点下去要么毫无反应、要么被直接吞掉，现在统一还原。
+ */
+export function resolveDoubanAppUrl(raw: string): string | null {
+  const href = (raw ?? '').trim();
+  if (!href) return null;
+
+  const toWww = (path: string): string => {
+    let p = path.trim();
+    if (!p.startsWith('/')) p = `/${p}`;
+    // 书影音在独立子域，其余都在 www
+    const host = /^\/(?:movie|book|music|game|tv)\//i.test(p) ? 'movie.douban.com' : 'www.douban.com';
+    if (/^\/(?:movie)\//i.test(p)) return `https://movie.douban.com${p}`;
+    if (/^\/(?:book)\//i.test(p)) return `https://book.douban.com${p}`;
+    if (/^\/(?:music)\//i.test(p)) return `https://music.douban.com${p}`;
+    return `https://${host}${p}`;
+  };
+
+  // 1) douban:// 协议
+  const scheme = /^douban:\/\/(.*)$/i.exec(href);
+  if (scheme) {
+    let rest = (scheme[1] ?? '').replace(/^\/+/, '');
+    rest = rest.replace(/^douban\.com\//i, '');
+    rest = rest.replace(/^www\.douban\.com\//i, '');
+    if (!rest) return null;
+    if (/^https?:\/\//i.test(rest)) return rest;
+    return toWww(rest);
+  }
+
+  // 2) /doubanapp/dispatch?uri=... 或 ?url=...
+  if (/\/doubanapp\//i.test(href)) {
+    let parsed: URL;
+    try {
+      parsed = new URL(href, 'https://www.douban.com/');
+    } catch {
+      return null;
+    }
+    const uri = parsed.searchParams.get('uri') ?? '';
+    const target = parsed.searchParams.get('url') ?? parsed.searchParams.get('target') ?? '';
+    if (uri) {
+      const decoded = (() => {
+        try {
+          return decodeURIComponent(uri);
+        } catch {
+          return uri;
+        }
+      })();
+      if (/^https?:\/\//i.test(decoded)) return decoded;
+      return toWww(decoded);
+    }
+    if (target) {
+      const decoded = (() => {
+        try {
+          return decodeURIComponent(target);
+        } catch {
+          return target;
+        }
+      })();
+      if (/^https?:\/\//i.test(decoded)) return decoded;
+      if (decoded.startsWith('/')) return toWww(decoded);
+    }
+    return null;
+  }
+
+  return null;
+}
+
+/**
+ * 就地修正页面里的链接，让它们在 WebView 里点了真的有反应：
+ *  1. `target=_blank` → 同窗口（否则 WebView 会把「开新窗口」的导航直接丢掉）；
+ *  2. douban:// 与 dispatch?uri= 链接 → 改写成普通网页地址。
+ */
+export function rewriteAppLinks(root: ParentNode = document): number {
+  let changed = 0;
+  for (const a of Array.from(root.querySelectorAll<HTMLAnchorElement>('a[href]'))) {
+    if (a.closest('#douban-ai-analyzer-host, #da-quick-nav-host, #da-native-root')) continue;
+    if (a.getAttribute('data-da-link-fixed') === '1') continue;
+    const href = a.getAttribute('href') ?? '';
+
+    if (a.target && a.target !== '_self') {
+      a.removeAttribute('target');
+      changed += 1;
+    }
+
+    if (/^(?:douban:|https?:\/\/[^/]*douban\.com\/doubanapp\/)/i.test(href)) {
+      const fixed = resolveDoubanAppUrl(href);
+      if (fixed) {
+        a.setAttribute('href', fixed);
+        changed += 1;
+      }
+    }
+    a.setAttribute('data-da-link-fixed', '1');
+  }
+  return changed;
+}
+
 function hideAppBanners(root: ParentNode = document): void {
   const candidates = root.querySelectorAll<HTMLElement>(
     'a, button, div[class*="banner"], div[class*="download"], div[class*="open-app"]',
@@ -1031,6 +1133,7 @@ export function installDoubanCleaner(): void {
   if (!isDoubanLoginPage()) {
     injectCleanStyle();
     hideAppBanners(document);
+    rewriteAppLinks(document);
     simplifyGroupChrome(document);
     mountQuickNav(document);
   }
@@ -1067,8 +1170,11 @@ export function installDoubanCleaner(): void {
       if (!link) return;
       const href = link.getAttribute('href') ?? '';
       if (/^douban:\/\//i.test(href) || /\/doubanapp\/|\/to_app/i.test(href)) {
+        const resolved = resolveDoubanAppUrl(href);
         ev.preventDefault();
         ev.stopPropagation();
+        // 拆得出来就真的打开它（以前一律吞掉，所以「豆瓣 App 链接点了没反应」）
+        if (resolved) window.location.href = resolved;
       }
     },
     true,
@@ -1088,6 +1194,7 @@ export function installDoubanCleaner(): void {
     timer = window.setTimeout(() => {
       timer = null;
       hideAppBanners(document);
+      rewriteAppLinks(document);
       simplifyGroupChrome(document);
       syncAccountSettingStyle(true);
       mountQuickNav(document);

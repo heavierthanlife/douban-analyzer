@@ -9,6 +9,9 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -82,6 +85,36 @@ class MainActivity : AppCompatActivity() {
 
     /** 根页连按两次返回才退出 */
     private var lastBackPressedAt = 0L
+
+    /**
+     * 新页面「先藏后显」的令牌。
+     *
+     * WebView 会把电脑版页面先画出来，等 onPageFinished 注入准原生脚本后才变样，
+     * 于是刷新/退回/点进都会闪一下电脑版。现在每次加载都先把 WebView 透明化，
+     * 等准原生界面 mount 完（contentReady）再淡入，中间只看到干净的底色。
+     */
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val loadTokens = mutableMapOf<String, Int>()
+
+    /**
+     * 第三方网页强制移动版：覆盖页面自带的桌面 viewport，并把超宽内容压回屏幕宽度。
+     * 以前只在「没有 viewport」时才补，于是带 width=1280 的站点照样横向溢出、显示得像残缺的桌面版。
+     */
+    private val MOBILE_FIT_JS = """
+(function(){
+  var head = document.head || document.documentElement;
+  var m = document.querySelector('meta[name=viewport]');
+  if (!m) { m = document.createElement('meta'); m.setAttribute('name','viewport'); head.appendChild(m); }
+  m.setAttribute('content','width=device-width, initial-scale=1, maximum-scale=3, user-scalable=yes');
+  if (!document.getElementById('da-ext-fit')) {
+    var s = document.createElement('style');
+    s.id = 'da-ext-fit';
+    s.textContent = 'html,body{max-width:100%!important;overflow-x:hidden!important}' +
+      'img,video,table,iframe,pre{max-width:100%!important;height:auto!important}';
+    head.appendChild(s);
+  }
+})();
+""".trimIndent()
 
     private var mobileUserAgent = ""
     /** 桌面 Chrome UA：www.douban.com 在 Mobile UA 下会隐藏回帖、豆邮 404、账号设置页引导下载 App */
@@ -245,6 +278,7 @@ class MainActivity : AppCompatActivity() {
                 detailWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
                 utilityWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
             },
+            onContentReady = { layer -> finishContentLoad(layer) },
             onNativeUiChanged = { on ->
                 isNativeUiMode = on
                 uiPrefs.edit().putBoolean("native_ui_mode", on).apply()
@@ -305,6 +339,9 @@ class MainActivity : AppCompatActivity() {
             allowFileAccess = false
             allowContentAccess = true
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            // 允许 target=_blank 走 onCreateWindow（否则在 WebView 里点了没反应）
+            setSupportMultipleWindows(true)
+            setJavaScriptCanOpenWindowsAutomatically(true)
         }
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
@@ -317,7 +354,21 @@ class MainActivity : AppCompatActivity() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (!request.isForMainFrame) return false
                 val url = request.url.toString()
-                if (DoubanRouter.isBlockedAppRedirect(url)) return true
+                if (DoubanRouter.isBlockedAppRedirect(url)) {
+                    // douban:// / doubanapp/dispatch?uri=... 能还原就直接在 App 内打开
+                    val resolved = DoubanRouter.resolveAppUrl(url)
+                    if (resolved != null) {
+                        val inner = DoubanRouter.toFullDoubanUrl(resolved)
+                        if (DoubanRouter.isTopicUrl(inner) && layer != "detail") {
+                            openDetailPage(inner)
+                        } else {
+                            loadDoubanUrl(view, inner)
+                        }
+                    } else {
+                        Toast.makeText(this, "这个链接只能在豆瓣 App 里打开", Toast.LENGTH_SHORT).show()
+                    }
+                    return true
+                }
                 if (DoubanRouter.isDoubanFeedHome(url)) {
                     when (layer) {
                         "detail" -> closeDetailPage()
@@ -385,6 +436,7 @@ class MainActivity : AppCompatActivity() {
                 bridgeHost.setOverlayOpen(layer, false)
                 bridgeHost.setPullGesture(layer, false)
                 if (url == "about:blank") return
+                beginContentLoad(layer)
                 if (DoubanRouter.isDoubanFeedHome(url)) {
                     view.stopLoading()
                     if (layer == "utility") {
@@ -445,10 +497,9 @@ class MainActivity : AppCompatActivity() {
                     val prefix = "window.__DA_ROLE__='$layer';"
                     view.evaluateJavascript(prefix + contentAppJs, null)
                 } else if (url.startsWith("http://") || url.startsWith("https://")) {
-                    view.evaluateJavascript(
-                        "(function(){if(!document.querySelector('meta[name=viewport]')){var m=document.createElement('meta');m.name='viewport';m.content='width=device-width,initial-scale=1';(document.head||document.documentElement).appendChild(m);}if(!document.getElementById('da-ext-fit')){var s=document.createElement('style');s.id='da-ext-fit';s.textContent='html,body{max-width:100%!important;overflow-x:hidden!important}img,video,table{max-width:100%!important;height:auto!important}';(document.head||document.documentElement).appendChild(s);}})();",
-                        null
-                    )
+                    // 第三方页面没有准原生界面：强制移动版视口 + 宽度自适应，然后放出来
+                    view.evaluateJavascript(MOBILE_FIT_JS, null)
+                    uiHandler.postDelayed({ finishContentLoad(layer) }, 90)
                 }
             }
         }
@@ -475,6 +526,22 @@ class MainActivity : AppCompatActivity() {
                 fileChooserParams: FileChooserParams
             ): Boolean {
                 return launchFileChooser(filePathCallback, fileChooserParams)
+            }
+
+            /**
+             * target=_blank / window.open 在 WebView 里默认会被直接丢弃（点了毫无反应）。
+             * 这里把「新窗口」塞回同一个 WebView，于是它照样走 shouldOverrideUrlLoading 的路由。
+             */
+            override fun onCreateWindow(
+                view: WebView,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message
+            ): Boolean {
+                val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+                transport.webView = view
+                resultMsg.sendToTarget()
+                return true
             }
         }
     }
@@ -600,6 +667,36 @@ class MainActivity : AppCompatActivity() {
         val ida = re.find(a)?.groupValues?.getOrNull(1) ?: return false
         val idb = re.find(b)?.groupValues?.getOrNull(1) ?: return false
         return ida == idb
+    }
+
+    private fun layerView(layer: String): WebView = when (layer) {
+        "detail" -> detailWebView
+        "utility" -> utilityWebView
+        else -> mainWebView
+    }
+
+    /** 开始加载一层：先透明，等准原生界面就绪再淡入 */
+    private fun beginContentLoad(layer: String) {
+        val token = (loadTokens[layer] ?: 0) + 1
+        loadTokens[layer] = token
+        val view = layerView(layer)
+        view.animate().cancel()
+        view.alpha = 0f
+        // 兜底：脚本没注入成功（比如第三方页面、注入被拦）也不能一直白着
+        uiHandler.postDelayed({
+            if (loadTokens[layer] == token) revealLayer(layer, token)
+        }, 2500)
+    }
+
+    private fun finishContentLoad(layer: String) {
+        revealLayer(layer, loadTokens[layer] ?: 0)
+    }
+
+    private fun revealLayer(layer: String, token: Int) {
+        if (token != (loadTokens[layer] ?: 0)) return
+        val view = layerView(layer)
+        if (view.alpha >= 1f) return
+        view.animate().alpha(1f).setDuration(110).start()
     }
 
     private fun closeDetailPage() {
