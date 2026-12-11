@@ -59,8 +59,12 @@ export function createBaseSseDeltaParser(
       }
 
       // OpenAI Responses API 流式事件：
-      // response.output_text.delta / response.output_text.done / response.completed
-      if (json.type === 'response.completed' || json.type === 'response.done') {
+      // response.output_text.delta / response.output_text.done / response.completed / response.incomplete
+      if (
+        json.type === 'response.completed' ||
+        json.type === 'response.done' ||
+        json.type === 'response.incomplete'
+      ) {
         const payload = json.response ?? json;
         onMeta?.onCompleted?.(payload);
         const fallback = !sawDelta && extractCompleted ? extractCompleted(payload) : '';

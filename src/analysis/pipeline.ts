@@ -531,7 +531,8 @@ export async function runAnalysis(opts: RunAnalysisOptions): Promise<RunAnalysis
 
     // 被 max_tokens 截断：先重发一次精简版（内容更完整），再考虑用补全的残片
     if (truncated) {
-      const bigger = Math.min(8_192, Math.max(maxTokens * 2, maxTokens + 1_024));
+      const bigger = Math.min(8_192, Math.max(maxTokens * 2, maxTokens + 2_048));
+      const retryThinking = settings.thinking === 'high' ? 'low' : settings.thinking;
       let retry: import('../shared/types.js').LlmResponse;
       try {
         retry = await callModel(
@@ -542,13 +543,16 @@ export async function runAnalysis(opts: RunAnalysisOptions): Promise<RunAnalysis
           Math.min(settings.temperature, 0.2),
           bigger,
           `${label}·精简重试`,
-          settings.thinking,
+          retryThinking,
           true,
         );
       } catch (err) {
         throw new Error(`${label}·精简重试：${err instanceof Error ? err.message : String(err)}`);
       }
-      const retryAccepted = takeIt(extractJson(retry.text), label, isDigest, sink);
+      let retryParsed = extractJson(retry.text);
+      if (retryParsed === null && retry.reasoning) retryParsed = extractJson(retry.reasoning);
+      retryParsed = unwrapShape(retryParsed, isDigest);
+      const retryAccepted = takeIt(retryParsed, label, isDigest, sink);
       if (retryAccepted !== null) {
         return retryAccepted;
       }
@@ -648,6 +652,8 @@ export async function runAnalysis(opts: RunAnalysisOptions): Promise<RunAnalysis
         return await runSegment(comments, label, segmentIndex, sink);
       } catch (err) {
         if (signal?.aborted) throw err;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg) sink.push(msg);
         return null;
       }
     };
@@ -657,6 +663,12 @@ export async function runAnalysis(opts: RunAnalysisOptions): Promise<RunAnalysis
       standouts: parts.flatMap((p) => p.standouts).slice(0, 8),
       openQuestions: [...new Set(parts.flatMap((p) => p.openQuestions))].slice(0, 8),
     });
+
+    const summarizeFailReason = (sinks: string[][]): string => {
+      const last = sinks.flat().filter(Boolean).pop();
+      if (!last) return '模型输出超长或不是 JSON';
+      return last.length > 140 ? `${last.slice(0, 140)}…` : last;
+    };
 
     const worker = async (): Promise<void> => {
       for (;;) {
@@ -691,10 +703,10 @@ export async function runAnalysis(opts: RunAnalysisOptions): Promise<RunAnalysis
               warnings.push(`第 ${n} 段拆成两半重试，只恢复了 ${parts.length}/2 份内容`);
             }
           } else {
-            warnings.push(`第 ${n} 段未能产出结构化结果（模型输出超长或不是 JSON），已跳过`);
+            warnings.push(`第 ${n} 段未能产出结构化结果（${summarizeFailReason([sink, ...partSinks])}），已跳过`);
           }
         } else {
-          warnings.push(`第 ${n} 段未能产出结构化结果（模型输出超长或不是 JSON），已跳过`);
+          warnings.push(`第 ${n} 段未能产出结构化结果（${summarizeFailReason([sink])}），已跳过`);
         }
         if (digest) slots[i] = digest;
         finished += 1;

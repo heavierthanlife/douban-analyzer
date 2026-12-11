@@ -888,3 +888,22 @@ describe('花钱上限与花费回报', () => {
     expect(out.costCny).toBeUndefined();
   });
 });
+
+describe('分段失败真实原因保留', () => {
+  it('分段调用抛错并全部失败后，warnings 带出真实错误原因而不是吞掉', async () => {
+    const out = await runAnalysis({
+      topicId: fixture.topic.id,
+      url: 'https://www.douban.com/group/topic/1/',
+      client: fakeClient(toRawComments(fixture)),
+      chat: (async (req: { label: string }) => {
+        if (req.label === '兜底摘要') {
+          return { text: '这是纯文本兜底总结内容。', latencyMs: 1, finishReason: 'stop' };
+        }
+        throw new Error('模型在思考阶段耗尽了输出额度（max_output_tokens）');
+      }) as never,
+      settings: { ...DEFAULT_SETTINGS, budget: 'eco', resolveAliases: false, compressNoise: false },
+      contextWindow: 4_096,
+    });
+    expect(out.warnings.some((w) => w.includes('未能产出结构化结果') && w.includes('max_output_tokens'))).toBe(true);
+  });
+});
