@@ -8,10 +8,12 @@ import { createBatchPanel } from '../src/ui/panel/batch-panel.js';
 import {
   applyGroupVisit,
   emptyDirectoryMeta,
+  isGroupDirectoryUrl,
   parseJoinedGroupsFromDoc,
   sortDirectoryGroups,
   toggleDirectoryPin,
 } from '../src/app/native-ui/my-groups.js';
+import { isDoubanAccountSettingPage, setResponsiveMode } from '../src/app/douban-clean.js';
 
 const origWindow = globalThis.window;
 const origDocument = globalThis.document;
@@ -367,5 +369,73 @@ describe('我的小组目录（频率排序 + 默认音综置顶 + 手动多组�
     expect(pinnedSorted[0]?.pinned).toBe(true);
     expect(pinnedSorted[1]?.pinned).toBe(true);
     expect(pinnedSorted[2]?.pinned).toBe(false);
+  });
+
+  it('识别 /group/people/<id>/joins，且兜底绝不从 table.olt 抓我在各组发过的楼', () => {
+    expect(isGroupDirectoryUrl('https://www.douban.com/group/mine')).toBe(true);
+    expect(isGroupDirectoryUrl('https://www.douban.com/group/people/123456/joins')).toBe(true);
+    expect(isGroupDirectoryUrl('https://www.douban.com/group/728481/')).toBe(false);
+    expect(parseGroupFromDoc(new JSDOM('<html><body></body></html>').window.document, 'https://www.douban.com/group/people/123/joins')).toBeNull();
+
+    const dom = new JSDOM(`<!doctype html><html><body><div id="content">
+      <table class="olt"><tr>
+        <td class="title"><a href="https://www.douban.com/group/topic/999/">我发过的楼</a></td>
+        <td><a href="https://www.douban.com/group/888/">无关小组</a></td>
+      </tr></table>
+      <div class="obss">
+        <dl class="ob"><dt><a href="https://www.douban.com/group/728481/"><img data-src="https://img/yz.jpg"></a></dt><dd><a href="https://www.douban.com/group/728481/">我离不开音综</a><span>(9999)</span></dd></dl>
+      </div>
+    </div></body></html>`);
+    const list = parseJoinedGroupsFromDoc(dom.window.document, 'https://www.douban.com/group/people/123/joins');
+    expect(list.map((g) => g.groupId)).toEqual(['728481']);
+    expect(list[0]?.icon).toBe('https://img/yz.jpg');
+  });
+
+  it('楼内回复的兄弟节点图片 (.cmt-img) 正常抽出并在同一行渲染点赞/回复/楼层号', () => {
+    const dom = new JSDOM(`<!doctype html><html><body>
+      <h1>测试楼</h1>
+      <div class="topic-content"><div class="topic-richtext"><p>主楼</p></div></div>
+      <div id="comments">
+        <div class="comment-item" data-cid="c99">
+          <div class="user-face"><a href="/people/u1/">用户甲</a></div>
+          <div class="reply-doc">
+            <div class="bg-img-green"><h4><a href="/people/u1/">用户甲</a><span class="pubtime">2026-12-11 22:00</span></h4></div>
+            <p class="reply-content">看图</p>
+            <div class="cmt-img"><img data-original-url="https://img9.doubanio.com/view/group_comment/1.jpg" src="https://img9.doubanio.com/thumb/1.jpg" /></div>
+            <div class="operation_div"><a class="comment-vote">5</a></div>
+          </div>
+        </div>
+      </div>
+    </body></html>`, { url: 'https://www.douban.com/group/topic/555/' });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      storage: { local: { get: async () => ({}), set: async () => {} } },
+    };
+
+    const parsed = parseTopicFromDoc(dom.window.document, 'https://www.douban.com/group/topic/555/')!;
+    expect(parsed.comments[0]?.images).toEqual(['https://img9.doubanio.com/view/group_comment/1.jpg']);
+    expect(parsed.comments[0]?.contentHtml).toContain('data-da-img="https://img9.doubanio.com/view/group_comment/1.jpg"');
+
+    installNativeViews();
+    const shadow = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
+    expect(shadow.querySelector('.nu-comment-foot')).toBeNull();
+    const rowActs = shadow.querySelector('.nu-comment .nu-author-row .nu-row-actions');
+    expect(rowActs?.textContent).toContain('#1');
+    expect(rowActs?.querySelector('[data-act="vote-comment"]')).toBeTruthy();
+    expect(rowActs?.querySelector('[data-act="reply-comment"]')).toBeTruthy();
+  });
+
+  it('豆瓣设置页 (/passport/setting) 会注入强制单栏与微卡片样式，登录页不注入', () => {
+    expect(isDoubanAccountSettingPage({ hostname: 'accounts.douban.com', pathname: '/passport/setting' })).toBe(true);
+    expect(isDoubanAccountSettingPage({ hostname: 'accounts.douban.com', pathname: '/passport/login' })).toBe(false);
+
+    const dom = new JSDOM('<!doctype html><html><head></head><body><div id="app"></div></body></html>', {
+      url: 'https://accounts.douban.com/passport/setting',
+    });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+    setResponsiveMode(true);
+    expect(dom.window.document.getElementById('da-app-account-style')).toBeTruthy();
   });
 });

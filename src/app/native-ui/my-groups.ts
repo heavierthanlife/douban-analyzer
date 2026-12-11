@@ -80,6 +80,15 @@ export function normalizeDirectoryMeta(raw: unknown): GroupDirectoryMeta {
   };
 }
 
+export function isGroupDirectoryUrl(url: string): boolean {
+  try {
+    const path = new URL(url).pathname;
+    return /^\/group\/(?:mine\/?|people\/[^/]+(?:\/joins)?\/?)?$/i.test(path);
+  } catch {
+    return false;
+  }
+}
+
 export function extractGroupIdFromUrl(url: string): string {
   const m = /\/group\/([^/?#]+)/i.exec(url);
   const seg = m?.[1] ?? '';
@@ -98,6 +107,12 @@ export function parseJoinedGroupsFromDoc(doc: Document, baseUrl: string): Direct
     } catch {
       /* keep raw */
     }
+    try {
+      const path = new URL(absUrl).pathname;
+      if (/\/group\/(?:topic|people|search|mine|explore|all)\b/i.test(path)) return;
+    } catch {
+      /* ignore */
+    }
     const gid = extractGroupIdFromUrl(absUrl);
     const cleanName = name.replace(/\s+/g, ' ').trim();
     if (!gid || !cleanName || seen.has(gid)) return;
@@ -111,23 +126,35 @@ export function parseJoinedGroupsFromDoc(doc: Document, baseUrl: string): Direct
     });
   };
 
-  // 1. /group/mine 标准列表项（.group-list li）
-  for (const li of Array.from(doc.querySelectorAll<HTMLElement>('.group-list li, .group-cards .group-card'))) {
-    const link = li.querySelector<HTMLAnchorElement>('.title a[href*="/group/"], a.title[href*="/group/"], a[href*="/group/"]');
+  // 1. /group/mine 与 /group/people/<id>/joins 标准结构（.group-list li / .group-cards / dl.ob）
+  for (const item of Array.from(
+    doc.querySelectorAll<HTMLElement>('.group-list li, .group-cards .group-card, .obss dl.ob, dl.ob'),
+  )) {
+    const link =
+      item.querySelector<HTMLAnchorElement>('.title a[href*="/group/"], a.title[href*="/group/"], dd a[href*="/group/"]') ??
+      Array.from(item.querySelectorAll<HTMLAnchorElement>('a[href*="/group/"]')).find((a) =>
+        (a.textContent ?? '').trim().length > 0,
+      );
     if (!link) continue;
     const href = link.getAttribute('href') ?? '';
     const name = link.getAttribute('title') || link.textContent || '';
-    const img = li.querySelector<HTMLImageElement>('img');
-    const icon = img?.getAttribute('data-original') || img?.getAttribute('src') || '';
-    const numEl = li.querySelector<HTMLElement>('.num, .members');
+    const img = item.querySelector<HTMLImageElement>('img');
+    const icon =
+      img?.getAttribute('data-original-url') ||
+      img?.getAttribute('data-original') ||
+      img?.getAttribute('data-src') ||
+      img?.getAttribute('src') ||
+      '';
+    const numEl = item.querySelector<HTMLElement>('.num, .members, dd span');
     pushGroup(href, name, icon, numEl?.textContent ?? '');
   }
 
-  // 2. 兜底：从 #content 里抓所有指向具体小组的链接（比如 /group/ 侧栏的常去小组）
+  // 2. 兜底：从侧栏或非帖子表区域找小组入口（绝不抓 table.olt 里的发帖记录，否则会混进"我在各组发过的楼"）
   if (out.length === 0) {
     for (const a of Array.from(doc.querySelectorAll<HTMLAnchorElement>('#content a[href*="/group/"]'))) {
+      if (a.closest('table.olt') || a.closest('.paginator')) continue;
       const href = a.getAttribute('href') ?? '';
-      if (/\/group\/topic\//i.test(href)) continue;
+      if (/\/group\/(?:topic|people|search|mine|explore)\b/i.test(href)) continue;
       pushGroup(href, a.getAttribute('title') || a.textContent || '');
     }
   }

@@ -14,6 +14,7 @@ import {
   applyGroupVisit,
   emptyDirectoryMeta,
   extractGroupIdFromUrl,
+  isGroupDirectoryUrl,
   loadDirectoryMeta,
   parseJoinedGroupsFromDoc,
   saveDirectoryMeta,
@@ -185,11 +186,18 @@ const NATIVE_UI_CSS = `
   font-size: 11px;
   color: var(--nu-muted);
 }
+.nu-row-actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 .nu-floor-num {
   font-size: 11.5px;
   font-weight: 600;
   color: var(--nu-muted);
   font-variant-numeric: tabular-nums;
+  margin-left: 2px;
 }
 .nu-rich {
   font-size: 14.5px;
@@ -225,11 +233,11 @@ const NATIVE_UI_CSS = `
   padding: 0 8px 10px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 .nu-comment {
   background: var(--nu-card);
-  padding: 9px 10px;
+  padding: 7px 9px;
   border-radius: 8px;
   border: 1px solid var(--nu-border);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.025);
@@ -239,37 +247,37 @@ const NATIVE_UI_CSS = `
   background: var(--nu-accent-soft);
 }
 .nu-comment-body {
-  margin: 4px 0 6px;
+  margin: 3px 0 0;
   font-size: 14px;
-  line-height: 1.54;
+  line-height: 1.5;
   word-break: break-word;
   overflow-wrap: anywhere;
+}
+.nu-cmt-imgs {
+  margin-top: 4px;
 }
 .nu-comment-body img {
   display: block;
   max-width: 100%;
   height: auto;
   border-radius: 8px;
-  margin: 6px 0;
+  margin: 5px 0 0;
   cursor: zoom-in;
 }
 .nu-comment-body a { color: var(--nu-accent-fg); text-decoration: none; }
-.nu-comment-foot {
-  display: flex;
-  justify-content: flex-end;
-  gap: 14px;
-}
 .nu-act-btn {
   border: none;
   background: transparent;
   color: var(--nu-muted);
-  font: 500 12.5px/1.2 system-ui, sans-serif;
-  padding: 4px 6px;
+  font: 500 11.5px/1.2 system-ui, sans-serif;
+  padding: 2px 5px;
+  border-radius: 6px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
 }
+.nu-act-btn:active { background: var(--nu-accent-soft); }
 .nu-act-btn.on { color: var(--nu-accent-fg); font-weight: 650; }
 .nu-load-more {
   width: calc(100% - 24px);
@@ -672,6 +680,73 @@ function renderTopicShell(
   let replyTo: ParsedTopicComment | null = null;
   let loadingMore = false;
 
+  const readStateKey = `da_topic_read_v1:${post.topicId}`;
+  interface TopicReadState {
+    url: string;
+    comments: ParsedTopicComment[];
+    nextPageUrl: string | null;
+    loadedPages: number;
+    filter: 'all' | 'op' | 'hot';
+    sortOrder: 'asc' | 'desc';
+    topFloor: number;
+    scrollY: number;
+    at: number;
+  }
+
+  const detectTopFloor = (): number => {
+    const nodes = Array.from(wrap.querySelectorAll<HTMLElement>('.nu-comment[data-floor]'));
+    for (const el of nodes) {
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom > 48) {
+        return Number.parseInt(el.dataset['floor'] ?? '0', 10) || 0;
+      }
+    }
+    return 0;
+  };
+
+  const saveReadState = (): void => {
+    try {
+      const state: TopicReadState = {
+        url: post.url,
+        comments: allComments.slice(0, 500),
+        nextPageUrl,
+        loadedPages,
+        filter,
+        sortOrder,
+        topFloor: detectTopFloor(),
+        scrollY: Math.round(window.scrollY || 0),
+        at: Date.now(),
+      };
+      sessionStorage.setItem(readStateKey, JSON.stringify(state));
+    } catch {
+      /* sessionStorage 配额满时忽略，不影响阅读 */
+    }
+  };
+
+  let restoredTarget: { topFloor: number; scrollY: number } | null = null;
+  try {
+    const raw = sessionStorage.getItem(readStateKey);
+    if (raw) {
+      const saved = JSON.parse(raw) as TopicReadState;
+      const freshEnough = Date.now() - (saved.at || 0) < 2 * 3600_000;
+      const sameEntryUrl = saved.url === post.url;
+      if (freshEnough && sameEntryUrl && Array.isArray(saved.comments) && saved.comments.length >= allComments.length) {
+        // 用当前页面最新刷到的第一页评论合并点赞等状态，保留已加载的后续分页楼层
+        const freshMap = new Map(allComments.map((c) => [c.cid, c]));
+        allComments = saved.comments.map((c) => freshMap.get(c.cid) ?? c);
+        nextPageUrl = saved.nextPageUrl ?? nextPageUrl;
+        loadedPages = Math.max(1, saved.loadedPages || 1);
+        if (saved.filter === 'all' || saved.filter === 'op' || saved.filter === 'hot') filter = saved.filter;
+        if (saved.sortOrder === 'asc' || saved.sortOrder === 'desc') sortOrder = saved.sortOrder;
+        if (saved.topFloor > 0 || saved.scrollY > 40) {
+          restoredTarget = { topFloor: saved.topFloor || 0, scrollY: saved.scrollY || 0 };
+        }
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+
   const allImages = (): string[] => [
     ...post.images,
     ...allComments.flatMap((c) => c.images),
@@ -720,13 +795,19 @@ function renderTopicShell(
                 .map(
                   (c) => `
           <div class="nu-comment" data-cid="${escapeHtml(c.cid)}" data-floor="${c.floor}">
-            <div class="nu-author-row" style="margin-bottom:4px">
+            <div class="nu-author-row" style="margin-bottom:3px">
               ${c.authorAvatar ? `<img class="nu-avatar sm" src="${escapeHtml(c.authorAvatar)}" alt="" />` : '<div class="nu-avatar sm"></div>'}
               <div class="nu-author-meta">
                 <span class="nu-author-name">${escapeHtml(c.authorName)}${c.isOp ? ' <i class="nu-op-badge">楼主</i>' : ''}</span>
                 <span class="nu-sub">${escapeHtml(c.createdAt)}${c.ipLocation ? ` · ${escapeHtml(c.ipLocation)}` : ''}</span>
               </div>
-              <span class="nu-floor-num">#${c.floor}</span>
+              <div class="nu-row-actions">
+                <button class="nu-act-btn ${c.isLiked ? 'on' : ''}" data-act="vote-comment" data-cid="${escapeHtml(c.cid)}" title="点赞">
+                  👍${c.likes > 0 ? ` ${c.likes}` : ''}
+                </button>
+                <button class="nu-act-btn" data-act="reply-comment" data-cid="${escapeHtml(c.cid)}" title="回复这一楼">💬</button>
+                <span class="nu-floor-num">#${c.floor}</span>
+              </div>
             </div>
             ${
               c.quoteText
@@ -736,12 +817,6 @@ function renderTopicShell(
                 : ''
             }
             <div class="nu-comment-body">${c.contentHtml}</div>
-            <div class="nu-comment-foot">
-              <button class="nu-act-btn ${c.isLiked ? 'on' : ''}" data-act="vote-comment" data-cid="${escapeHtml(c.cid)}">
-                👍 ${c.likes > 0 ? c.likes : '赞'}
-              </button>
-              <button class="nu-act-btn" data-act="reply-comment" data-cid="${escapeHtml(c.cid)}">💬 回复</button>
-            </div>
           </div>`,
                 )
                 .join('')
@@ -983,6 +1058,7 @@ function renderTopicShell(
             const nextHref = doc.querySelector<HTMLAnchorElement>('.paginator .next a[href]')?.getAttribute('href');
             nextPageUrl = nextHref ? new URL(nextHref, targetUrl).toString() : null;
             loadedPages += 1;
+            saveReadState();
           })
           .catch(() => showMiniToast(shadow, '加载下一页失败'))
           .finally(() => {
@@ -994,7 +1070,40 @@ function renderTopicShell(
     }
   });
 
+  // 点链接离开本楼前立刻存一次阅读楼层，返回时直接恢复到那一页和那一楼
+  wrap.addEventListener('click', (ev) => {
+    const link = (ev.target as HTMLElement).closest<HTMLAnchorElement>('a[href]');
+    if (link) saveReadState();
+  }, true);
+
+  let scrollSaveTimer: number | null = null;
+  window.addEventListener('scroll', () => {
+    if (scrollSaveTimer !== null) window.clearTimeout(scrollSaveTimer);
+    scrollSaveTimer = window.setTimeout(() => {
+      scrollSaveTimer = null;
+      saveReadState();
+    }, 300);
+  }, { passive: true });
+  window.addEventListener('pagehide', saveReadState);
+
   paint();
+
+  if (restoredTarget) {
+    const target = restoredTarget;
+    const raf = window.requestAnimationFrame ?? ((cb: FrameRequestCallback) => window.setTimeout(cb, 16));
+    raf(() => {
+      if (target.topFloor > 0) {
+        const el = wrap.querySelector<HTMLElement>(`.nu-comment[data-floor="${target.topFloor}"]`);
+        if (el) {
+          el.scrollIntoView({ block: 'start' });
+          window.scrollBy(0, -52);
+          return;
+        }
+      }
+      if (target.scrollY > 0) window.scrollTo(0, target.scrollY);
+    });
+  }
+
   return {
     setDark: (dark: boolean) => {
       wrap.classList.toggle('dark', dark);
@@ -1240,26 +1349,64 @@ function renderMyGroupsShell(
     paint();
   });
 
-  // 如果当前落在 /group/ 而非 /group/mine，或者页面列表不全，后台拉一次 /group/mine 补全已加入小组
-  if (!/\/group\/mine/i.test(currentUrl) || groups.length < 2) {
+  // 若页面是 /group/ 或 /group/people/<id>/，后台拉取 /group/mine（并跟进 /joins 与分页）补全全部已加入小组
+  const needsRemoteMine =
+    groups.length < 2 ||
+    (!/\/joins(?:\/|$|\?)/i.test(currentUrl) && !document.querySelector('.group-list li'));
+  if (needsRemoteMine) {
     loadingMine = true;
-    void fetch('https://www.douban.com/group/mine', { credentials: 'include' })
-      .then((r) => r.text())
-      .then((html) => {
-        const doc = new DOMParser().parseFromString(html, 'text/html');
-        const parsed = parseJoinedGroupsFromDoc(doc, 'https://www.douban.com/group/mine');
-        if (parsed.length > 0) {
-          const seen = new Set(parsed.map((g) => g.groupId));
-          groups = [...parsed, ...groups.filter((g) => !seen.has(g.groupId))];
+    void (async () => {
+      try {
+        const collected: DirectoryGroup[] = [];
+        const seen = new Set<string>();
+        const addMany = (list: DirectoryGroup[]): void => {
+          for (const g of list) {
+            if (seen.has(g.groupId)) continue;
+            seen.add(g.groupId);
+            collected.push(g);
+          }
+        };
+
+        const mineResp = await fetch('https://www.douban.com/group/mine', { credentials: 'include' });
+        const mineUrl = mineResp.url || 'https://www.douban.com/group/mine';
+        const mineHtml = await mineResp.text();
+        let doc = new DOMParser().parseFromString(mineHtml, 'text/html');
+        let pageUrl = mineUrl;
+        addMany(parseJoinedGroupsFromDoc(doc, pageUrl));
+
+        // 若 /group/mine 主栏没直接列出，找「加入的小组 (/joins)」链接跟进去
+        const joinsHref = doc.querySelector<HTMLAnchorElement>('a[href*="/joins"]')?.getAttribute('href');
+        if (collected.length === 0 && joinsHref) {
+          const joinsUrl = new URL(joinsHref, pageUrl).toString();
+          const jr = await fetch(joinsUrl, { credentials: 'include' });
+          doc = new DOMParser().parseFromString(await jr.text(), 'text/html');
+          pageUrl = jr.url || joinsUrl;
+          addMany(parseJoinedGroupsFromDoc(doc, pageUrl));
         }
-      })
-      .catch(() => {
+
+        // 最多跟 3 页，避免用户加了 40+ 小组时漏掉后面的组
+        for (let p = 0; p < 3; p += 1) {
+          const nextHref = doc.querySelector<HTMLAnchorElement>('.paginator .next a[href]')?.getAttribute('href');
+          if (!nextHref) break;
+          const nextUrl = new URL(nextHref, pageUrl).toString();
+          const nr = await fetch(nextUrl, { credentials: 'include' });
+          doc = new DOMParser().parseFromString(await nr.text(), 'text/html');
+          pageUrl = nr.url || nextUrl;
+          const before = collected.length;
+          addMany(parseJoinedGroupsFromDoc(doc, pageUrl));
+          if (collected.length === before) break;
+        }
+
+        if (collected.length > 0) {
+          groups = [...collected, ...groups.filter((g) => !seen.has(g.groupId))];
+        }
+      } catch {
         /* 失败时仍用缓存/默认列表 */
-      })
-      .finally(() => {
+      } finally {
         loadingMine = false;
         paint();
-      });
+      }
+    })();
   }
 
   return {
@@ -1305,13 +1452,7 @@ export function installNativeViews(): NativeUiController {
 
     const href = window.location.href;
     const isTopic = /\/group\/topic\/\d+/.test(href);
-    let isDirectory = false;
-    try {
-      const path = new URL(href).pathname;
-      isDirectory = /^\/group\/(?:mine\/?)?$/i.test(path);
-    } catch {
-      isDirectory = false;
-    }
+    const isDirectory = !isTopic && isGroupDirectoryUrl(href);
 
     const topicData = isTopic ? parseTopicFromDoc(document, href) : null;
     const dirGroups = isDirectory ? parseJoinedGroupsFromDoc(document, href) : null;

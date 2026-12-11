@@ -104,8 +104,8 @@ export function parseGroupFromDoc(doc: Document, currentUrl: string): ParsedGrou
     }
   })();
 
-  if (/\/group\/(?:topic|search)\b/i.test(path)) return null;
-  if (!/\/group(?:\/|$)/i.test(path)) return null;
+  if (/\/group\/(?:topic|search|people|mine)\b/i.test(path)) return null;
+  if (!/\/group\/[^/]+/i.test(path)) return null;
 
   const slug = matchGroupSlug(currentUrl);
   const isSpecificGroup = Boolean(slug);

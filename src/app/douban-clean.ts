@@ -14,6 +14,7 @@ import { mountQuickNav } from './quick-nav.js';
 
 const CLEAN_STYLE_ID = 'da-app-clean-style';
 const RESPONSIVE_STYLE_ID = 'da-app-responsive-style';
+const ACCOUNT_STYLE_ID = 'da-app-account-style';
 const VIEWPORT_META_ID = 'da-app-viewport-meta';
 
 export function isDoubanLoginPage(loc: Pick<Location, 'hostname' | 'pathname'> = window.location): boolean {
@@ -25,6 +26,13 @@ export function isDoubanLoginPage(loc: Pick<Location, 'hostname' | 'pathname'> =
     path.startsWith('/passport/register') ||
     path.startsWith('/accounts/register') ||
     path.startsWith('/passport/get_password')
+  );
+}
+
+export function isDoubanAccountSettingPage(loc: Pick<Location, 'hostname' | 'pathname'> = window.location): boolean {
+  return (
+    (loc.hostname.toLowerCase() === 'accounts.douban.com' && !isDoubanLoginPage(loc)) ||
+    /^\/(?:accounts|settings)(?:\/|$)/i.test(loc.pathname)
   );
 }
 
@@ -523,10 +531,41 @@ table.doumail-list td.title,
 .settings-wrap,
 .passport-setting,
 .account-form,
-#content .infobox {
+#content .infobox,
+.subjectwrap,
+.note-container,
+.status-item,
+.people-profile,
+.link2-wrap {
   background: transparent !important;
   border: none !important;
   padding: 0 !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+}
+/* 豆瓣平台内的其它页面（书影音条目/日记/广播/用户主页/link2外链提示）按微卡片统一收口 */
+.subjectwrap,
+.note-container .note,
+.status-item,
+.mod,
+#content .infobox {
+  background: var(--da-c-card) !important;
+  border: 1px solid var(--da-c-border) !important;
+  border-radius: 10px !important;
+  padding: 10px 12px !important;
+  margin-bottom: 8px !important;
+}
+#mainpic {
+  float: none !important;
+  margin: 0 0 8px 0 !important;
+  text-align: center !important;
+}
+#info {
+  max-width: 100% !important;
+  font-size: 13px !important;
+  line-height: 1.55 !important;
 }
 table.infobox,
 .account-form table,
@@ -657,6 +696,105 @@ export function simplifyGroupChrome(doc: Document = document): void {
   }
 }
 
+/** 专门针对 accounts.douban.com/passport/setting React SPA 的强制单栏与微卡片样式（置于末尾以压过 SPA 后插样式） */
+const ACCOUNT_SETTING_CSS = `
+html, body, #app, #root, main, section, header,
+[class*="wrap"], [class*="Wrap"], [class*="container"], [class*="Container"],
+[class*="layout"], [class*="Layout"], [class*="content"], [class*="Content"],
+[class*="main"], [class*="Main"], [class*="body"], [class*="Body"] {
+  max-width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+}
+body {
+  background: var(--da-c-bg) !important;
+  color: var(--da-c-fg) !important;
+  padding: 6px 8px 64px !important;
+  margin: 0 !important;
+}
+[class*="header"], [class*="Header"], [class*="footer"], [class*="Footer"],
+[class*="banner"], [class*="Banner"], .nav-logo {
+  display: none !important;
+}
+[class*="layout"], [class*="Layout"], [class*="container"], [class*="Container"] {
+  width: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 8px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+aside, [class*="aside"], [class*="Aside"], [class*="sidebar"], [class*="Sidebar"], [class*="menu"], [class*="Menu"] {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  position: static !important;
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  overflow-x: auto !important;
+  gap: 6px !important;
+  padding: 4px 2px !important;
+  background: transparent !important;
+  border: none !important;
+}
+aside a, aside li, [class*="sidebar"] a, [class*="sidebar"] li, [class*="menu"] a, [class*="menu"] li {
+  flex: 0 0 auto !important;
+  white-space: nowrap !important;
+  padding: 5px 12px !important;
+  border-radius: 14px !important;
+  border: 1px solid var(--da-c-border) !important;
+  background: var(--da-c-card) !important;
+  color: var(--da-c-fg) !important;
+  font-size: 12.5px !important;
+  text-decoration: none !important;
+  margin: 0 !important;
+  list-style: none !important;
+}
+[class*="card"], [class*="Card"], [class*="section"], [class*="Section"],
+[class*="item"], [class*="Item"], [class*="row"], [class*="Row"], form {
+  max-width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+}
+[class*="item"], [class*="Item"], [class*="panel"], [class*="Panel"], [class*="block"], [class*="Block"] {
+  background: var(--da-c-card) !important;
+  color: var(--da-c-fg) !important;
+  border: 1px solid var(--da-c-border) !important;
+  border-radius: 8px !important;
+  padding: 9px 11px !important;
+  margin-bottom: 6px !important;
+}
+button, input, select, textarea {
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+  font-size: 14px !important;
+}
+`;
+
+function syncAccountSettingStyle(enabled: boolean): void {
+  const existing = document.getElementById(ACCOUNT_STYLE_ID);
+  if (enabled && isDoubanAccountSettingPage()) {
+    const style = existing ?? document.createElement('style');
+    style.id = ACCOUNT_STYLE_ID;
+    style.textContent = ACCOUNT_SETTING_CSS;
+    // 总是挂到末尾，压过 React/SPA 动态注入的桌面样式
+    (document.body || document.documentElement).appendChild(style);
+
+    // 兜底：把 SPA 内联写死 width > 360px / minWidth > 300px 的容器压平
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>('[style*="width"]'))) {
+      if (el.closest('#douban-ai-analyzer-host') || el.closest('#da-quick-nav-host')) continue;
+      el.style.maxWidth = '100%';
+      el.style.minWidth = '0';
+      if (/^\d{3,}px$/.test(el.style.width) && Number.parseInt(el.style.width, 10) > 340) {
+        el.style.width = '100%';
+      }
+    }
+  } else {
+    existing?.remove();
+  }
+}
+
 /** 开关手机单栏自适应排版（登录页永远保持官方移动版） */
 export function setResponsiveMode(enabled: boolean): void {
   const existingMeta = document.getElementById(VIEWPORT_META_ID);
@@ -677,9 +815,11 @@ export function setResponsiveMode(enabled: boolean): void {
       style.textContent = RESPONSIVE_CSS;
       (document.head || document.documentElement).appendChild(style);
     }
+    syncAccountSettingStyle(true);
   } else {
     existingMeta?.remove();
     existingStyle?.remove();
+    syncAccountSettingStyle(false);
   }
 }
 
@@ -761,6 +901,7 @@ export function installDoubanCleaner(): void {
       timer = null;
       hideAppBanners(document);
       simplifyGroupChrome(document);
+      syncAccountSettingStyle(true);
       mountQuickNav(document);
     }, 250);
   });
