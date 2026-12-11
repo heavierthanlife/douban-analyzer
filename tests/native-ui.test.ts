@@ -8,7 +8,9 @@ import { createBatchPanel } from '../src/ui/panel/batch-panel.js';
 import {
   applyGroupVisit,
   emptyDirectoryMeta,
+  findJoinsUrlFromDoc,
   isGroupDirectoryUrl,
+  isGroupJoinsUrl,
   parseJoinedGroupsFromDoc,
   sortDirectoryGroups,
   toggleDirectoryPin,
@@ -17,10 +19,14 @@ import { isDoubanAccountSettingPage, setResponsiveMode } from '../src/app/douban
 
 const origWindow = globalThis.window;
 const origDocument = globalThis.document;
+const origFetch = globalThis.fetch;
+const origChrome = (globalThis as unknown as { chrome?: unknown }).chrome;
 
 afterEach(() => {
   (globalThis as unknown as { window: unknown }).window = origWindow;
   (globalThis as unknown as { document: unknown }).document = origDocument;
+  globalThis.fetch = origFetch;
+  (globalThis as unknown as { chrome?: unknown }).chrome = origChrome;
 });
 
 const SAMPLE_TOPIC_HTML = `<!doctype html><html><head><title>测试讨论帖</title></head><body>
@@ -437,5 +443,83 @@ describe('我的小组目录（频率排序 + 默认音综置顶 + 手动多组�
     (globalThis as unknown as { document: unknown }).document = dom.window.document;
     setResponsiveMode(true);
     expect(dom.window.document.getElementById('da-app-account-style')).toBeTruthy();
+  });
+
+  it('小组目录页即使已有少量示例/预览组，也会跟进 /joins 并跨页拉全全部加入的小组', async () => {
+    expect(isGroupJoinsUrl('https://www.douban.com/group/people/12345/joins')).toBe(true);
+    expect(isGroupJoinsUrl('https://www.douban.com/group/mine')).toBe(false);
+
+    // 1. findJoinsUrlFromDoc 能从导航/人数链接推导 /joins，且不被 table.olt 误导
+    const navDom = new JSDOM(`<!doctype html><html><body>
+      <div id="db-global-nav"><div class="nav-user-account"><a href="https://www.douban.com/people/98765/">我</a></div></div>
+      <div id="content"><table class="olt"><tr><td><a href="https://www.douban.com/group/people/other/joins">别人</a></td></tr></table></div>
+    </body></html>`);
+    expect(findJoinsUrlFromDoc(navDom.window.document, 'https://www.douban.com/group/mine')).toBe(
+      'https://www.douban.com/group/people/98765/joins',
+    );
+
+    // 2. parseJoinedGroupsFromDoc 优先只抓 #content，不混入侧栏推荐组
+    const joinsDom = new JSDOM(`<!doctype html><html><body>
+      <div id="content"><div class="group-list"><ul>
+        <li><div class="title"><a href="https://www.douban.com/group/111/">真实加入组1</a></div></li>
+      </ul></div></div>
+      <div class="aside"><div class="group-list"><ul>
+        <li><div class="title"><a href="https://www.douban.com/group/999/">侧栏推荐组</a></div></li>
+      </ul></div></div>
+    </body></html>`);
+    expect(
+      parseJoinedGroupsFromDoc(joinsDom.window.document, 'https://www.douban.com/group/people/12345/joins').map(
+        (g) => g.groupId,
+      ),
+    ).toEqual(['111']);
+
+    // 3. /group/mine 页上已有 .group-list（3 个首页示例组）+ 链接 "加入的小组 (30)"，渲染必须替换为完整的 /joins + 分页结果
+    const mineDom = new JSDOM(
+      `<!doctype html><html><body>
+      <div id="content"><div class="group-list"><ul>
+        <li><div class="title"><a href="https://www.douban.com/group/9001/">首页示例组A</a></div></li>
+        <li><div class="title"><a href="https://www.douban.com/group/9002/">首页示例组B</a></div></li>
+      </ul></div></div>
+      <div class="aside"><a href="https://www.douban.com/group/people/12345/joins">加入的小组 (30)</a></div>
+    </body></html>`,
+      { url: 'https://www.douban.com/group/mine' },
+    );
+
+    const makeJoinItems = (start: number, count: number): string =>
+      Array.from({ length: count }, (_, i) => {
+        const id = start + i;
+        return `<li><div class="title"><a href="https://www.douban.com/group/${id}/">已加入小组${id}</a></div></li>`;
+      }).join('');
+
+    const joinsPage1Html = `<!doctype html><html><body><div id="content">
+      <div class="group-list"><ul>${makeJoinItems(1, 20)}</ul></div>
+      <div class="paginator"><span class="next"><a href="?start=20">后页</a></span></div>
+    </div></body></html>`;
+    const joinsPage2Html = `<!doctype html><html><body><div id="content">
+      <div class="group-list"><ul>${makeJoinItems(21, 10)}</ul></div>
+    </div></body></html>`;
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('start=20')) {
+        return new Response(joinsPage2Html, { status: 200 });
+      }
+      return new Response(joinsPage1Html, { status: 200 });
+    }) as typeof fetch;
+
+    (globalThis as unknown as { window: unknown }).window = mineDom.window;
+    (globalThis as unknown as { document: unknown }).document = mineDom.window.document;
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      storage: { local: { get: async () => ({}), set: async () => {} } },
+    };
+
+    installNativeViews();
+    await new Promise((r) => setTimeout(r, 30));
+
+    const shadow = mineDom.window.document.getElementById('da-native-root')!.shadowRoot!;
+    const cards = Array.from(shadow.querySelectorAll('.nu-dir-card .nu-dir-name')).map((el) => el.textContent);
+    expect(cards).toHaveLength(31); // 30 个真实加入组 + 默认置顶的「我离不开音综」
+    expect(cards.join(',')).not.toContain('首页示例组A');
+    expect(cards.join(',')).toContain('已加入小组30');
   });
 });
