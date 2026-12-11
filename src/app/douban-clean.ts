@@ -99,7 +99,9 @@ html.da-app-dark {
 html, body {
   width: 100% !important;
   max-width: 100% !important;
-  overflow-x: hidden !important;
+  /* 只写 clip，别写 hidden：横向裁剪一旦用 hidden，body 会变成滚动容器，
+     position:sticky 的工具栏就再也不会常驻（「顶栏跟着滚走」的根因） */
+  overflow-x: clip !important;
   margin: 0 !important;
   padding: 0 0 68px 0 !important;
   background: var(--da-c-bg) !important;

@@ -174,7 +174,47 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
     </div>
   </body></html>`;
 
+  interface FakeState {
+    collected: boolean;
+    reactions: number;
+    voted: number;
+  }
+  const calls: string[] = [];
+
+  /** 造一个豆瓣 rexxar 假服务：GET 读状态、POST 改状态，语义与真接口一致 */
+  function mockRexxar(state: FakeState): void {
+    globalThis.fetch = (async (input: RequestInfo | URL, init2?: RequestInit) => {
+      const url = String(input);
+      const method = (init2?.method ?? 'GET').toUpperCase();
+      if (method === 'GET') {
+        calls.push(`GET ${url}`);
+        if (/\/group\/topic\/\d+$/.test(url)) {
+          return new Response(
+            JSON.stringify({ is_collected: state.collected, reactions_count: state.reactions, reaction_type: state.reactions > 0 ? 1 : 0 }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (/\/comment\/[^/]+$/.test(url)) {
+          return new Response(JSON.stringify({ vote_count: state.voted, is_voted: state.voted > 0 }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response('{}', { status: 404 });
+      }
+      calls.push(`POST ${url}`);
+      if (/\/collect$/.test(url)) state.collected = true;
+      else if (/\/uncollect$/.test(url)) state.collected = false;
+      else if (/\/react$/.test(url)) state.reactions += 1;
+      else if (/\/unreact$/.test(url)) state.reactions = Math.max(0, state.reactions - 1);
+      else if (/\/vote$/.test(url)) state.voted += 1;
+      else if (/\/unvote$/.test(url)) state.voted = Math.max(0, state.voted - 1);
+      return new Response(JSON.stringify({ r: 0 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }) as typeof fetch;
+  }
+
   function boot(): ShadowRoot {
+    calls.length = 0;
     const dom = setDoc(TOPIC);
     (globalThis as unknown as { chrome: unknown }).chrome = {
       storage: { local: { get: async () => ({}), set: async () => undefined } },
@@ -183,39 +223,56 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
     return dom.window.document.getElementById('da-native-root')!.shadowRoot!;
   }
 
-  it('楼层赞：页面用 <li id="777888"> 也能点中并更新计数', () => {
+  const settle = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+
+  it('楼层赞：走 /comment/<cid>/vote，赞数回读后更新', async () => {
+    const state = { collected: false, reactions: 0, voted: 3 };
+    mockRexxar(state);
     const shadow = boot();
-    const origVote = document.querySelector<HTMLElement>('#comments li[id="777888"] .comment-vote')!;
-    let clicked = 0;
-    origVote.addEventListener('click', () => {
-      clicked += 1;
-      origVote.classList.add('voted');
-    });
 
     shadow.querySelector<HTMLElement>('[data-act="vote-comment"]')!.click();
-    expect(clicked).toBe(1);
+    await settle();
+
+    expect(calls.some((c) => c === 'POST https://m.douban.com/rexxar/api/v2/comment/777888/vote')).toBe(true);
+    expect(state.voted).toBe(4);
     const btn = shadow.querySelector<HTMLElement>('[data-act="vote-comment"]');
     expect(btn?.className).toContain('on');
     expect(btn?.textContent).toContain('4');
+
+    // 再点一次是取消：走 /unvote
+    btn!.click();
+    await settle();
+    expect(calls.some((c) => c === 'POST https://m.douban.com/rexxar/api/v2/comment/777888/unvote')).toBe(true);
+    expect(state.voted).toBe(3);
   });
 
-  it('收藏：找到 .lnk-fav 并点中，状态跟着变', () => {
+  it('收藏：走 /collect，且能再点一次取消（走 /uncollect）', async () => {
+    const state = { collected: false, reactions: 0, voted: 0 };
+    mockRexxar(state);
     const shadow = boot();
-    const origFav = document.querySelector<HTMLElement>('.lnk-fav')!;
-    origFav.addEventListener('click', () => origFav.classList.add('active'));
 
     shadow.querySelector<HTMLElement>('[data-act="fav-post"]')!.click();
-    expect(origFav.className).toContain('active');
+    await settle();
+    expect(calls.some((c) => c.endsWith('/group/topic/999/collect'))).toBe(true);
+    expect(state.collected).toBe(true);
     expect(shadow.querySelector('[data-act="fav-post"]')?.textContent).toContain('已藏');
+
+    shadow.querySelector<HTMLElement>('[data-act="fav-post"]')!.click();
+    await settle();
+    expect(calls.some((c) => c.endsWith('/group/topic/999/uncollect'))).toBe(true);
+    expect(state.collected).toBe(false);
+    expect(shadow.querySelector('[data-act="fav-post"]')?.textContent).toContain('收藏');
+    expect(shadow.querySelector('[data-act="fav-post"]')?.textContent).not.toContain('已藏');
   });
 
-  it('赞楼：找到 .react-btn 并点中，计数 +1', () => {
+  it('赞楼：走 /react，赞数取回读值而不是本地瞎加', async () => {
+    const state = { collected: false, reactions: 18, voted: 0 };
+    mockRexxar(state);
     const shadow = boot();
-    const origLike = document.querySelector<HTMLElement>('.react-btn')!;
-    origLike.addEventListener('click', () => origLike.classList.add('active'));
 
     shadow.querySelector<HTMLElement>('[data-act="like-post"]')!.click();
-    expect(origLike.className).toContain('active');
+    await settle();
+    expect(calls.some((c) => c.endsWith('/group/topic/999/react'))).toBe(true);
     expect(shadow.querySelector('[data-act="like-post"]')?.textContent).toContain('19');
   });
 });
