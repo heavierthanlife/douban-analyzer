@@ -6,7 +6,13 @@ import {
   installDownloadInterceptor,
   type AndroidBridgeApi,
 } from '../src/app/shim.js';
-import { installDoubanCleaner, setResponsiveMode } from '../src/app/douban-clean.js';
+import {
+  installDoubanCleaner,
+  isDoubanLoginPage,
+  setResponsiveMode,
+  simplifyGroupChrome,
+} from '../src/app/douban-clean.js';
+import { mountQuickNav, parsePaginator } from '../src/app/quick-nav.js';
 
 /**
  * Android WebView 垫片测试：
@@ -284,16 +290,111 @@ describe('下载拦截与豆瓣网页净化', () => {
     expect(dom.window.document.getElementById('da-app-responsive-style')).toBeNull();
   });
 
-  it('登录域 accounts.douban.com 保持官方移动版，不注入桌面自适应 CSS', () => {
-    const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', {
+  it('登录路径保持官方移动版，而 /passport/setting 设置页继续走自适应排版', () => {
+    expect(isDoubanLoginPage({ hostname: 'accounts.douban.com', pathname: '/passport/login' })).toBe(true);
+    expect(isDoubanLoginPage({ hostname: 'accounts.douban.com', pathname: '/passport/setting' })).toBe(false);
+
+    const loginDom = new JSDOM('<!doctype html><html><head></head><body></body></html>', {
       url: 'https://accounts.douban.com/passport/login',
     });
+    (globalThis as unknown as { window: unknown }).window = loginDom.window;
+    (globalThis as unknown as { document: unknown }).document = loginDom.window.document;
+    installDoubanCleaner();
+    expect(loginDom.window.document.getElementById('da-app-clean-style')).toBeNull();
+
+    const settingDom = new JSDOM('<!doctype html><html><head></head><body></body></html>', {
+      url: 'https://accounts.douban.com/passport/setting',
+    });
+    (globalThis as unknown as { window: unknown }).window = settingDom.window;
+    (globalThis as unknown as { document: unknown }).document = settingDom.window.document;
+    installDoubanCleaner();
+    expect(settingDom.window.document.getElementById('da-app-responsive-style')).toBeTruthy();
+  });
+
+  it('小组主页保留加入小组按钮到主栏，同时折叠小组简介成一行', () => {
+    const dom = new JSDOM(
+      `<!doctype html><html><head></head><body>
+        <div id="content">
+          <div class="grid-16-8">
+            <div class="article">
+              <h1>测试小组</h1>
+              <div class="group-board">很长的小组简介与组规内容</div>
+            </div>
+            <div class="aside">
+              <a href="/group/12345/join" class="bn-join">申请加入小组</a>
+            </div>
+          </div>
+        </div>
+      </body></html>`,
+      { url: 'https://www.douban.com/group/12345/' },
+    );
     (globalThis as unknown as { window: unknown }).window = dom.window;
     (globalThis as unknown as { document: unknown }).document = dom.window.document;
 
-    installDoubanCleaner();
-    expect(dom.window.document.getElementById('da-app-clean-style')).toBeNull();
-    expect(dom.window.document.getElementById('da-app-responsive-style')).toBeNull();
-    expect(dom.window.document.getElementById('da-app-viewport-meta')).toBeNull();
+    simplifyGroupChrome(dom.window.document);
+    const bar = dom.window.document.querySelector('.da-group-actions-bar');
+    expect(bar?.textContent).toContain('申请加入小组');
+
+    const board = dom.window.document.querySelector('.group-board') as HTMLElement;
+    const toggle = dom.window.document.querySelector('.da-intro-toggle') as HTMLButtonElement;
+    expect(board.classList.contains('da-intro-collapsed')).toBe(true);
+    expect(toggle.textContent).toContain('点击查看');
+    toggle.click();
+    expect(board.classList.contains('da-intro-collapsed')).toBe(false);
+  });
+
+  it('parsePaginator 自动识别帖子(100步长)与小组(25步长)翻页并保留查询参数', () => {
+    const topicDom = new JSDOM(
+      `<div class="paginator">
+        <span class="prev"><a href="?start=0">&lt;前页</a></span>
+        <a href="?start=0">1</a>
+        <span class="thispage" data-total-page="12">2</span>
+        <a href="?start=200">3</a>
+        <span class="next"><a href="?start=200">后页&gt;</a></span>
+      </div>`,
+    );
+    const tInfo = parsePaginator(topicDom.window.document, 'https://www.douban.com/group/topic/999/?start=100');
+    expect(tInfo?.currentPage).toBe(2);
+    expect(tInfo?.totalPages).toBe(12);
+    expect(tInfo?.step).toBe(100);
+    expect(tInfo?.pageUrl(1)).toBe('https://www.douban.com/group/topic/999/?start=0');
+    expect(tInfo?.pageUrl(8)).toBe('https://www.douban.com/group/topic/999/?start=700');
+
+    const searchDom = new JSDOM(
+      `<div class="paginator">
+        <span class="thispage">1</span>
+        <a href="?cat=1013&q=test&start=20">2</a>
+        <a href="?cat=1013&q=test&start=80">5</a>
+      </div>`,
+    );
+    const sInfo = parsePaginator(searchDom.window.document, 'https://www.douban.com/group/search?cat=1013&q=test');
+    expect(sInfo?.step).toBe(20);
+    expect(sInfo?.totalPages).toBe(5);
+    expect(sInfo?.pageUrl(3)).toBe('https://www.douban.com/group/search?cat=1013&q=test&start=40');
+  });
+
+  it('mountQuickNav 挂出回顶/到底/选页胶囊，点击页码弹出触屏翻页网格', () => {
+    const dom = new JSDOM(
+      `<!doctype html><html><body>
+        <div class="paginator">
+          <span class="thispage" data-total-page="6">2</span>
+          <a href="?start=0">1</a>
+          <a href="?start=200">3</a>
+        </div>
+      </body></html>`,
+      { url: 'https://www.douban.com/group/topic/999/?start=100' },
+    );
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+
+    mountQuickNav(dom.window.document);
+    const host = dom.window.document.getElementById('da-quick-nav-host');
+    const shadow = host?.shadowRoot;
+    expect(shadow?.querySelectorAll('.qn-btn')).toHaveLength(3);
+    const pageBtn = shadow?.querySelector('.qn-page') as HTMLButtonElement;
+    expect(pageBtn.textContent).toBe('2/6');
+    pageBtn.click();
+    expect(shadow?.querySelectorAll('.qn-cell')).toHaveLength(6);
+    expect(shadow?.querySelector('.qn-cell.active')?.textContent).toBe('2');
   });
 });

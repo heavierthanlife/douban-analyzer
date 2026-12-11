@@ -2,22 +2,33 @@
  * 豆瓣网页版在独立 WebView App 里的净化与「紧凑单栏自适应」层。
  *
  * 原则：
- *  1. accounts.douban.com（登录/短信/滑块页）在 Mobile UA 下原生就是好用的竖屏页，
- *     绝不注入桌面自适应样式破坏它！
- *  2. www.douban.com 拿到完整服务端 HTML（有回帖/豆邮/设置），再用这套样式
- *     把桌面固定宽和左缩进彻底打平，同时干掉冗余网页顶栏，把屏幕还给内容。
- *  3. 用户随时可以从 App 顶栏按钮热切回「电脑原版」。
+ *  1. 只有 accounts.douban.com 下的登录/注册/找回密码页保持官方移动版；
+ *     accounts.douban.com/passport/setting（豆瓣设置页）继续走桌面后端 + 本层自适应排版。
+ *  2. 藏掉冗余侧边栏（帖子输入回复框下面直接干净结束）、豆瓣自带重合“回顶部”、
+ *     占屏幕的小组简介长文默认折成一行。
+ *  3. 小组内“加入/申请加入”按钮先保住放到顶部显眼位置，再藏掉侧边栏。
+ *  4. 挂载错开的右侧浮控条（⬆️回顶 / 📄触屏选页 / ⬇️到底）。
  */
+
+import { mountQuickNav } from './quick-nav.js';
 
 const CLEAN_STYLE_ID = 'da-app-clean-style';
 const RESPONSIVE_STYLE_ID = 'da-app-responsive-style';
 const VIEWPORT_META_ID = 'da-app-viewport-meta';
 
-function isAccountsLoginHost(loc: Location = window.location): boolean {
-  return loc.hostname.toLowerCase() === 'accounts.douban.com';
+export function isDoubanLoginPage(loc: Pick<Location, 'hostname' | 'pathname'> = window.location): boolean {
+  if (loc.hostname.toLowerCase() !== 'accounts.douban.com') return false;
+  const path = loc.pathname.toLowerCase();
+  return (
+    path.startsWith('/passport/login') ||
+    path.startsWith('/accounts/login') ||
+    path.startsWith('/passport/register') ||
+    path.startsWith('/accounts/register') ||
+    path.startsWith('/passport/get_password')
+  );
 }
 
-/** 常驻净化：隐藏广告、下载客户端提示、无关的全局顶栏 */
+/** 常驻净化：隐藏广告、下载提示、重合的官方回顶部按钮、无关全站顶栏和底部页脚 */
 const CLEAN_CSS = `
 .top-nav-doubanapp,
 .lnk-doubanapp,
@@ -36,8 +47,13 @@ a[href*="douban.com/doubanapp"],
 [id^="dale_"],
 .ad-banner,
 .mobile-ad,
-#footer .fleft,
-#footer .fright a[href*="doubanapp"] {
+#back-to-top,
+.back-to-top,
+#gotop,
+.gotop,
+.return-top,
+a[href="#top"],
+#footer {
   display: none !important;
 }
 
@@ -52,7 +68,7 @@ body {
 }
 `;
 
-/** 紧凑单栏自适应样式：作用于 www.douban.com 桌面版页面 */
+/** 紧凑单栏自适应样式：作用于 www.douban.com 与 accounts.douban.com/passport/setting */
 const RESPONSIVE_CSS = `
 html, body {
   width: 100% !important;
@@ -91,19 +107,25 @@ html, body {
   line-height: 28px !important;
 }
 
+/* 隐藏输入回复框下方的原页面侧边栏和推荐区（加入按钮已提前搬到主栏） */
+.grid-16-8 .aside,
+#content .aside,
+.topic-hot,
+.rec-topics,
+.related-topics {
+  display: none !important;
+}
+
 /* 所有固定 950px / 1040px / 675px 容器全部打平为紧凑全宽 */
 #db-nav-group .nav-wrap,
 #wrapper,
 #content,
-#footer,
 .grid-16-8,
 .grid-16-8 .article,
-.grid-16-8 .aside,
 .grid-12-12,
 .main,
 .extra,
 .article,
-.aside,
 .topic-content,
 .topic-doc,
 .topic-richtext,
@@ -133,9 +155,49 @@ html, body {
 #content > h1 {
   font-size: 18px !important;
   line-height: 1.4 !important;
-  margin: 4px 0 10px !important;
+  margin: 4px 0 8px !important;
   padding: 0 !important;
   word-break: break-word !important;
+}
+
+/* 被搬过来的“加入/申请加入”与小组简介折叠小条 */
+.da-group-actions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+.da-group-actions-bar a,
+.da-group-actions-bar button {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border-radius: 16px;
+  font-size: 13px;
+  background: #eaf6ec;
+  color: #008f17 !important;
+  border: 1px solid rgba(0, 181, 29, 0.35);
+  text-decoration: none !important;
+  font-weight: 600;
+}
+.da-intro-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin: 4px 0 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px dashed #dce3dc;
+  background: #f8faf8;
+  color: #5b665e;
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+}
+.da-intro-collapsed {
+  display: none !important;
 }
 
 /* ── 核心紧凑优化：消除主楼 & 回帖的左头像 60px 大缩进，让文字占满 100% 屏幕宽 ── */
@@ -177,7 +239,6 @@ html, body {
   overflow-wrap: anywhere !important;
 }
 
-/* 主帖底部点赞 / 收藏 / 转发操作栏紧凑排列 */
 .topic-opt,
 .action-react,
 .sns-bar {
@@ -189,7 +250,7 @@ html, body {
   padding: 8px 0 !important;
 }
 
-/* ── 评论区：每层头像+昵称合成一行紧凑头，正文占满全宽 ── */
+/* ── 评论区：头像+昵称合成一行紧凑头，正文占满全宽 ── */
 #comments {
   margin-top: 6px !important;
 }
@@ -237,7 +298,6 @@ html, body {
   font-size: 12.5px !important;
 }
 
-/* 图片 / 视频 / 代码 / 内联宽元素全部受屏宽约束，绝不横溢 */
 #content img,
 .topic-richtext img,
 .reply-content img,
@@ -300,7 +360,7 @@ table.olt td.title a {
   font-weight: 500 !important;
 }
 
-/* 我的小组网格 / 探索卡片：改两列或流式换行 */
+/* 我的小组网格 / 探索卡片 */
 .group-list ul,
 .group-cards {
   display: grid !important;
@@ -314,19 +374,7 @@ table.olt td.title a {
   margin: 0 !important;
 }
 
-/* ── 小组信息头 & 侧边栏（保留加入/发新帖按钮，顺排到下方） ── */
-.group-board,
-#group-info {
-  padding: 8px !important;
-  margin-bottom: 8px !important;
-}
-.grid-16-8 .aside {
-  margin-top: 14px !important;
-  padding-top: 10px !important;
-  border-top: 1px dashed #e2e6e2 !important;
-}
-
-/* ── 表单与按钮：防 iOS/Android 自动缩放 + 好点 ── */
+/* 表单与按钮 */
 textarea,
 input[type="text"],
 input[type="password"],
@@ -348,7 +396,7 @@ input[type="submit"],
   font-size: 14px !important;
 }
 
-/* ── 豆邮私信 & 豆瓣设置表格 ── */
+/* 豆邮私信 & 豆瓣设置表格 */
 .doumail-list li,
 .doumail-bd,
 table.doumail-list {
@@ -368,7 +416,6 @@ table.doumail-list td {
   border: none !important;
 }
 
-/* 豆瓣账号设置页面的两栏表格改上下堆叠 */
 table.infobox,
 .account-form table,
 #content table {
@@ -386,7 +433,6 @@ table.infobox,
   padding: 2px 0 !important;
 }
 
-/* 翻页器换行且好点 */
 .paginator {
   display: flex !important;
   flex-wrap: wrap !important;
@@ -399,11 +445,6 @@ table.infobox,
   padding: 5px 9px !important;
   font-size: 13.5px !important;
 }
-
-/* App 模式下让 AI 悬浮按钮更紧凑，不挡下方最后一条回复 */
-#douban-ai-analyzer-host {
-  --da-btn-compact: 1;
-}
 `;
 
 function injectCleanStyle(): void {
@@ -414,12 +455,69 @@ function injectCleanStyle(): void {
   (document.head || document.documentElement).appendChild(style);
 }
 
-/** 开关手机单栏自适应排版（accounts 登录域永远保持官方移动版） */
+/**
+ * 小组主页简化：
+ *  1. 把藏在 .aside 里的“申请加入 / 加入小组 / 退出小组”按钮搬到主栏显眼位置，免得藏掉 .aside 后没法入组
+ *  2. 把占半屏的“小组简介”正文折成一行可点开的小灰条（既省空间，答题入组时又能点开看暗号）
+ */
+export function simplifyGroupChrome(doc: Document = document): void {
+  if (!/douban\.com\/group\/[^/]+\/?(?:discussion)?(?:$|\?)/i.test(window.location.href)) return;
+  if (/\/group\/(?:topic|search|mine|explore)/i.test(window.location.pathname)) return;
+
+  const article = doc.querySelector<HTMLElement>('.grid-16-8 .article, #content');
+  if (!article) return;
+
+  // 1. 提取入组操作按钮（如果主栏上方还没有）
+  if (!doc.querySelector('.da-group-actions-bar')) {
+    const aside = doc.querySelector('.grid-16-8 .aside');
+    const joinBtns = aside
+      ? Array.from(
+          aside.querySelectorAll<HTMLElement>(
+            'a[href*="/join"], a[href*="/quit"], .bn-join, .lnk-join, .group-join a',
+          ),
+        )
+      : [];
+    if (joinBtns.length > 0) {
+      const bar = doc.createElement('div');
+      bar.className = 'da-group-actions-bar';
+      for (const orig of joinBtns) {
+        const clone = orig.cloneNode(true) as HTMLElement;
+        bar.appendChild(clone);
+      }
+      const h1 = article.querySelector('h1');
+      if (h1?.parentElement) {
+        h1.insertAdjacentElement('afterend', bar);
+      } else {
+        article.prepend(bar);
+      }
+    }
+  }
+
+  // 2. 折叠占空间的小组简介 (.group-board)
+  const board = doc.querySelector<HTMLElement>('.group-board');
+  if (board && !board.dataset['daCollapsed']) {
+    board.dataset['daCollapsed'] = '1';
+    board.classList.add('da-intro-collapsed');
+    const toggle = doc.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'da-intro-toggle';
+    toggle.textContent = '▶ 小组简介 / 组规（已收起，点击查看）';
+    toggle.addEventListener('click', () => {
+      const hidden = board.classList.toggle('da-intro-collapsed');
+      toggle.textContent = hidden
+        ? '▶ 小组简介 / 组规（已收起，点击查看）'
+        : '▼ 收起小组简介';
+    });
+    board.parentElement?.insertBefore(toggle, board);
+  }
+}
+
+/** 开关手机单栏自适应排版（登录页永远保持官方移动版） */
 export function setResponsiveMode(enabled: boolean): void {
   const existingMeta = document.getElementById(VIEWPORT_META_ID);
   const existingStyle = document.getElementById(RESPONSIVE_STYLE_ID);
 
-  const shouldApply = enabled && !isAccountsLoginHost();
+  const shouldApply = enabled && !isDoubanLoginPage();
   if (shouldApply) {
     if (!existingMeta && document.head) {
       const meta = document.createElement('meta');
@@ -445,7 +543,7 @@ function hideAppBanners(root: ParentNode = document): void {
     'a, button, div[class*="banner"], div[class*="download"], div[class*="open-app"]',
   );
   for (const el of candidates) {
-    if (el.closest('#douban-ai-analyzer-host')) continue;
+    if (el.closest('#douban-ai-analyzer-host') || el.closest('#da-quick-nav-host')) continue;
     const href = el.getAttribute('href') ?? '';
     if (/^douban:\/\//i.test(href) || /doubanapp|to_app|redirect_url=douban/i.test(href)) {
       if (el.tagName === 'A' || el.tagName === 'BUTTON' || (el.textContent?.trim().length ?? 0) < 40) {
@@ -465,10 +563,11 @@ function hideAppBanners(root: ParentNode = document): void {
 }
 
 export function installDoubanCleaner(): void {
-  // 登录域保持原生移动端面貌，只拦截跳端不改其排版
-  if (!isAccountsLoginHost()) {
+  if (!isDoubanLoginPage()) {
     injectCleanStyle();
     hideAppBanners(document);
+    simplifyGroupChrome(document);
+    mountQuickNav(document);
   }
 
   const bridge = (window as unknown as { __DA_ANDROID__?: { getResponsiveMode?: () => boolean } }).__DA_ANDROID__;
@@ -481,7 +580,7 @@ export function installDoubanCleaner(): void {
     'click',
     (ev) => {
       const target = ev.target as HTMLElement | null;
-      if (!target || target.closest('#douban-ai-analyzer-host')) return;
+      if (!target || target.closest('#douban-ai-analyzer-host') || target.closest('#da-quick-nav-host')) return;
       const link = target.closest<HTMLAnchorElement>('a[href]');
       if (!link) return;
       const href = link.getAttribute('href') ?? '';
@@ -493,7 +592,7 @@ export function installDoubanCleaner(): void {
     true,
   );
 
-  if (isAccountsLoginHost()) return;
+  if (isDoubanLoginPage()) return;
 
   const Observer = window.MutationObserver ?? (globalThis as { MutationObserver?: typeof MutationObserver }).MutationObserver;
   if (!Observer) return;
@@ -504,6 +603,8 @@ export function installDoubanCleaner(): void {
     timer = window.setTimeout(() => {
       timer = null;
       hideAppBanners(document);
+      simplifyGroupChrome(document);
+      mountQuickNav(document);
     }, 250);
   });
   obs.observe(document.documentElement, { childList: true, subtree: true });

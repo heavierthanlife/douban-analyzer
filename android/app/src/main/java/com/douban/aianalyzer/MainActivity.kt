@@ -103,7 +103,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun desiredUaFor(url: String): String =
-        if (DoubanRouter.isAccountsHost(url)) mobileUserAgent else desktopUserAgent
+        if (DoubanRouter.isLoginPage(url)) mobileUserAgent else desktopUserAgent
 
     private fun loadDoubanUrl(url: String) {
         val full = DoubanRouter.toFullDoubanUrl(url)
