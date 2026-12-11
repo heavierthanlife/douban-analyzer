@@ -2866,6 +2866,7 @@ async function init() {
     const on = $("dark-toggle").checked;
     document.body.classList.toggle("dark", on);
     void chrome.storage.local.set({ darkMode: on });
+    window.__DA_ANDROID__?.setDarkMode?.(on);
   });
   renderProviderList();
   bindSettings();
@@ -2924,7 +2925,12 @@ async function init() {
   });
   $("pv-list").addEventListener("click", (ev) => {
     const item = ev.target.closest(".pv-item");
-    if (item?.dataset["id"]) select(item.dataset["id"]);
+    if (item?.dataset["id"]) {
+      select(item.dataset["id"]);
+      if (window.innerWidth <= 680) {
+        document.getElementById("pv-detail")?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      }
+    }
   });
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "/" && document.activeElement !== search) {

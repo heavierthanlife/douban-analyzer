@@ -1850,6 +1850,7 @@ async function init(): Promise<void> {
     const on = ($('dark-toggle') as HTMLInputElement).checked;
     document.body.classList.toggle('dark', on);
     void chrome.storage.local.set({ darkMode: on });
+    (window as unknown as { __DA_ANDROID__?: { setDarkMode?: (d: boolean) => void } }).__DA_ANDROID__?.setDarkMode?.(on);
   });
 
   renderProviderList();
@@ -1918,7 +1919,12 @@ async function init(): Promise<void> {
 
   $('pv-list').addEventListener('click', (ev) => {
     const item = (ev.target as HTMLElement).closest<HTMLElement>('.pv-item');
-    if (item?.dataset['id']) select(item.dataset['id']);
+    if (item?.dataset['id']) {
+      select(item.dataset['id']);
+      if (window.innerWidth <= 680) {
+        document.getElementById('pv-detail')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      }
+    }
   });
 
   document.addEventListener('keydown', (ev) => {

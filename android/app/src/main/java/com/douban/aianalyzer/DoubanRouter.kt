@@ -99,6 +99,14 @@ object DoubanRouter {
             path.startsWith("/passport/get_password")
     }
 
+    fun isTopicUrl(url: String): Boolean {
+        val uri = Uri.parse(url)
+        val host = uri.host?.lowercase() ?: return false
+        if (host != "www.douban.com" && host != "m.douban.com") return false
+        val path = (uri.path ?: "").lowercase()
+        return Regex("""^/group/topic/\d+""").containsMatchIn(path)
+    }
+
     fun isDoubanHost(url: String): Boolean {
         val host = Uri.parse(url).host?.lowercase() ?: return false
         return host == "douban.com" || host.endsWith(".douban.com")

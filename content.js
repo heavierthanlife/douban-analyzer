@@ -812,26 +812,53 @@
 }
 .da-batch-row {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 6px;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 6px;
   border-radius: 8px;
-  font-size: 12px;
+  border-bottom: 1px dashed var(--da-border);
+  font-size: 12.5px;
   cursor: pointer;
+}
+.da-batch-row:last-child {
+  border-bottom: none;
+}
+.da-batch-row .da-batch-check {
+  margin-top: 3px;
+  flex: 0 0 auto;
 }
 .da-batch-row:hover {
   background: var(--da-accent-soft);
 }
-.da-batch-title {
+.da-batch-main {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.da-batch-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.4;
+  font-weight: 500;
+  word-break: break-word;
+}
+.da-batch-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
 }
 .da-batch-meta {
   color: var(--da-muted);
   font-size: 11px;
   white-space: nowrap;
+}
+.da-root.mobile .da-batch-list {
+  max-height: 52vh;
 }
 .da-batch-confirm {
   display: flex;
@@ -1381,6 +1408,11 @@
 .da-root.mobile .da-body {
   padding: 12px 14px calc(20px + env(safe-area-inset-bottom, 0px));
   -webkit-overflow-scrolling: touch;
+}
+
+/* \u51C6\u539F\u751F\u89C6\u56FE\u63A5\u7BA1\u65F6\uFF0CAI \u5165\u53E3\u5DF2\u7ECF\u878D\u8FDB\u754C\u9762\u680F\uFF0C\u85CF\u6389\u53F3\u4E0B\u89D2\u6D6E\u52A8\u5706\u724C\u4E0D\u518D\u906E\u6321\u6587\u5B57 */
+:host(.da-hide-trigger) .da-btn {
+  display: none !important;
 }
 
 /* \u6D6E\u52A8\u6309\u94AE\uFF1A\u7D27\u8D34\u53F3\u4E0B\u89D2\uFF0C\u7D27\u51D1\u4E0D\u906E\u6321\u6B63\u6587 */
@@ -4417,11 +4449,16 @@
     function itemRow(item, checked) {
       const analyzed = item.prevTotal === null ? '<i class="da-badge ai">\u672A\u5206\u6790</i>' : `<i class="da-badge">\u5DF2\u5206\u6790 ${item.prevTotal}\u5C42</i>`;
       const diff = item.prevTotal !== null && item.diff > 0 ? `<i class="da-badge manual">+${item.diff}</i>` : item.prevTotal !== null ? '<i class="da-badge">\u65E0\u65B0\u56DE\u590D</i>' : "";
+      const compactTime = item.lastReply ? item.lastReply.replace(/^\d{4}-/, "") : "";
       return `<label class="da-batch-row">
       <input type="checkbox" class="da-batch-check" data-id="${escapeHtml(item.topicId)}" ${checked ? "checked" : ""} />
-      <span class="da-batch-title" title="${escapeHtml(item.title)}">${escapeHtml(shortTitle(item.title))}</span>
-      <span class="da-batch-meta">${item.replies ? `${item.replies}\u56DE\u590D` : ""}${item.lastReply ? ` \xB7 ${escapeHtml(item.lastReply)}` : ""}</span>
-      ${analyzed}${diff}
+      <span class="da-batch-main">
+        <span class="da-batch-title" title="${escapeHtml(item.title)}">${escapeHtml(shortTitle(item.title, 54))}</span>
+        <span class="da-batch-sub">
+          <span class="da-batch-meta">${item.replies ? `${item.replies}\u56DE\u590D` : ""}${compactTime ? `${item.replies ? " \xB7 " : ""}${escapeHtml(compactTime)}` : ""}</span>
+          ${analyzed}${diff}
+        </span>
+      </span>
     </label>`;
     }
     function renderPicker(v) {
@@ -6220,6 +6257,7 @@
       const dark = r["darkMode"] === true;
       root.classList.toggle("dark", dark);
       syncDarkIcon();
+      window.__daSetNativeDark?.(dark);
     });
     const THINKING_ORDER = ["off", "low", "high"];
     const THINKING_ICON = { off: "\u{1F4A4}", low: "\u{1F4A1}", high: "\u{1F9E0}" };
@@ -6251,7 +6289,14 @@
       root.classList.toggle("dark", next);
       syncDarkIcon();
       void chrome.storage.local.set({ darkMode: next });
+      window.__DA_ANDROID__?.setDarkMode?.(next);
+      window.__daSetNativeDark?.(next);
     }
+    window.__daSyncPanelDark = (dark) => {
+      root.classList.toggle("dark", dark);
+      syncDarkIcon();
+      void chrome.storage.local.set({ darkMode: dark });
+    };
     function open() {
       panel?.classList.add("open");
       if (mobile && triggerBtn) {
@@ -7065,6 +7110,14 @@
     mountedFor = key;
   }
   ensureMounted();
+  window.__daOpenPanel = (tab = "panel") => {
+    ensureMounted();
+    handle?.open(tab);
+  };
+  window.__daTriggerAnalysis = () => {
+    ensureMounted();
+    handle?.trigger();
+  };
   var observer = new MutationObserver(() => {
     if (!document.getElementById("douban-ai-analyzer-host")) ensureMounted();
   });

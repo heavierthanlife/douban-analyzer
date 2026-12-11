@@ -59,6 +59,18 @@ function ensureMounted(): void {
 
 ensureMounted();
 
+// 供 App 准原生界面上的「🤖 AI 总结 / 批量分析」按钮直接拉起面板
+(window as unknown as { __daOpenPanel?: (tab?: 'panel' | 'history' | 'batch' | 'lexicon') => void }).__daOpenPanel = (
+  tab = 'panel',
+) => {
+  ensureMounted();
+  handle?.open(tab);
+};
+(window as unknown as { __daTriggerAnalysis?: () => void }).__daTriggerAnalysis = () => {
+  ensureMounted();
+  handle?.trigger();
+};
+
 // 移动端 / SPA 场景下页面可能后加载，观察 DOM 变化补挂
 const observer = new MutationObserver(() => {
   if (!document.getElementById('douban-ai-analyzer-host')) ensureMounted();

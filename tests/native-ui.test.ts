@@ -1,0 +1,257 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { JSDOM } from 'jsdom';
+import { parseTopicFromDoc } from '../src/app/native-ui/topic-parser.js';
+import { parseGroupFromDoc } from '../src/app/native-ui/group-parser.js';
+import { installNativeViews } from '../src/app/native-ui/native-views.js';
+import { openLightbox } from '../src/app/native-ui/lightbox.js';
+import { createBatchPanel } from '../src/ui/panel/batch-panel.js';
+
+const origWindow = globalThis.window;
+const origDocument = globalThis.document;
+
+afterEach(() => {
+  (globalThis as unknown as { window: unknown }).window = origWindow;
+  (globalThis as unknown as { document: unknown }).document = origDocument;
+});
+
+const SAMPLE_TOPIC_HTML = `<!doctype html><html><head><title>测试讨论帖</title></head><body>
+  <div id="db-global-nav"></div>
+  <div id="wrapper"><div id="content">
+    <h1>这是一条关于音综讨论的长标题测试帖</h1>
+    <div class="grid-16-8">
+      <div class="article">
+        <div class="topic-content">
+          <div class="user-face"><a href="/people/op1/"><img src="https://img.example/op.jpg"></a></div>
+          <div class="topic-doc">
+            <h3><span class="from">来自: <a href="/people/op1/">楼主大人</a></span> <span class="create-time">2026-12-11 10:00:00 上海</span></h3>
+            <div class="topic-richtext">
+              <p>主楼正文，欢迎讨论<script>alert(1)</script></p>
+              <img src="https://img.example/pic1.jpg" onerror="evil()">
+              <a href="javascript:void(0)" onclick="bad()">点我</a>
+            </div>
+          </div>
+          <div class="action-react"><a class="react-btn">赞 <span class="react-num">18</span></a></div>
+          <a class="fav-add">收藏 <span class="fav-num">5</span></a>
+        </div>
+        <ul class="topic-reply" id="comments">
+          <li class="comment-item" data-cid="c101">
+            <div class="user-face"><a href="/people/u2/"><img src="https://img.example/u2.jpg"></a></div>
+            <div class="reply-doc">
+              <div class="bg-img-green"><h4><a href="/people/u2/">路人甲</a> <span class="pubtime">2026-12-11 10:05:00 北京</span></h4></div>
+              <p class="reply-content">第一条回复 <img src="https://img.example/pic2.jpg"></p>
+              <div class="operation_div"><a class="comment-vote">赞 (3)</a></div>
+            </div>
+          </li>
+          <li class="comment-item" data-cid="c102">
+            <div class="user-face"><a href="/people/op1/"><img src="https://img.example/op.jpg"></a></div>
+            <div class="reply-doc">
+              <div class="bg-img-green"><h4><a href="/people/op1/">楼主大人</a> <span class="pubtime">2026-12-11 10:09:00 上海</span></h4></div>
+              <div class="reply-quote"><span class="all">第一条回复</span> <span class="pubdate"><a href="/people/u2/">路人甲</a></span></div>
+              <p class="reply-content">楼主补充说明</p>
+              <div class="operation_div"><a class="comment-vote">赞 (9)</a></div>
+            </div>
+          </li>
+        </ul>
+        <div class="paginator">
+          <span class="thispage" data-total-page="3">1</span>
+          <a href="?start=100">2</a>
+          <span class="next"><a href="?start=100">后页</a></span>
+        </div>
+        <form name="comment_form" action="/group/topic/506773403/add_comment">
+          <input type="hidden" name="ck" value="test_ck_123">
+          <textarea name="rv_comment"></textarea>
+        </form>
+      </div>
+      <div class="aside">
+        <div class="group-item"><div class="title"><a href="https://www.douban.com/group/728481/">我离不开音综</a></div></div>
+      </div>
+    </div>
+  </div></div>
+</body></html>`;
+
+describe('准原生解析器：帖子 & 小组', () => {
+  it('parseTopicFromDoc 提取主楼/楼层号/isOp/点赞数/ck 并做 XSS 消毒', () => {
+    const dom = new JSDOM(SAMPLE_TOPIC_HTML, { url: 'https://www.douban.com/group/topic/506773403/' });
+    const parsed = parseTopicFromDoc(dom.window.document, 'https://www.douban.com/group/topic/506773403/');
+    expect(parsed).toBeTruthy();
+    expect(parsed!.post.title).toBe('这是一条关于音综讨论的长标题测试帖');
+    expect(parsed!.post.authorName).toBe('楼主大人');
+    expect(parsed!.post.likeCount).toBe(18);
+    expect(parsed!.post.ck).toBe('test_ck_123');
+    expect(parsed!.post.groupName).toBe('我离不开音综');
+    // 剔除了 script 与 onerror/onclick/javascript:
+    expect(parsed!.post.contentHtml).not.toContain('<script>');
+    expect(parsed!.post.contentHtml).not.toContain('onerror');
+    expect(parsed!.post.contentHtml).not.toContain('onclick');
+    expect(parsed!.post.contentHtml).not.toContain('javascript:');
+    expect(parsed!.post.images).toEqual(['https://img.example/pic1.jpg']);
+
+    expect(parsed!.comments).toHaveLength(2);
+    expect(parsed!.comments[0]?.floor).toBe(1);
+    expect(parsed!.comments[0]?.isOp).toBe(false);
+    expect(parsed!.comments[0]?.likes).toBe(3);
+    expect(parsed!.comments[1]?.floor).toBe(2);
+    expect(parsed!.comments[1]?.isOp).toBe(true);
+    expect(parsed!.comments[1]?.quoteAuthor).toBe('路人甲');
+  });
+
+  it('parseGroupFromDoc 解析小组主页头、置顶/精华、讨论列表与翻页', () => {
+    const dom = new JSDOM(
+      `<html><body>
+        <div id="group-info"><h1>音综讨论组</h1><img src="https://img.example/g.jpg"><span class="member-num">34000人</span></div>
+        <div class="group-board">组规内容</div>
+        <a href="/group/728481/new_topic">发言</a>
+        <div class="aside"><a href="/group/728481/join" class="bn-join">申请加入</a></div>
+        <table class="olt">
+          <tr class="th"><td>讨论</td><td>作者</td><td>回应</td><td>最后回应</td></tr>
+          <tr><td class="title"><span class="top">置顶</span><a href="/group/topic/101/">组规必看帖</a></td><td><a href="/people/a/">组长</a></td><td>50</td><td class="time">12-11 10:00</td></tr>
+          <tr><td class="title"><span class="elite">精</span><a href="/group/topic/102/">昨晚舞台点评</a></td><td><a href="/people/b/">路人</a></td><td>210</td><td class="time">12-11 12:30</td></tr>
+        </table>
+        <div class="paginator"><span class="next"><a href="?start=25">后页</a></span></div>
+      </body></html>`,
+      { url: 'https://www.douban.com/group/728481/' },
+    );
+    const group = parseGroupFromDoc(dom.window.document, 'https://www.douban.com/group/728481/');
+    expect(group).toBeTruthy();
+    expect(group!.header.groupName).toBe('音综讨论组');
+    expect(group!.header.joinText).toBe('申请加入');
+    expect(group!.threads).toHaveLength(2);
+    expect(group!.threads[0]?.isTop).toBe(true);
+    expect(group!.threads[1]?.isElite).toBe(true);
+    expect(group!.threads[1]?.replies).toBe(210);
+    expect(group!.nextPageUrl).toBe('https://www.douban.com/group/728481/?start=25');
+  });
+});
+
+describe('准原生视图交互：过滤、倒序、融合 AI 入口、切回原网页、大图灯箱', () => {
+  it('只看楼主 / 高赞 / 倒序 / 夜间模式 / 融合 AI 按钮全正常工作', () => {
+    const dom = new JSDOM(SAMPLE_TOPIC_HTML, { url: 'https://www.douban.com/group/topic/506773403/' });
+    const aiHost = dom.window.document.createElement('div');
+    aiHost.id = 'douban-ai-analyzer-host';
+    dom.window.document.body.appendChild(aiHost);
+
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+
+    let aiOpened = false;
+    (dom.window as unknown as { __daOpenPanel?: () => void }).__daOpenPanel = () => {
+      aiOpened = true;
+    };
+
+    const ctrl = installNativeViews();
+    const nativeHost = dom.window.document.getElementById('da-native-root');
+    expect(nativeHost).toBeTruthy();
+    expect(dom.window.document.getElementById('da-native-hide-orig')).toBeTruthy();
+    expect(aiHost.classList.contains('da-hide-trigger')).toBe(true);
+
+    const shadow = nativeHost!.shadowRoot!;
+    expect(shadow.querySelectorAll('.nu-comment')).toHaveLength(2);
+
+    // 点「只看楼主」：只剩 #2 楼主楼层
+    shadow.querySelector<HTMLElement>('[data-act="f-op"]')?.click();
+    const opComments = shadow.querySelectorAll('.nu-comment');
+    expect(opComments).toHaveLength(1);
+    expect(opComments[0]?.textContent).toContain('#2');
+
+    // 点「高赞」：按赞数降序（9 在前，3 在后）
+    shadow.querySelector<HTMLElement>('[data-act="f-hot"]')?.click();
+    const hotFloors = [...shadow.querySelectorAll('.nu-floor-num')].map((e) => e.textContent);
+    expect(hotFloors).toEqual(['#2', '#1']);
+
+    // 点「AI 总结」直接唤起分析面板
+    shadow.querySelector<HTMLElement>('[data-act="ai"]')?.click();
+    expect(aiOpened).toBe(true);
+
+    // 点「🌙」切暗色
+    shadow.querySelector<HTMLElement>('[data-act="dark"]')?.click();
+    expect(shadow.querySelector('.nu-wrap')?.classList.contains('dark')).toBe(true);
+
+    // 点「原网页」立即还原原页面并恢复 AI 浮动按钮
+    shadow.querySelector<HTMLElement>('[data-act="orig"]')?.click();
+    expect(dom.window.document.getElementById('da-native-root')).toBeNull();
+    expect(aiHost.classList.contains('da-hide-trigger')).toBe(false);
+
+    // 再切回「准原生」
+    ctrl.setEnabled(true);
+    expect(dom.window.document.getElementById('da-native-root')).toBeTruthy();
+  });
+
+  it('点击图片打开全屏灯箱支持翻页预览', () => {
+    const dom = new JSDOM('<!doctype html><html><body></body></html>');
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+
+    openLightbox(['https://img.example/1.jpg', 'https://img.example/2.jpg'], 0);
+    const lb = dom.window.document.getElementById('da-lightbox-host')?.shadowRoot;
+    expect(lb).toBeTruthy();
+    expect(lb?.querySelector('[data-role="count"]')?.textContent).toBe('1 / 2');
+
+    lb?.querySelector<HTMLElement>('[data-act="next"]')?.click();
+    expect(lb?.querySelector('[data-role="count"]')?.textContent).toBe('2 / 2');
+
+    lb?.querySelector<HTMLElement>('[data-act="close"]')?.click();
+    expect(dom.window.document.getElementById('da-lightbox-host')).toBeNull();
+  });
+});
+
+describe('批量分析列表行两行布局（楼名不被时间挤没）', () => {
+  it('标题独立占满主行，回复数与紧凑时间放在下方 .da-batch-sub', async () => {
+    const dom = new JSDOM('<!doctype html><html><body><div id="box"></div></body></html>', {
+      url: 'https://www.douban.com/group/728481/',
+    });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage: async (msg: Record<string, unknown>) => {
+          if (msg['type'] === 'batch:state') return { ok: true, batch: null };
+          if (msg['type'] === 'batch:threads') {
+            return {
+              ok: true,
+              threads: [
+                {
+                  topicId: '1',
+                  url: 'u',
+                  title: '这是一个很长很长的豆瓣讨论楼标题用来确认不会被时间挤掉',
+                  replies: 320,
+                  lastReply: '2026-12-11 17:30',
+                },
+              ],
+            };
+          }
+          if (msg['type'] === 'batch:plan') {
+            const threads = (msg['threads'] as Record<string, unknown>[]) ?? [];
+            return {
+              ok: true,
+              items: threads.map((t) => ({
+                ...t,
+                prevTotal: null,
+                diff: 0,
+                state: 'pending',
+              })),
+            };
+          }
+          if (msg['type'] === 'history:peekMany') return { ok: true, existing: {} };
+          return { ok: true };
+        },
+      },
+      storage: { local: { get: async () => ({}), set: async () => {} } },
+    };
+
+    const box = dom.window.document.getElementById('box')!;
+    const handle = createBatchPanel({
+      container: box,
+      toast: () => {},
+      onOpenHistory: () => {},
+    });
+    await handle.refresh();
+    const row = box.querySelector('.da-batch-row')!;
+    const main = row.querySelector('.da-batch-main');
+    const title = main?.querySelector('.da-batch-title')?.textContent ?? '';
+    const sub = main?.querySelector('.da-batch-sub')?.textContent ?? '';
+    expect(title).toContain('这是一个很长很长的豆瓣讨论楼标题');
+    expect(sub).toContain('320回复');
+    expect(sub).toContain('12-11 17:30');
+    expect(sub).not.toContain('2026-');
+  });
+});

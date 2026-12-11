@@ -35,7 +35,9 @@ import java.util.concurrent.TimeUnit
  */
 class BridgeHost(
     private val context: Context,
-    private val onOpenOptions: (hash: String) -> Unit
+    private val onOpenOptions: (hash: String) -> Unit,
+    private val onDarkModeChanged: (dark: Boolean) -> Unit,
+    private val onNativeUiChanged: (on: Boolean) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val prefs: SharedPreferences =
@@ -51,15 +53,19 @@ class BridgeHost(
     private val portSource = ConcurrentHashMap<String, String>()
 
     @Volatile var mainWebView: WebView? = null
+    @Volatile var detailWebView: WebView? = null
     @Volatile var optionsWebView: WebView? = null
     @Volatile var engineWebView: WebView? = null
     @Volatile var isResponsiveMode: Boolean = true
+    @Volatile var isNativeUiMode: Boolean = true
+    @Volatile var isDarkMode: Boolean = false
     @Volatile var currentUserAgent: String =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     private fun webViewFor(role: String): WebView? = when (role) {
         "engine" -> engineWebView
         "options" -> optionsWebView
+        "detail" -> detailWebView
         else -> mainWebView
     }
 
@@ -322,6 +328,16 @@ class BridgeHost(
         mainHandler.post { onOpenOptions(hash) }
     }
 
+    fun setDarkMode(dark: Boolean) {
+        isDarkMode = dark
+        mainHandler.post { onDarkModeChanged(dark) }
+    }
+
+    fun setNativeUiMode(on: Boolean) {
+        isNativeUiMode = on
+        mainHandler.post { onNativeUiChanged(on) }
+    }
+
     fun showToast(msg: String) {
         mainHandler.post { Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
     }
@@ -389,4 +405,16 @@ class JsBridgeEndpoint(
 
     @JavascriptInterface
     fun getResponsiveMode(): Boolean = host.isResponsiveMode
+
+    @JavascriptInterface
+    fun getNativeUiMode(): Boolean = host.isNativeUiMode
+
+    @JavascriptInterface
+    fun setNativeUiMode(on: Boolean) = host.setNativeUiMode(on)
+
+    @JavascriptInterface
+    fun getDarkMode(): Boolean = host.isDarkMode
+
+    @JavascriptInterface
+    fun setDarkMode(dark: Boolean) = host.setDarkMode(dark)
 }

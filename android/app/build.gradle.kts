@@ -11,11 +11,24 @@ android {
         applicationId = "com.douban.aianalyzer"
         minSdk = 24
         targetSdk = 35
-        versionCode = 100
+        versionCode = 102
         versionName = "0.1-beta"
     }
 
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug-signing.p12")
+            storePassword = "android"
+            keyAlias = "doubanai"
+            keyPassword = "android"
+            storeType = "PKCS12"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
