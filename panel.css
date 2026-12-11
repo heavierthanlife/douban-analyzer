@@ -275,12 +275,17 @@
   margin-bottom: 12px;
 }
 .da-chip {
+  display: inline-block;
   font-size: 12px;
   padding: 3px 9px;
   border-radius: 10px;
   background: var(--da-accent-soft);
   color: var(--da-accent);
   white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
 }
 
 
@@ -599,12 +604,15 @@
 }
 
 .da-badge {
+  display: inline-block;
+  white-space: nowrap;
+  vertical-align: middle;
   font-size: 10px;
   font-style: normal;
   padding: 1px 6px;
   border-radius: 8px;
   border: 1px solid rgba(127, 127, 127, 0.35);
-  opacity: 0.8;
+  opacity: 0.85;
   margin-left: 4px;
 }
 .da-badge.manual {
@@ -1515,12 +1523,31 @@
   padding: 4px 8px;
   font-size: 12px;
 }
+.da-root.mobile .da-history-row,
 .da-root.mobile .da-lex-row {
   flex-wrap: wrap;
 }
+.da-root.mobile .da-history-row > .da-check {
+  flex: 0 0 auto;
+}
+.da-root.mobile .da-history-row > .da-lex-main,
+.da-root.mobile .da-lex-row > .da-lex-main {
+  flex: 1 1 200px;
+  min-width: 0;
+}
 .da-root.mobile .da-lex-actions {
+  flex: 0 0 100%;
   width: 100%;
+  max-width: none;
   justify-content: flex-end;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--da-border);
+}
+.da-root.mobile .da-lex-actions .da-mini {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
 }
 .da-root.mobile .da-manual-row {
   flex-wrap: wrap;

@@ -131,6 +131,20 @@
                 android:layout_height="match_parent" />
         </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
+        <!-- 功能标签页（私信 / 豆瓣设置）：独立容器，切走再回小组/帖子时原样保留离开页面与滚动位置 -->
+        <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+            android:id="@+id/swipe_utility"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/bg_surface"
+            android:visibility="gone">
+
+            <WebView
+                android:id="@+id/web_utility"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+        </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+
         <WebView
             android:id="@+id/web_options"
             android:layout_width="match_parent"

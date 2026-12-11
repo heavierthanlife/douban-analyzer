@@ -10,6 +10,18 @@ import { openLightbox } from './lightbox.js';
 import { setNativeOverlayLock } from '../overlay-lock.js';
 import { parseGroupFromDoc, parseGroupThreadsFromDoc, type ParsedGroupPage, type ParsedGroupThread } from './group-parser.js';
 import { parseCommentsFromDoc, parseTopicFromDoc, type ParsedTopicComment, type ParsedTopicPage } from './topic-parser.js';
+import {
+  applyGroupVisit,
+  emptyDirectoryMeta,
+  extractGroupIdFromUrl,
+  loadDirectoryMeta,
+  parseJoinedGroupsFromDoc,
+  saveDirectoryMeta,
+  sortDirectoryGroups,
+  toggleDirectoryPin,
+  type DirectoryGroup,
+  type GroupDirectoryMeta,
+} from './my-groups.js';
 
 const NATIVE_HOST_ID = 'da-native-root';
 const HIDE_ORIG_STYLE_ID = 'da-native-hide-orig';
@@ -31,27 +43,27 @@ body {
 const NATIVE_UI_CSS = `
 :host {
   all: initial;
-  --nu-bg: #f6f7f6;
+  --nu-bg: #f2f3f5;
   --nu-card: #ffffff;
   --nu-fg: #1f2328;
   --nu-muted: #6b7770;
-  --nu-border: #e6ebe6;
+  --nu-border: #e3e6ea;
   --nu-accent: #00b51d;
   --nu-accent-fg: #008f17;
   --nu-accent-soft: rgba(0, 181, 29, 0.1);
   --nu-quote-bg: #f3f6f3;
   --nu-warn: #d97706;
   display: block;
-  font: 14.5px/1.6 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font: 14px/1.55 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
   color: var(--nu-fg);
   background: var(--nu-bg);
 }
 .nu-wrap.dark {
-  --nu-bg: #141618;
-  --nu-card: #1d2023;
+  --nu-bg: #101317;
+  --nu-card: #1b1f24;
   --nu-fg: #e6e8eb;
   --nu-muted: #9aa4af;
-  --nu-border: #2c3136;
+  --nu-border: #2c3138;
   --nu-accent: #4ade80;
   --nu-accent-fg: #4ade80;
   --nu-accent-soft: rgba(74, 222, 128, 0.14);
@@ -104,16 +116,17 @@ const NATIVE_UI_CSS = `
 }
 .nu-card {
   background: var(--nu-card);
-  margin: 8px 0;
-  padding: 14px 12px;
-  border-top: 1px solid var(--nu-border);
-  border-bottom: 1px solid var(--nu-border);
+  margin: 6px 8px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--nu-border);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
 }
 .nu-topic-title {
-  margin: 0 0 10px;
-  font-size: 18px;
+  margin: 0 0 8px;
+  font-size: 16.5px;
   font-weight: 700;
-  line-height: 1.42;
+  line-height: 1.38;
   word-break: break-word;
 }
 .nu-group-link {
@@ -131,18 +144,18 @@ const NATIVE_UI_CSS = `
 .nu-author-row {
   display: flex;
   align-items: center;
-  gap: 9px;
-  margin-bottom: 10px;
+  gap: 8px;
+  margin-bottom: 6px;
 }
 .nu-avatar {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   object-fit: cover;
   background: var(--nu-border);
   flex: 0 0 auto;
 }
-.nu-avatar.sm { width: 26px; height: 26px; }
+.nu-avatar.sm { width: 24px; height: 24px; }
 .nu-author-meta {
   flex: 1;
   min-width: 0;
@@ -150,11 +163,15 @@ const NATIVE_UI_CSS = `
   flex-direction: column;
 }
 .nu-author-name {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .nu-op-badge {
   font-size: 10px;
@@ -165,18 +182,18 @@ const NATIVE_UI_CSS = `
   font-weight: 600;
 }
 .nu-sub {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--nu-muted);
 }
 .nu-floor-num {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--nu-muted);
   font-variant-numeric: tabular-nums;
 }
 .nu-rich {
-  font-size: 15px;
-  line-height: 1.68;
+  font-size: 14.5px;
+  line-height: 1.56;
   word-break: break-word;
   overflow-wrap: anywhere;
 }
@@ -196,26 +213,35 @@ const NATIVE_UI_CSS = `
   background: var(--nu-quote-bg);
   border-left: 3px solid var(--nu-accent);
   border-radius: 6px;
-  padding: 7px 10px;
-  margin: 4px 0 8px;
-  font-size: 13px;
+  padding: 5px 8px;
+  margin: 2px 0 6px;
+  font-size: 12.5px;
+  line-height: 1.45;
   color: var(--nu-muted);
   cursor: pointer;
 }
 .nu-quote strong { color: var(--nu-fg); font-weight: 600; }
+.nu-comment-list {
+  padding: 0 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
 .nu-comment {
   background: var(--nu-card);
-  padding: 12px;
-  border-bottom: 1px solid var(--nu-border);
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--nu-border);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.025);
   transition: background 0.35s ease;
 }
 .nu-comment.flash {
   background: var(--nu-accent-soft);
 }
 .nu-comment-body {
-  margin: 6px 0 8px;
-  font-size: 14.5px;
-  line-height: 1.62;
+  margin: 4px 0 6px;
+  font-size: 14px;
+  line-height: 1.54;
   word-break: break-word;
   overflow-wrap: anywhere;
 }
@@ -483,6 +509,96 @@ const NATIVE_UI_CSS = `
   font-size: 12.5px;
   z-index: 2147483025;
 }
+
+/* ── 我的小组入口目录卡片 ── */
+.nu-dir-bar {
+  background: var(--nu-card);
+  border-bottom: 1px solid var(--nu-border);
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+.nu-dir-search {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  border-radius: 16px;
+  border: 1px solid var(--nu-border);
+  background: var(--nu-bg);
+  color: var(--nu-fg);
+  padding: 0 12px;
+  font: 13.5px/1 system-ui, sans-serif;
+  outline: none;
+}
+.nu-dir-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--nu-card);
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--nu-border);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+.nu-dir-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  color: inherit;
+}
+.nu-dir-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  object-fit: cover;
+  background: var(--nu-border);
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+}
+.nu-dir-info {
+  flex: 1;
+  min-width: 0;
+}
+.nu-dir-name {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nu-dir-sub {
+  font-size: 11.5px;
+  color: var(--nu-muted);
+  margin-top: 2px;
+}
+.nu-dir-pin {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 14px;
+  border: 1px solid var(--nu-border);
+  background: transparent;
+  color: var(--nu-muted);
+  font: 500 11.5px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+.nu-dir-pin.on {
+  background: var(--nu-accent-soft);
+  border-color: var(--nu-accent);
+  color: var(--nu-accent-fg);
+  font-weight: 650;
+}
 `;
 
 export interface NativeUiController {
@@ -596,7 +712,7 @@ function renderTopicShell(
         <div class="nu-rich" data-role="op-content">${post.contentHtml || '<p class="nu-sub">（无正文内容）</p>'}</div>
       </article>
 
-      <div data-role="comments-box">
+      <div class="nu-comment-list" data-role="comments-box">
         ${
           list.length === 0
             ? '<div class="nu-card" style="text-align:center;color:var(--nu-muted)">当前筛选下没有楼层</div>'
@@ -1017,6 +1133,155 @@ function renderGroupShell(
   };
 }
 
+/** 挂载准原生「我的小组」目录页（替代原「我的小组讨论」，按置顶 + 访问频率 + 最近访问排序） */
+function renderMyGroupsShell(
+  shadow: ShadowRoot,
+  initialGroups: DirectoryGroup[],
+  currentUrl: string,
+  switchOriginal: () => void,
+): { setDark: (d: boolean) => void } {
+  const style = document.createElement('style');
+  style.textContent = NATIVE_UI_CSS;
+  shadow.appendChild(style);
+
+  const wrap = document.createElement('div');
+  wrap.className = isDarkPreferred() ? 'nu-wrap dark' : 'nu-wrap';
+  shadow.appendChild(wrap);
+
+  let groups: DirectoryGroup[] = [...initialGroups];
+  let meta: GroupDirectoryMeta = emptyDirectoryMeta();
+  let query = '';
+  let loadingMine = false;
+
+  const paint = (): void => {
+    const sorted = sortDirectoryGroups(groups, meta);
+    const q = query.trim().toLowerCase();
+    const visible = q ? sorted.filter((g) => g.name.toLowerCase().includes(q)) : sorted;
+    const darkIcon = wrap.classList.contains('dark') ? '☀️' : '🌙';
+
+    wrap.innerHTML = `
+      <div class="nu-dir-bar">
+        <input class="nu-dir-search" data-role="dir-search" placeholder="筛选我的小组…" value="${escapeHtml(query)}" />
+        <button class="nu-chip" data-mact="dark">${darkIcon}</button>
+        <button class="nu-chip" data-mact="orig">原网页</button>
+      </div>
+      <div class="nu-thread-list">
+        ${
+          visible.length === 0
+            ? `<div class="nu-card" style="text-align:center;color:var(--nu-muted)">${
+                loadingMine ? '正在读取加入的小组…' : '没有匹配的小组'
+              }</div>`
+            : visible
+                .map((g) => {
+                  const subParts = [
+                    g.visitCount > 0 ? `常逛 ${g.visitCount} 次` : '',
+                    g.membersText ? `${g.membersText} 成员` : '',
+                  ].filter(Boolean);
+                  return `
+            <div class="nu-dir-card">
+              <a class="nu-dir-main" href="${escapeHtml(g.url)}">
+                ${
+                  g.icon
+                    ? `<img class="nu-dir-icon" src="${escapeHtml(g.icon)}" alt="" />`
+                    : `<div class="nu-dir-icon">💬</div>`
+                }
+                <div class="nu-dir-info">
+                  <div class="nu-dir-name">${escapeHtml(g.name)}</div>
+                  <div class="nu-dir-sub">${escapeHtml(subParts.join(' · ') || '点击进入小组')}</div>
+                </div>
+              </a>
+              <button class="nu-dir-pin ${g.pinned ? 'on' : ''}" data-mact="pin" data-gid="${escapeHtml(g.groupId)}" title="${g.pinned ? '取消置顶' : '置顶该小组'}">
+                ${g.pinned ? '📌 已置顶' : '置顶'}
+              </button>
+            </div>`;
+                })
+                .join('')
+        }
+      </div>
+    `;
+
+    // 保留搜索输入焦点
+    const input = wrap.querySelector<HTMLInputElement>('[data-role="dir-search"]');
+    if (input && query) {
+      input.focus();
+      input.setSelectionRange(query.length, query.length);
+    }
+  };
+
+  wrap.addEventListener('input', (ev) => {
+    const el = ev.target as HTMLElement;
+    if (el.getAttribute('data-role') === 'dir-search') {
+      query = (el as HTMLInputElement).value;
+      paint();
+    }
+  });
+
+  wrap.addEventListener('click', (ev) => {
+    const actEl = (ev.target as HTMLElement).closest<HTMLElement>('[data-mact]');
+    if (!actEl) return;
+    const act = actEl.dataset['mact'];
+    if (act === 'dark') {
+      toggleDarkEverywhere(!wrap.classList.contains('dark'));
+    } else if (act === 'orig') {
+      switchOriginal();
+    } else if (act === 'pin') {
+      const gid = actEl.dataset['gid'] ?? '';
+      if (!gid) return;
+      meta = toggleDirectoryPin(meta, gid, groups);
+      void saveDirectoryMeta(meta);
+      paint();
+    }
+  });
+
+  paint();
+
+  void loadDirectoryMeta().then((loaded) => {
+    meta = loaded;
+    paint();
+  });
+
+  // 如果当前落在 /group/ 而非 /group/mine，或者页面列表不全，后台拉一次 /group/mine 补全已加入小组
+  if (!/\/group\/mine/i.test(currentUrl) || groups.length < 2) {
+    loadingMine = true;
+    void fetch('https://www.douban.com/group/mine', { credentials: 'include' })
+      .then((r) => r.text())
+      .then((html) => {
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const parsed = parseJoinedGroupsFromDoc(doc, 'https://www.douban.com/group/mine');
+        if (parsed.length > 0) {
+          const seen = new Set(parsed.map((g) => g.groupId));
+          groups = [...parsed, ...groups.filter((g) => !seen.has(g.groupId))];
+        }
+      })
+      .catch(() => {
+        /* 失败时仍用缓存/默认列表 */
+      })
+      .finally(() => {
+        loadingMine = false;
+        paint();
+      });
+  }
+
+  return {
+    setDark: (dark: boolean) => {
+      wrap.classList.toggle('dark', dark);
+      paint();
+    },
+  };
+}
+
+function recordVisitOnce(group: { groupId: string; name?: string; icon?: string; url?: string }): void {
+  if (!group.groupId) return;
+  const win = window as unknown as { __daRecordedGroupVisit?: string };
+  if (win.__daRecordedGroupVisit === group.groupId) return;
+  win.__daRecordedGroupVisit = group.groupId;
+  void loadDirectoryMeta()
+    .then((meta) => saveDirectoryMeta(applyGroupVisit(meta, group)))
+    .catch(() => {
+      /* ignore */
+    });
+}
+
 export function installNativeViews(): NativeUiController {
   let enabled = (() => {
     const bridge = (window as unknown as { __DA_ANDROID__?: { getNativeUiMode?: () => boolean } }).__DA_ANDROID__;
@@ -1039,10 +1304,42 @@ export function installNativeViews(): NativeUiController {
     if (document.getElementById(NATIVE_HOST_ID)) return;
 
     const href = window.location.href;
-    const topicData = /\/group\/topic\/\d+/.test(href) ? parseTopicFromDoc(document, href) : null;
-    const groupData = !topicData && /\/group(?:\/|$)/i.test(href) ? parseGroupFromDoc(document, href) : null;
+    const isTopic = /\/group\/topic\/\d+/.test(href);
+    let isDirectory = false;
+    try {
+      const path = new URL(href).pathname;
+      isDirectory = /^\/group\/(?:mine\/?)?$/i.test(path);
+    } catch {
+      isDirectory = false;
+    }
 
-    if (!topicData && !groupData) {
+    const topicData = isTopic ? parseTopicFromDoc(document, href) : null;
+    const dirGroups = isDirectory ? parseJoinedGroupsFromDoc(document, href) : null;
+    const groupData =
+      !topicData && !isDirectory && /\/group\/[^/]+/i.test(href) ? parseGroupFromDoc(document, href) : null;
+
+    if (topicData && topicData.post.groupUrl) {
+      const gid = extractGroupIdFromUrl(topicData.post.groupUrl);
+      if (gid) {
+        recordVisitOnce({
+          groupId: gid,
+          name: topicData.post.groupName,
+          url: topicData.post.groupUrl,
+        });
+      }
+    } else if (groupData && groupData.isSpecificGroup) {
+      const gid = groupData.header.groupId || extractGroupIdFromUrl(href);
+      if (gid) {
+        recordVisitOnce({
+          groupId: gid,
+          name: groupData.header.groupName,
+          icon: groupData.header.icon,
+          url: `https://www.douban.com/group/${gid}/`,
+        });
+      }
+    }
+
+    if (!topicData && !isDirectory && !groupData) {
       unmount();
       return;
     }
@@ -1060,7 +1357,9 @@ export function installNativeViews(): NativeUiController {
 
     viewShell = topicData
       ? renderTopicShell(shadow, topicData, switchOriginal)
-      : renderGroupShell(shadow, groupData!, switchOriginal);
+      : isDirectory
+        ? renderMyGroupsShell(shadow, dirGroups ?? [], href, switchOriginal)
+        : renderGroupShell(shadow, groupData!, switchOriginal);
 
     setHideOriginalPage(true);
     document.body.prepend(host);

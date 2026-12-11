@@ -46,10 +46,12 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var mainWebView: WebView
     private lateinit var detailWebView: WebView
+    private lateinit var utilityWebView: WebView
     private lateinit var optionsWebView: WebView
     private lateinit var engineWebView: WebView
     private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var swipeDetail: SwipeRefreshLayout
+    private lateinit var swipeUtility: SwipeRefreshLayout
     private lateinit var progressBar: ProgressBar
     private lateinit var bottomNav: BottomNavigationView
 
@@ -67,6 +69,8 @@ class MainActivity : AppCompatActivity() {
     /** 默认开启准原生界面（1B），点顶栏可热切换回原网页兜底 */
     private var isNativeUiMode = true
     private var isDarkMode = false
+    private var lastWebTabId: Int = R.id.nav_group
+    private var lastUtilityKind: String = ""
 
     private var mobileUserAgent = ""
     /** 桌面 Chrome UA：www.douban.com 在 Mobile UA 下会隐藏回帖、豆邮 404、账号设置页引导下载 App */
@@ -153,7 +157,7 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         val sharedUrl = extractIntentUrl(intent) ?: return
         bottomNav.selectedItemId = R.id.nav_group
-        showWebTab()
+        showGroupTab()
         if (DoubanRouter.isTopicUrl(sharedUrl)) {
             openDetailPage(sharedUrl)
         } else {
@@ -170,6 +174,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         mainWebView.destroy()
         detailWebView.destroy()
+        utilityWebView.destroy()
         optionsWebView.destroy()
         engineWebView.destroy()
         super.onDestroy()
@@ -197,10 +202,12 @@ class MainActivity : AppCompatActivity() {
 
         mainWebView = findViewById(R.id.web_main)
         detailWebView = findViewById(R.id.web_detail)
+        utilityWebView = findViewById(R.id.web_utility)
         optionsWebView = findViewById(R.id.web_options)
         engineWebView = WebView(this)
         swipeRefresh = findViewById(R.id.swipe_refresh)
         swipeDetail = findViewById(R.id.swipe_detail)
+        swipeUtility = findViewById(R.id.swipe_utility)
         progressBar = findViewById(R.id.progress_bar)
         bottomNav = findViewById(R.id.bottom_nav)
 
@@ -225,6 +232,7 @@ class MainActivity : AppCompatActivity() {
                 applyShellTheme(dark)
                 mainWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
                 detailWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
+                utilityWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
             },
             onNativeUiChanged = { on ->
                 isNativeUiMode = on
@@ -232,12 +240,14 @@ class MainActivity : AppCompatActivity() {
                 updateLayoutModeLabel()
                 mainWebView.evaluateJavascript("window.__daSetNativeUi?.($on);", null)
                 detailWebView.evaluateJavascript("window.__daSetNativeUi?.($on);", null)
+                utilityWebView.evaluateJavascript("window.__daSetNativeUi?.($on);", null)
             }
         )
         bridgeHost.isResponsiveMode = true
         bridgeHost.isNativeUiMode = isNativeUiMode
         bridgeHost.mainWebView = mainWebView
         bridgeHost.detailWebView = detailWebView
+        bridgeHost.utilityWebView = utilityWebView
         bridgeHost.optionsWebView = optionsWebView
         bridgeHost.engineWebView = engineWebView
     }
@@ -252,6 +262,7 @@ class MainActivity : AppCompatActivity() {
 
         rootLayout.setBackgroundColor(bgSurface)
         swipeDetail.setBackgroundColor(bgSurface)
+        swipeUtility.setBackgroundColor(bgSurface)
         topBar.setBackgroundColor(bgBar)
         bottomNav.setBackgroundColor(bgBar)
         divTop.setBackgroundColor(line)
@@ -290,24 +301,43 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun buildDoubanWebClient(isDetailLayer: Boolean, swipe: SwipeRefreshLayout): WebViewClient {
+    private fun buildDoubanWebClient(layer: String, swipe: SwipeRefreshLayout): WebViewClient {
         return object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (!request.isForMainFrame) return false
                 val url = request.url.toString()
                 if (DoubanRouter.isBlockedAppRedirect(url)) return true
                 if (DoubanRouter.isDoubanFeedHome(url)) {
-                    if (isDetailLayer) closeDetailPage()
-                    else {
-                        setUa(view, desktopUserAgent)
-                        view.loadUrl(DoubanRouter.GROUP_HOME)
+                    when (layer) {
+                        "detail" -> closeDetailPage()
+                        "utility" -> {
+                            bottomNav.selectedItemId = R.id.nav_group
+                            showGroupTab()
+                            setUa(mainWebView, desktopUserAgent)
+                            mainWebView.loadUrl(DoubanRouter.GROUP_HOME)
+                        }
+                        else -> {
+                            setUa(view, desktopUserAgent)
+                            view.loadUrl(DoubanRouter.GROUP_HOME)
+                        }
                     }
                     return true
                 }
                 val full = DoubanRouter.toFullDoubanUrl(url)
-                // 在底层列表页点进具体帖子时，压入上层 detailWebView，保留底层列表滚动位置！
-                if (!isDetailLayer && DoubanRouter.isTopicUrl(full)) {
+                // 在底层列表页或私信里点进具体帖子时，压入上层 detailWebView，保留底层列表滚动位置！
+                if (layer != "detail" && DoubanRouter.isTopicUrl(full)) {
+                    if (layer == "utility") {
+                        bottomNav.selectedItemId = R.id.nav_group
+                        showGroupTab()
+                    }
                     openDetailPage(full)
+                    return true
+                }
+                if (layer == "utility" && DoubanRouter.isDoubanHost(full) && (Uri.parse(full).path ?: "").lowercase().startsWith("/group")) {
+                    bottomNav.selectedItemId = R.id.nav_group
+                    showGroupTab()
+                    closeDetailPage()
+                    loadDoubanUrl(mainWebView, full)
                     return true
                 }
                 if (full != url) {
@@ -331,12 +361,16 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, url, favicon)
-                bridgeHost.setOverlayOpen(if (isDetailLayer) "detail" else "main", false)
+                bridgeHost.setOverlayOpen(layer, false)
                 if (url == "about:blank") return
                 if (DoubanRouter.isDoubanFeedHome(url)) {
                     view.stopLoading()
-                    setUa(view, desktopUserAgent)
-                    view.loadUrl(DoubanRouter.GROUP_HOME)
+                    if (layer == "utility") {
+                        bottomNav.selectedItemId = R.id.nav_group
+                        showGroupTab()
+                    }
+                    setUa(mainWebView, desktopUserAgent)
+                    mainWebView.loadUrl(DoubanRouter.GROUP_HOME)
                     return
                 }
                 val full = DoubanRouter.toFullDoubanUrl(url)
@@ -357,7 +391,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 lastUaSwitchedUrl = ""
-                if (isActiveLayer(isDetailLayer)) {
+                if (isActiveLayer(layer)) {
                     updateTopBarForUrl(url, view.title)
                 }
             }
@@ -367,28 +401,28 @@ class MainActivity : AppCompatActivity() {
                 swipe.isRefreshing = false
                 if (url == "about:blank") return
                 CookieManager.getInstance().flush()
-                if (isActiveLayer(isDetailLayer)) {
+                if (isActiveLayer(layer)) {
                     updateTopBarForUrl(url, view.title)
                 }
                 if (DoubanRouter.isDoubanHost(url) && contentAppJs.isNotEmpty()) {
-                    val prefix = if (isDetailLayer) "window.__DA_ROLE__='detail';" else "window.__DA_ROLE__='main';"
+                    val prefix = "window.__DA_ROLE__='$layer';"
                     view.evaluateJavascript(prefix + contentAppJs, null)
                 }
             }
         }
     }
 
-    private fun buildDoubanChromeClient(isDetailLayer: Boolean): WebChromeClient {
+    private fun buildDoubanChromeClient(layer: String): WebChromeClient {
         return object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) {
-                if (!isActiveLayer(isDetailLayer)) return
+                if (!isActiveLayer(layer)) return
                 progressBar.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
                 progressBar.progress = newProgress
             }
 
             override fun onReceivedTitle(view: WebView, title: String?) {
                 super.onReceivedTitle(view, title)
-                if (optionsWebView.visibility != View.VISIBLE && isActiveLayer(isDetailLayer)) {
+                if (optionsWebView.visibility != View.VISIBLE && isActiveLayer(layer)) {
                     updateTopBarForUrl(view.url ?: "", title)
                 }
             }
@@ -403,9 +437,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun isActiveLayer(isDetailLayer: Boolean): Boolean {
+    private fun isActiveLayer(layer: String): Boolean {
+        if (optionsWebView.visibility == View.VISIBLE) return false
+        val utilityVisible = swipeUtility.visibility == View.VISIBLE
+        if (utilityVisible) return layer == "utility"
         val detailVisible = swipeDetail.visibility == View.VISIBLE
-        return if (isDetailLayer) detailVisible else !detailVisible
+        return if (detailVisible) layer == "detail" else layer == "main"
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -453,13 +490,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // 3. 底层主列表 WebView
+        // 3. 底层主列表 WebView（小组首页 / 组内帖子列表）
         configureBaseSettings(mainWebView)
         mobileUserAgent = mainWebView.settings.userAgentString
         setUa(mainWebView, desktopUserAgent)
         mainWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "main"), "__DA_ANDROID__")
-        mainWebView.webViewClient = buildDoubanWebClient(isDetailLayer = false, swipe = swipeRefresh)
-        mainWebView.webChromeClient = buildDoubanChromeClient(isDetailLayer = false)
+        mainWebView.webViewClient = buildDoubanWebClient(layer = "main", swipe = swipeRefresh)
+        mainWebView.webChromeClient = buildDoubanChromeClient(layer = "main")
         swipeRefresh.setOnChildScrollUpCallback { _, _ -> bridgeHost.mainOverlayOpen || mainWebView.scrollY > 0 }
         swipeRefresh.setColorSchemeColors(ContextCompat.getColor(this, R.color.douban_green))
         swipeRefresh.setOnRefreshListener { mainWebView.reload() }
@@ -468,15 +505,26 @@ class MainActivity : AppCompatActivity() {
         configureBaseSettings(detailWebView)
         setUa(detailWebView, desktopUserAgent)
         detailWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "detail"), "__DA_ANDROID__")
-        detailWebView.webViewClient = buildDoubanWebClient(isDetailLayer = true, swipe = swipeDetail)
-        detailWebView.webChromeClient = buildDoubanChromeClient(isDetailLayer = true)
+        detailWebView.webViewClient = buildDoubanWebClient(layer = "detail", swipe = swipeDetail)
+        detailWebView.webChromeClient = buildDoubanChromeClient(layer = "detail")
         swipeDetail.setOnChildScrollUpCallback { _, _ -> bridgeHost.detailOverlayOpen || detailWebView.scrollY > 0 }
         swipeDetail.setColorSchemeColors(ContextCompat.getColor(this, R.color.douban_green))
         swipeDetail.setOnRefreshListener { detailWebView.reload() }
+
+        // 5. 独立功能页 WebView（私信 / 豆瓣设置）：切走再回小组不丢失当前组或楼
+        configureBaseSettings(utilityWebView)
+        setUa(utilityWebView, desktopUserAgent)
+        utilityWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "utility"), "__DA_ANDROID__")
+        utilityWebView.webViewClient = buildDoubanWebClient(layer = "utility", swipe = swipeUtility)
+        utilityWebView.webChromeClient = buildDoubanChromeClient(layer = "utility")
+        swipeUtility.setOnChildScrollUpCallback { _, _ -> bridgeHost.utilityOverlayOpen || utilityWebView.scrollY > 0 }
+        swipeUtility.setColorSchemeColors(ContextCompat.getColor(this, R.color.douban_green))
+        swipeUtility.setOnRefreshListener { utilityWebView.reload() }
     }
 
     private fun openDetailPage(url: String) {
         optionsWebView.visibility = View.INVISIBLE
+        swipeUtility.visibility = View.GONE
         swipeDetail.visibility = View.VISIBLE
         swipeDetail.alpha = 0f
         swipeDetail.translationX = resources.displayMetrics.widthPixels * 0.18f
@@ -524,7 +572,7 @@ class MainActivity : AppCompatActivity() {
         btnBackGroup.setOnClickListener {
             closeDetailPage()
             bottomNav.selectedItemId = R.id.nav_group
-            showWebTab()
+            showGroupTab()
             loadDoubanUrl(mainWebView, DoubanRouter.GROUP_HOME)
         }
 
@@ -539,6 +587,7 @@ class MainActivity : AppCompatActivity() {
             updateLayoutModeLabel()
             mainWebView.evaluateJavascript("window.__daSetNativeUi?.($isNativeUiMode);", null)
             detailWebView.evaluateJavascript("window.__daSetNativeUi?.($isNativeUiMode);", null)
+            utilityWebView.evaluateJavascript("window.__daSetNativeUi?.($isNativeUiMode);", null)
             Toast.makeText(
                 this,
                 if (isNativeUiMode) "已切回准原生界面" else "已切到原网页（支持完整表单/传图）",
@@ -549,6 +598,7 @@ class MainActivity : AppCompatActivity() {
         btnRefresh.setOnClickListener {
             when {
                 optionsWebView.visibility == View.VISIBLE -> optionsWebView.reload()
+                swipeUtility.visibility == View.VISIBLE -> utilityWebView.reload()
                 swipeDetail.visibility == View.VISIBLE -> detailWebView.reload()
                 else -> mainWebView.reload()
             }
@@ -557,32 +607,22 @@ class MainActivity : AppCompatActivity() {
         bottomNav.setOnItemSelectedListener { item ->
             when (item.itemId) {
                 R.id.nav_group -> {
-                    val wasOnOptions = optionsWebView.visibility == View.VISIBLE
-                    showWebTab()
-                    if (wasOnOptions) {
-                        // 从 AI 设置切回来：如果刚才正在看帖子或列表，原样恢复现场
-                        return@setOnItemSelectedListener true
-                    }
-                    if (swipeDetail.visibility == View.VISIBLE) {
-                        closeDetailPage()
-                        return@setOnItemSelectedListener true
-                    }
+                    lastWebTabId = R.id.nav_group
+                    showGroupTab()
                     val cur = mainWebView.url ?: ""
-                    if (!cur.contains("/group")) {
+                    if (cur.isBlank() || cur == "about:blank") {
                         loadDoubanUrl(mainWebView, DoubanRouter.GROUP_HOME)
                     }
                     true
                 }
                 R.id.nav_doumail -> {
-                    closeDetailPage()
-                    showWebTab()
-                    loadDoubanUrl(mainWebView, DoubanRouter.DOUMAIL_HOME)
+                    lastWebTabId = R.id.nav_doumail
+                    showUtilityTab("doumail", DoubanRouter.DOUMAIL_HOME)
                     true
                 }
                 R.id.nav_account -> {
-                    closeDetailPage()
-                    showWebTab()
-                    loadDoubanUrl(mainWebView, DoubanRouter.ACCOUNT_URL)
+                    lastWebTabId = R.id.nav_account
+                    showUtilityTab("account", DoubanRouter.ACCOUNT_URL)
                     true
                 }
                 R.id.nav_ai -> {
@@ -592,15 +632,63 @@ class MainActivity : AppCompatActivity() {
                 else -> false
             }
         }
+
+        bottomNav.setOnItemReselectedListener { item ->
+            when (item.itemId) {
+                R.id.nav_group -> {
+                    if (optionsWebView.visibility == View.VISIBLE || swipeUtility.visibility == View.VISIBLE) {
+                        showGroupTab()
+                        return@setOnItemReselectedListener
+                    }
+                    if (swipeDetail.visibility == View.VISIBLE) {
+                        closeDetailPage()
+                        return@setOnItemReselectedListener
+                    }
+                    val cur = mainWebView.url ?: ""
+                    if (!cur.startsWith(DoubanRouter.GROUP_HOME)) {
+                        loadDoubanUrl(mainWebView, DoubanRouter.GROUP_HOME)
+                    }
+                }
+                R.id.nav_doumail -> {
+                    showUtilityTab("doumail", DoubanRouter.DOUMAIL_HOME, forceReload = true)
+                }
+                R.id.nav_account -> {
+                    showUtilityTab("account", DoubanRouter.ACCOUNT_URL, forceReload = true)
+                }
+            }
+        }
     }
 
-    private fun showWebTab() {
+    private fun showGroupTab() {
         optionsWebView.visibility = View.INVISIBLE
+        swipeUtility.visibility = View.GONE
         swipeRefresh.visibility = View.VISIBLE
         btnSearch.visibility = View.VISIBLE
         btnUaMode.visibility = View.VISIBLE
         val activeView = if (swipeDetail.visibility == View.VISIBLE) detailWebView else mainWebView
         updateTopBarForUrl(activeView.url ?: "", activeView.title)
+    }
+
+    private fun showUtilityTab(kind: String, defaultUrl: String, forceReload: Boolean = false) {
+        optionsWebView.visibility = View.INVISIBLE
+        swipeUtility.visibility = View.VISIBLE
+        swipeUtility.bringToFront()
+        btnSearch.visibility = View.GONE
+        btnUaMode.visibility = View.VISIBLE
+        val cur = utilityWebView.url ?: ""
+        val needLoad = forceReload ||
+            lastUtilityKind != kind ||
+            cur.isBlank() ||
+            cur == "about:blank" ||
+            (kind == "doumail" && !cur.contains("/doumail")) ||
+            (kind == "account" && !cur.contains("/accounts") && !cur.contains("/passport"))
+        lastUtilityKind = kind
+        if (needLoad) {
+            loadDoubanUrl(utilityWebView, defaultUrl)
+            updateTopBarForUrl(defaultUrl, null)
+        } else {
+            updateTopBarForUrl(cur, utilityWebView.title)
+        }
     }
 
     private fun showOptionsTab(hash: String) {
@@ -644,7 +732,8 @@ class MainActivity : AppCompatActivity() {
             }
             dialog.dismiss()
             closeDetailPage()
-            showWebTab()
+            bottomNav.selectedItemId = R.id.nav_group
+            showGroupTab()
             loadDoubanUrl(mainWebView, DoubanRouter.groupSearchUrl(q, searchTopics))
         }
 
@@ -692,7 +781,11 @@ class MainActivity : AppCompatActivity() {
 
         val isTempPage = DoubanRouter.isDoubanHost(url) && !DoubanRouter.isCoreZone(url)
         btnBackGroup.visibility = if (isTempPage) View.VISIBLE else View.GONE
-        val canStepBack = if (swipeDetail.visibility == View.VISIBLE) true else mainWebView.canGoBack()
+        val canStepBack = when {
+            swipeUtility.visibility == View.VISIBLE -> true
+            swipeDetail.visibility == View.VISIBLE -> true
+            else -> mainWebView.canGoBack()
+        }
         btnBack.alpha = if (canStepBack) 1f else 0.35f
     }
 
@@ -706,7 +799,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleStepBack(): Boolean {
         if (optionsWebView.visibility == View.VISIBLE) {
-            bottomNav.selectedItemId = R.id.nav_group
+            bottomNav.selectedItemId = lastWebTabId
+            return true
+        }
+        if (swipeUtility.visibility == View.VISIBLE) {
+            if (utilityWebView.canGoBack()) {
+                utilityWebView.goBack()
+            } else {
+                bottomNav.selectedItemId = R.id.nav_group
+            }
             return true
         }
         if (swipeDetail.visibility == View.VISIBLE) {

@@ -579,6 +579,9 @@ export function renderCitationCard(ref: CitationRef, topicUrl: string): string {
   const start = Math.floor((ref.floor - 1) / 100) * 100;
   const link = `${topicUrl.split('?')[0]}?start=${start}`;
   const text = ref.text.length > 300 ? `${ref.text.slice(0, 300)}…` : ref.text;
+  const inNativeApp =
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { __DA_ANDROID__?: unknown }).__DA_ANDROID__);
   return `<div class="da-cite-backdrop" data-role="citation-card">
     <div class="da-cite-card" data-role="cite-card" role="dialog" aria-label="第 ${ref.floor} 层原文">
       <div class="da-cite-head">
@@ -589,7 +592,11 @@ export function renderCitationCard(ref: CitationRef, topicUrl: string): string {
       </div>
       <div class="da-cite-body">${escapeHtml(text)}</div>
       <div class="da-cite-foot">
-        <a class="da-mini" href="${escapeHtml(link)}" target="_blank" rel="noreferrer">在豆瓣打开这一页</a>
+        ${
+          inNativeApp
+            ? ''
+            : `<a class="da-mini" href="${escapeHtml(link)}" target="_blank" rel="noreferrer">在豆瓣打开这一页</a>`
+        }
         <span style="flex: 1"></span>
         <button class="da-mini" data-action="close-cite">关闭</button>
       </div>
