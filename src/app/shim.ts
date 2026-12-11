@@ -1,0 +1,574 @@
+/**
+ * Android WebView App 运行时垫片（替代浏览器扩展的 chrome.* API）。
+ *
+ * 设计原则：
+ *  - 业务代码（pipeline / providers / lexicon / ui）一字节不改，全部走标准的 `chrome.*` 和 `fetch`。
+ *  - 主 WebView（豆瓣页 & options 页）与后台 Engine WebView（app-engine.html）之间
+ *    通过 Android 原生 Kotlin 做消息中继。
+ *  - 配置/Key/词典通过 Android 原生持久化（AppBridge.storage*），不依赖特定域名 origin，
+ *    所以切换 m.douban.com / www.douban.com / options.html 数据永远互通，清网页缓存也不会丢。
+ *  - 外部 AI 请求走 Android 原生 OkHttp（AppBridge.httpStart），彻底解决 WebView CORS 跨域问题，
+ *    并用 ReadableStream 包装流式分片，100% 兼容 streamChat()。
+ */
+
+export interface AndroidBridgeApi {
+  // 存储（同步或异步字符串 JSON）
+  storageGet(keysJson: string): string;
+  storageSet(itemsJson: string): void;
+  storageRemove(keysJson: string): void;
+
+  // 消息中继（UI <-> Engine）
+  sendToEngine(envelopeJson: string): void;
+  sendToClient(tabId: string, envelopeJson: string): void;
+  portOpen(portId: string, name: string, source: string): void;
+  portPost(portId: string, from: string, msgJson: string): void;
+  portClose(portId: string, from: string): void;
+
+  // 原生 HTTP（支持 SSE 流式分片推送）
+  httpStart(reqId: string, url: string, method: string, headersJson: string, body: string, includeDoubanCookies: boolean): void;
+  httpAbort(reqId: string): void;
+
+  // 原生能力
+  openOptions(hash: string): void;
+  saveDownload(filename: string, mime: string, base64Data: string): void;
+  notify(title: string, message: string): void;
+  setKeepAlive(active: boolean, text: string): void;
+  getAppVersion(): string;
+  getModePreference?(): string;
+}
+
+declare global {
+  interface Window {
+    __DA_ANDROID__?: AndroidBridgeApi;
+    __daAppCallbacks?: {
+      onMessage?: (envelopeJson: string) => void;
+      onReply?: (reqId: string, payloadJson: string) => void;
+      onPortOpen?: (portId: string, name: string) => void;
+      onPortMessage?: (portId: string, msgJson: string) => void;
+      onPortDisconnect?: (portId: string) => void;
+      onHttpHead?: (reqId: string, status: number, headersJson: string) => void;
+      onHttpChunk?: (reqId: string, base64Chunk: string) => void;
+      onHttpDone?: (reqId: string, error: string) => void;
+    };
+  }
+}
+
+export type ShimRole = 'client' | 'engine';
+
+interface MsgListener {
+  (msg: unknown, sender: unknown, sendResponse: (res?: unknown) => void): boolean | void;
+}
+interface PortListener {
+  (port: FakePort): void;
+}
+
+interface FakePort {
+  name: string;
+  sender: { tab?: { id: number; url: string } };
+  onMessage: { addListener: (fn: (msg: unknown) => void) => void };
+  onDisconnect: { addListener: (fn: () => void) => void };
+  postMessage: (msg: unknown) => void;
+  disconnect: () => void;
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+/** 将原生 OkHttp 包装为标准 Web Fetch，支持 AbortSignal 与流式 ReadableStream */
+export function createNativeFetch(bridge: AndroidBridgeApi, nativeFetchUrls: (url: string) => boolean): typeof fetch {
+  const origFetch = globalThis.fetch.bind(globalThis);
+  const pending = new Map<
+    string,
+    {
+      resolve: (res: Response) => void;
+      reject: (err: Error) => void;
+      controller?: ReadableStreamDefaultController<Uint8Array>;
+      settled: boolean;
+    }
+  >();
+
+  const cb = (window.__daAppCallbacks ??= {});
+  cb.onHttpHead = (reqId, status, headersJson) => {
+    const item = pending.get(reqId);
+    if (!item || item.settled) return;
+    item.settled = true;
+
+    let headersObj: Record<string, string> = {};
+    try {
+      headersObj = JSON.parse(headersJson || '{}') as Record<string, string>;
+    } catch {
+      /* 忽略 */
+    }
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(ctrl) {
+        item.controller = ctrl;
+      },
+      cancel() {
+        bridge.httpAbort(reqId);
+        pending.delete(reqId);
+      },
+    });
+    item.resolve(new Response(stream, { status, headers: headersObj }));
+  };
+
+  cb.onHttpChunk = (reqId, b64) => {
+    const item = pending.get(reqId);
+    if (!item?.controller || !b64) return;
+    try {
+      item.controller.enqueue(base64ToBytes(b64));
+    } catch {
+      /* 流已关闭 */
+    }
+  };
+
+  cb.onHttpDone = (reqId, error) => {
+    const item = pending.get(reqId);
+    if (!item) return;
+    pending.delete(reqId);
+    if (error) {
+      const err = new Error(error);
+      if (!item.settled) {
+        item.settled = true;
+        item.reject(err);
+      } else {
+        try {
+          item.controller?.error(err);
+        } catch {
+          /* 忽略 */
+        }
+      }
+      return;
+    }
+    if (!item.settled) {
+      item.settled = true;
+      item.reject(new Error('空响应'));
+      return;
+    }
+    try {
+      item.controller?.close();
+    } catch {
+      /* 忽略 */
+    }
+  };
+
+  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (!nativeFetchUrls(url)) {
+      return origFetch(input, init);
+    }
+
+    const reqId = `http_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+    const hdrs = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    const headerObj: Record<string, string> = {};
+    hdrs.forEach((v, k) => {
+      headerObj[k] = v;
+    });
+
+    let bodyStr = '';
+    if (typeof init?.body === 'string') {
+      bodyStr = init.body;
+    } else if (init?.body instanceof URLSearchParams) {
+      bodyStr = init.body.toString();
+    }
+
+    const isDouban = /^https?:\/\/([^/]+\.)?douban\.com(\/|$)/i.test(url);
+
+    return new Promise<Response>((resolve, reject) => {
+      if (init?.signal?.aborted) {
+        reject(new DOMException('The operation was aborted.', 'AbortError'));
+        return;
+      }
+
+      pending.set(reqId, { resolve, reject, settled: false });
+
+      const onAbort = (): void => {
+        const item = pending.get(reqId);
+        if (!item) return;
+        pending.delete(reqId);
+        bridge.httpAbort(reqId);
+        const err = new DOMException('The operation was aborted.', 'AbortError');
+        if (!item.settled) {
+          item.settled = true;
+          reject(err);
+        } else {
+          try {
+            item.controller?.error(err);
+          } catch {
+            /* 忽略 */
+          }
+        }
+      };
+      init?.signal?.addEventListener('abort', onAbort, { once: true });
+
+      try {
+        bridge.httpStart(reqId, url, method, JSON.stringify(headerObj), bodyStr, isDouban);
+      } catch (err) {
+        pending.delete(reqId);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+  };
+}
+
+/** 安装 blob: 下载拦截，使页面内 `a[download].click()` 直接保存进手机下载目录 */
+export function installDownloadInterceptor(bridge: AndroidBridgeApi): void {
+  const Anchor = window.HTMLAnchorElement ?? (globalThis as { HTMLAnchorElement?: typeof HTMLAnchorElement }).HTMLAnchorElement;
+  const UrlCtor = window.URL ?? globalThis.URL;
+  if (!Anchor || !UrlCtor) return;
+
+  const blobs = new Map<string, Blob>();
+  const origCreate = UrlCtor.createObjectURL?.bind(UrlCtor);
+  const origRevoke = UrlCtor.revokeObjectURL?.bind(UrlCtor);
+
+  if (origCreate) {
+    UrlCtor.createObjectURL = (obj: Blob | MediaSource): string => {
+      const url = origCreate(obj);
+      if (obj instanceof Blob) blobs.set(url, obj);
+      return url;
+    };
+  }
+  if (origRevoke) {
+    UrlCtor.revokeObjectURL = (url: string): void => {
+      blobs.delete(url);
+      origRevoke(url);
+    };
+  }
+
+  const origClick = Anchor.prototype.click;
+  Anchor.prototype.click = function (this: HTMLAnchorElement): void {
+    const filename = this.download;
+    const href = this.href;
+    if (filename && href && href.startsWith('blob:')) {
+      const blob = blobs.get(href);
+      if (blob) {
+        void blob.arrayBuffer().then((buf) => {
+          const b64 = bytesToBase64(new Uint8Array(buf));
+          bridge.saveDownload(filename, blob.type || 'application/octet-stream', b64);
+        });
+        return;
+      }
+    }
+    origClick.call(this);
+  };
+}
+
+/** 安装虚拟 chrome.* 运行时 */
+export function installAppShim(role: ShimRole, bridgeInput?: AndroidBridgeApi): void {
+  const maybeBridge = bridgeInput ?? window.__DA_ANDROID__;
+  if (!maybeBridge) return;
+  const bridge: AndroidBridgeApi = maybeBridge;
+
+  const cb = (window.__daAppCallbacks ??= {});
+
+  // 1. Fetch 接管：
+  //    - engine 端：所有外部 http(s)（含豆瓣 rexxar/页面 和 AI 供应商）均走 OkHttp
+  //    - client 端：非同源请求（如 options 页点测试连接/拉取模型列表）走 OkHttp，避免 CORS
+  globalThis.fetch = createNativeFetch(bridge, (url) => {
+    if (!/^https?:\/\//i.test(url)) return false;
+    if (role === 'engine') return true;
+    try {
+      return new URL(url).origin !== window.location.origin;
+    } catch {
+      return false;
+    }
+  });
+
+  if (role === 'client') {
+    installDownloadInterceptor(bridge);
+  }
+
+  // 2. 存储监听与实现
+  const storageListeners: ((changes: Record<string, { newValue?: unknown }>, area: string) => void)[] = [];
+  const storageLocal = {
+    async get(keys?: string | string[] | null): Promise<Record<string, unknown>> {
+      const arg = keys === undefined || keys === null ? 'null' : JSON.stringify(keys);
+      try {
+        return JSON.parse(bridge.storageGet(arg) || '{}') as Record<string, unknown>;
+      } catch {
+        return {};
+      }
+    },
+    async set(items: Record<string, unknown>): Promise<void> {
+      bridge.storageSet(JSON.stringify(items));
+      const changes: Record<string, { newValue?: unknown }> = {};
+      for (const [k, v] of Object.entries(items)) changes[k] = { newValue: v };
+      for (const fn of storageListeners) {
+        try {
+          fn(changes, 'local');
+        } catch {
+          /* 忽略 */
+        }
+      }
+    },
+    async remove(keys: string | string[]): Promise<void> {
+      const list = Array.isArray(keys) ? keys : [keys];
+      bridge.storageRemove(JSON.stringify(list));
+    },
+  };
+
+  // 3. 运行时消息与 Port 通道
+  const msgListeners: MsgListener[] = [];
+  const portConnectListeners: PortListener[] = [];
+  const pendingReplies = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+
+  const ports = new Map<
+    string,
+    {
+      port: FakePort;
+      msgCbs: ((msg: unknown) => void)[];
+      dcCbs: (() => void)[];
+    }
+  >();
+
+  function makePort(portId: string, name: string, sourceUrl = ''): FakePort {
+    const msgCbs: ((msg: unknown) => void)[] = [];
+    const dcCbs: (() => void)[] = [];
+    const port: FakePort = {
+      name,
+      sender: { tab: { id: 1, url: sourceUrl || window.location.href } },
+      onMessage: { addListener: (fn) => msgCbs.push(fn) },
+      onDisconnect: { addListener: (fn) => dcCbs.push(fn) },
+      postMessage: (msg) => {
+        bridge.portPost(portId, role, JSON.stringify(msg));
+      },
+      disconnect: () => {
+        if (!ports.has(portId)) return;
+        ports.delete(portId);
+        bridge.portClose(portId, role);
+        for (const fn of dcCbs) {
+          try {
+            fn();
+          } catch {
+            /* 忽略 */
+          }
+        }
+      },
+    };
+    ports.set(portId, { port, msgCbs, dcCbs });
+    return port;
+  }
+
+  cb.onMessage = (envelopeJson) => {
+    let env: { reqId?: string; tabId?: string; msg?: unknown; res?: unknown };
+    try {
+      env = JSON.parse(envelopeJson) as { reqId?: string; tabId?: string; msg?: unknown; res?: unknown };
+    } catch {
+      return;
+    }
+    // 透传管道：带 res 且不带 msg 的包就是对端发回来的响应，直接交由 onReply 处理
+    if ('res' in env && !('msg' in env) && env.reqId) {
+      cb.onReply?.(env.reqId, envelopeJson);
+      return;
+    }
+    const { reqId, tabId, msg } = env;
+    const reply = (res: unknown): void => {
+      if (!reqId) return;
+      const payload = JSON.stringify({ reqId, res });
+      if (role === 'engine') {
+        bridge.sendToClient(tabId ?? 'main', payload);
+      } else {
+        bridge.sendToEngine(payload);
+      }
+    };
+    const sender = { tab: { id: tabId === 'options' ? 2 : 1, url: window.location.href } };
+    for (const fn of msgListeners) {
+      try {
+        fn(msg, sender, reply);
+      } catch (err) {
+        if (reqId) reply({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+  };
+
+  cb.onReply = (reqId, payloadJson) => {
+    const p = pendingReplies.get(reqId);
+    if (!p) return;
+    pendingReplies.delete(reqId);
+    try {
+      const parsed = JSON.parse(payloadJson) as { res?: unknown };
+      p.resolve(parsed.res);
+    } catch (err) {
+      p.reject(err instanceof Error ? err : new Error(String(err)));
+    }
+  };
+
+  cb.onPortOpen = (portId, name) => {
+    const port = makePort(portId, name);
+    for (const fn of portConnectListeners) {
+      try {
+        fn(port);
+      } catch {
+        /* 忽略 */
+      }
+    }
+  };
+
+  cb.onPortMessage = (portId, msgJson) => {
+    const entry = ports.get(portId);
+    if (!entry) return;
+    try {
+      const msg = JSON.parse(msgJson) as unknown;
+      for (const fn of entry.msgCbs) fn(msg);
+    } catch {
+      /* 忽略 */
+    }
+  };
+
+  cb.onPortDisconnect = (portId) => {
+    const entry = ports.get(portId);
+    if (!entry) return;
+    ports.delete(portId);
+    for (const fn of entry.dcCbs) {
+      try {
+        fn();
+      } catch {
+        /* 忽略 */
+      }
+    }
+  };
+
+  const version = (() => {
+    try {
+      return bridge.getAppVersion() || '3.8.0';
+    } catch {
+      return '3.8.0';
+    }
+  })();
+
+  const fakeChrome = {
+    runtime: {
+      lastError: null as { message: string } | null,
+      getManifest: () => ({ version, name: '豆瓣小组 AI' }),
+      getURL: (path: string) => `https://appassets.androidplatform.net/web/${path.replace(/^\/+/, '')}`,
+      openOptionsPage: async () => {
+        bridge.openOptions('');
+      },
+      sendMessage: (msg: unknown) => {
+        const reqId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const source = window.location.pathname.endsWith('/options.html') ? 'options' : 'main';
+        return new Promise((resolve, reject) => {
+          const timer = window.setTimeout(() => {
+            if (pendingReplies.delete(reqId)) reject(new Error('内部通信超时'));
+          }, 60_000);
+          pendingReplies.set(reqId, {
+            resolve: (v) => {
+              window.clearTimeout(timer);
+              resolve(v);
+            },
+            reject: (e) => {
+              window.clearTimeout(timer);
+              reject(e);
+            },
+          });
+          bridge.sendToEngine(JSON.stringify({ reqId, tabId: source, msg }));
+        });
+      },
+      connect: (connectInfo?: { name?: string }) => {
+        const portId = `port_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const name = connectInfo?.name ?? '';
+        const source = window.location.pathname.endsWith('/options.html') ? 'options' : 'main';
+        const port = makePort(portId, name);
+        bridge.portOpen(portId, name, source);
+        return port;
+      },
+      onMessage: { addListener: (fn: MsgListener) => msgListeners.push(fn) },
+      onConnect: { addListener: (fn: PortListener) => portConnectListeners.push(fn) },
+      onInstalled: { addListener: () => {} },
+      onStartup: { addListener: () => {} },
+    },
+    storage: {
+      local: storageLocal,
+      onChanged: { addListener: (fn: (c: Record<string, { newValue?: unknown }>, a: string) => void) => storageListeners.push(fn) },
+    },
+    tabs: {
+      query: async () => [{ id: 1, url: window.location.href }],
+      create: async (opts: { url?: string }) => {
+        const u = opts.url ?? '';
+        const hashIdx = u.indexOf('#');
+        const hash = hashIdx >= 0 ? u.slice(hashIdx + 1) : '';
+        if (u.includes('options.html')) bridge.openOptions(hash);
+        return { id: 2, url: u };
+      },
+      sendMessage: (tabId: number, msg: unknown) => {
+        const reqId = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        return new Promise((resolve, reject) => {
+          const timer = window.setTimeout(() => {
+            if (pendingReplies.delete(reqId)) reject(new Error('页面无响应'));
+          }, 35_000);
+          pendingReplies.set(reqId, {
+            resolve: (v) => {
+              window.clearTimeout(timer);
+              resolve(v);
+            },
+            reject: (e) => {
+              window.clearTimeout(timer);
+              reject(e);
+            },
+          });
+          bridge.sendToClient(tabId === 2 ? 'options' : 'main', JSON.stringify({ reqId, msg }));
+        });
+      },
+    },
+    permissions: {
+      contains: async () => true,
+      request: async () => true,
+    },
+    downloads: {
+      download: async (opts: { url?: string; filename?: string }) => {
+        const url = opts.url ?? '';
+        const filename = opts.filename ?? 'backup.json';
+        if (url.startsWith('data:')) {
+          const comma = url.indexOf(',');
+          if (comma > 0) {
+            const meta = url.slice(5, comma);
+            const raw = url.slice(comma + 1);
+            const mime = meta.split(';')[0] || 'application/octet-stream';
+            const b64 = meta.includes(';base64')
+              ? raw
+              : bytesToBase64(new TextEncoder().encode(decodeURIComponent(raw)));
+            bridge.saveDownload(filename, mime, b64);
+          }
+        }
+        return 1;
+      },
+    },
+    notifications: {
+      create: async (opts: { title?: string; message?: string }) => {
+        bridge.notify(opts.title ?? '豆瓣小组 AI', opts.message ?? '');
+        return '1';
+      },
+    },
+    contextMenus: {
+      removeAll: (cb?: () => void) => cb?.(),
+      create: () => {},
+      onClicked: { addListener: () => {} },
+    },
+    commands: {
+      onCommand: { addListener: () => {} },
+    },
+    action: {
+      setBadgeText: async () => {},
+      setBadgeBackgroundColor: async () => {},
+    },
+    i18n: {
+      getMessage: (s: string) => s,
+    },
+  };
+
+  (globalThis as unknown as { chrome: unknown }).chrome = fakeChrome;
+}

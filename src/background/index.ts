@@ -1975,4 +1975,4 @@ batch.subscribe((snap) => {
 
 const lexiconPrune = prunePhantomSeedLexicons();
 
-export { analyzeTopic, startTask };
+export { analyzeTopic, startTask, tasks, batch };

@@ -3,7 +3,9 @@ import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { watch as fsWatch } from 'node:fs';
 
 const watchMode = process.argv.includes('--watch');
+const appMode = process.argv.includes('--app');
 const outdirs = ['dist', '.'];
+const appOutdir = 'android/app/src/main/assets/web';
 
 const common = {
   bundle: true,
@@ -62,7 +64,43 @@ async function buildTarget(outdir) {
   copyStatic(outdir);
 }
 
+async function buildApp() {
+  rmSync(appOutdir, { recursive: true, force: true });
+  mkdirSync(appOutdir, { recursive: true });
+  await build({
+    ...common,
+    entryPoints: [
+      { in: 'src/app/client.ts', out: 'content-app' },
+      { in: 'src/app/engine.ts', out: 'app-engine' },
+      { in: 'src/app/options.ts', out: 'options-app' },
+    ],
+    outdir: appOutdir,
+    format: 'iife',
+    splitting: false,
+    loader: { '.css': 'text' },
+  });
+  const optionsHtml = readFileSync('src/pages/options.html', 'utf8').replace(
+    '<script type="module" src="options.js"></script>',
+    '<script src="options-app.js"></script>',
+  );
+  writeFileSync(`${appOutdir}/options.html`, optionsHtml);
+  writeFileSync(
+    `${appOutdir}/app-engine.html`,
+    '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Engine</title></head><body><script src="app-engine.js"></script></body></html>\n',
+  );
+  try {
+    cpSync('icons', `${appOutdir}/icons`, { recursive: true });
+  } catch {
+    /* icons 可选 */
+  }
+  console.log(`[build:app] Android WebView 资源就绪 -> ${appOutdir}`);
+}
+
 async function run() {
+  if (appMode) {
+    await buildApp();
+    return;
+  }
   rmSync('dist', { recursive: true, force: true });
   for (const outdir of outdirs) await buildTarget(outdir);
   console.log('[build] 根目录与 dist 就绪');
@@ -70,7 +108,7 @@ async function run() {
 
 await run();
 
-if (watchMode) {
+if (watchMode && !appMode) {
   const contexts = await Promise.all(outdirs.map(async (outdir) => [
     await context({ ...contentOpts, outdir }),
     await context({ ...moduleOpts, outdir }),

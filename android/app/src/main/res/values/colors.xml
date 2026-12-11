@@ -1,0 +1,11 @@
+<resources>
+    <color name="douban_green">#00B51D</color>
+    <color name="douban_green_dark">#008F17</color>
+    <color name="bg_surface">#FFFFFF</color>
+    <color name="bg_bar">#F7F9F7</color>
+    <color name="text_primary">#1F2328</color>
+    <color name="text_muted">#6B7770</color>
+    <color name="line_border">#DFE8DF</color>
+    <color name="temp_pill_bg">#FFF4E5</color>
+    <color name="temp_pill_fg">#9A5B00</color>
+</resources>

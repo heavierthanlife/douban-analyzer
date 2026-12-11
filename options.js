@@ -1934,6 +1934,12 @@ function openScopeTour(scope) {
   });
 }
 async function maybeAutoOpenTutorial() {
+  window.addEventListener("hashchange", () => {
+    if (location.hash === "#tutorial") {
+      history.replaceState(null, "", location.pathname + location.search);
+      openScopeTour("options");
+    }
+  });
   if (location.hash !== "#tutorial" && await hasSeenTour("options")) return;
   openScopeTour("options");
 }

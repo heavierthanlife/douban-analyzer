@@ -711,6 +711,12 @@ function openScopeTour(scope: TourScope): void {
 
 /** 第一次打开设置页自动弹设置页那套；之后靠「教程」卡片回放 */
 async function maybeAutoOpenTutorial(): Promise<void> {
+  window.addEventListener('hashchange', () => {
+    if (location.hash === '#tutorial') {
+      history.replaceState(null, '', location.pathname + location.search);
+      openScopeTour('options');
+    }
+  });
   if (location.hash !== '#tutorial' && (await hasSeenTour('options'))) return;
   openScopeTour('options');
 }
