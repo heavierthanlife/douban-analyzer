@@ -328,12 +328,12 @@ class BridgeHost(
         mainHandler.post { onOpenOptions(hash) }
     }
 
-    fun setDarkMode(dark: Boolean) {
+    fun applyDarkModeFromJs(dark: Boolean) {
         isDarkMode = dark
         mainHandler.post { onDarkModeChanged(dark) }
     }
 
-    fun setNativeUiMode(on: Boolean) {
+    fun applyNativeUiModeFromJs(on: Boolean) {
         isNativeUiMode = on
         mainHandler.post { onNativeUiChanged(on) }
     }
@@ -410,11 +410,11 @@ class JsBridgeEndpoint(
     fun getNativeUiMode(): Boolean = host.isNativeUiMode
 
     @JavascriptInterface
-    fun setNativeUiMode(on: Boolean) = host.setNativeUiMode(on)
+    fun setNativeUiMode(on: Boolean) = host.applyNativeUiModeFromJs(on)
 
     @JavascriptInterface
     fun getDarkMode(): Boolean = host.isDarkMode
 
     @JavascriptInterface
-    fun setDarkMode(dark: Boolean) = host.setDarkMode(dark)
+    fun setDarkMode(dark: Boolean) = host.applyDarkModeFromJs(dark)
 }
