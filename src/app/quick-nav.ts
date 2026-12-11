@@ -240,6 +240,9 @@ const NAV_CSS = `
 
 export function mountQuickNav(doc: Document = document): void {
   if (!shouldShowQuickNav(window.location.href)) return;
+  // 准原生界面自带页码胶囊与上下翻页；再挂一份原网页胶囊会被误点成「跳页 → 新页面」，
+  // 返回键就会变成「回退到楼的上一页」而不是回小组。
+  if (doc.getElementById('da-native-root')) return;
   if (doc.getElementById(QUICK_NAV_HOST_ID)) return;
 
   const host = doc.createElement('div');

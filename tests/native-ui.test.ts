@@ -168,10 +168,20 @@ describe('准原生视图交互：过滤、倒序、融合 AI 入口、切回原
     expect(opComments).toHaveLength(1);
     expect(opComments[0]?.textContent).toContain('#2');
 
-    // 点「高赞」：按赞数降序（9 在前，3 在后）
-    shadow.querySelector<HTMLElement>('[data-act="f-hot"]')?.click();
-    const hotFloors = [...shadow.querySelectorAll('.nu-floor-num')].map((e) => e.textContent);
-    expect(hotFloors).toEqual(['#2', '#1']);
+    // 点「高赞前 5」：只在抽屉里看排名，楼层本身的顺序必须保持不变
+    const before = [...shadow.querySelectorAll('.nu-floor-num')].map((e) => e.textContent);
+    shadow.querySelector<HTMLElement>('[data-act="hot-top5"]')?.click();
+    const sheet = shadow.querySelector('.nu-sheet');
+    expect(sheet).toBeTruthy();
+    const ranks = [...(sheet?.querySelectorAll('.nu-hot-title') ?? [])].map((e) => e.textContent ?? '');
+    expect(ranks[0]).toContain('#2');
+    expect(ranks[0]).toContain('9');
+    expect(ranks[1]).toContain('#1');
+    // 主列表没有被替换
+    const after = [...shadow.querySelectorAll('.nu-floor-num')].map((e) => e.textContent);
+    expect(after).toEqual(before);
+    (sheet?.querySelector('[data-sheet="close"]') as HTMLElement | null)?.click();
+    expect(shadow.querySelector('.nu-sheet')).toBeNull();
 
     // 点「AI 总结」直接唤起分析面板
     shadow.querySelector<HTMLElement>('[data-act="ai"]')?.click();

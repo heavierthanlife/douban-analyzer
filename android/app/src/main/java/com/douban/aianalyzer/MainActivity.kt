@@ -594,6 +594,14 @@ class MainActivity : AppCompatActivity() {
         return norm(a) == norm(b)
     }
 
+    /** 两个地址是不是同一栋楼（只看 /group/topic/<id>，分页参数不算另一页） */
+    private fun sameThread(a: String, b: String): Boolean {
+        val re = Regex("/group/topic/(\\d+)")
+        val ida = re.find(a)?.groupValues?.getOrNull(1) ?: return false
+        val idb = re.find(b)?.groupValues?.getOrNull(1) ?: return false
+        return ida == idb
+    }
+
     private fun closeDetailPage() {
         if (swipeDetail.visibility != View.VISIBLE) return
         bridgeHost.setOverlayOpen("detail", false)
@@ -920,7 +928,8 @@ class MainActivity : AppCompatActivity() {
             return true
         }
         if (swipeDetail.visibility == View.VISIBLE) {
-            if (detailWebView.canGoBack()) {
+            // 只要还停在同一栋楼的任何一页，返回一律整层退出（绝不退到本楼的另一个分页）
+            if (detailWebView.canGoBack() && !sameThread(detailWebView.url ?: "", detailEntryUrl)) {
                 detailWebView.goBack()
             } else {
                 closeDetailPage()
