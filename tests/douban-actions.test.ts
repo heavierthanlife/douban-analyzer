@@ -26,6 +26,8 @@ function fakeRexxar(init: { collected?: boolean; reactions?: number; voted?: num
   const state = {
     collected: init.collected ?? false,
     reactions: init.reactions ?? 0,
+    /** 我自己有没有赞过：与总赞数是两回事 */
+    reacted: false,
     voted: init.voted ?? 0,
     acceptPost: init.acceptPost ?? true,
   };
@@ -39,7 +41,7 @@ function fakeRexxar(init: { collected?: boolean; reactions?: number; voted?: num
     if (method === 'GET') {
       if (/\/group\/topic\/\d+$/.test(url)) {
         return new Response(
-          JSON.stringify({ is_collected: state.collected, reactions_count: state.reactions, reaction_type: state.reactions > 0 ? 1 : 0 }),
+          JSON.stringify({ is_collected: state.collected, reactions_count: state.reactions, reaction_type: state.reacted ? 1 : 0 }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       }
@@ -56,8 +58,13 @@ function fakeRexxar(init: { collected?: boolean; reactions?: number; voted?: num
 
     if (/\/collect$/.test(url)) state.collected = true;
     else if (/\/uncollect$/.test(url)) state.collected = false;
-    else if (/\/react$/.test(url)) state.reactions += 1;
-    else if (/\/unreact$/.test(url)) state.reactions = Math.max(0, state.reactions - 1);
+    else if (/\/react$/.test(url)) {
+      state.reactions += state.reacted ? 0 : 1;
+      state.reacted = true;
+    } else if (/\/unreact$/.test(url)) {
+      state.reactions = Math.max(0, state.reactions - (state.reacted ? 1 : 0));
+      state.reacted = false;
+    }
     else if (/\/vote$/.test(url)) state.voted += 1;
     else if (/\/unvote$/.test(url)) state.voted = Math.max(0, state.voted - 1);
     else return new Response(JSON.stringify({ code: 404, msg: 'traversal_error' }), { status: 404 });

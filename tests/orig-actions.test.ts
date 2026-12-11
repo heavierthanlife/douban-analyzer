@@ -177,6 +177,8 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
   interface FakeState {
     collected: boolean;
     reactions: number;
+    /** 我有没有赞过（与总赞数分开） */
+    reacted: boolean;
     voted: number;
   }
   const calls: string[] = [];
@@ -190,7 +192,7 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
         calls.push(`GET ${url}`);
         if (/\/group\/topic\/\d+$/.test(url)) {
           return new Response(
-            JSON.stringify({ is_collected: state.collected, reactions_count: state.reactions, reaction_type: state.reactions > 0 ? 1 : 0 }),
+            JSON.stringify({ is_collected: state.collected, reactions_count: state.reactions, reaction_type: state.reacted ? 1 : 0 }),
             { status: 200, headers: { 'Content-Type': 'application/json' } },
           );
         }
@@ -205,8 +207,13 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
       calls.push(`POST ${url}`);
       if (/\/collect$/.test(url)) state.collected = true;
       else if (/\/uncollect$/.test(url)) state.collected = false;
-      else if (/\/react$/.test(url)) state.reactions += 1;
-      else if (/\/unreact$/.test(url)) state.reactions = Math.max(0, state.reactions - 1);
+      else if (/\/react$/.test(url)) {
+        state.reactions += state.reacted ? 0 : 1;
+        state.reacted = true;
+      } else if (/\/unreact$/.test(url)) {
+        state.reactions = Math.max(0, state.reactions - (state.reacted ? 1 : 0));
+        state.reacted = false;
+      }
       else if (/\/vote$/.test(url)) state.voted += 1;
       else if (/\/unvote$/.test(url)) state.voted = Math.max(0, state.voted - 1);
       return new Response(JSON.stringify({ r: 0 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -226,7 +233,7 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
   const settle = (ms = 40) => new Promise((r) => setTimeout(r, ms));
 
   it('楼层赞：走 /comment/<cid>/vote，赞数回读后更新', async () => {
-    const state = { collected: false, reactions: 0, voted: 3 };
+    const state = { collected: false, reactions: 0, reacted: false, voted: 3 };
     mockRexxar(state);
     const shadow = boot();
 
@@ -247,18 +254,18 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
   });
 
   it('收藏：走 /collect，且能再点一次取消（走 /uncollect）', async () => {
-    const state = { collected: false, reactions: 0, voted: 0 };
+    const state = { collected: false, reactions: 0, reacted: false, voted: 0 };
     mockRexxar(state);
     const shadow = boot();
 
     shadow.querySelector<HTMLElement>('[data-act="fav-post"]')!.click();
-    await settle();
+    await settle(1600);
     expect(calls.some((c) => c.endsWith('/group/topic/999/collect'))).toBe(true);
     expect(state.collected).toBe(true);
     expect(shadow.querySelector('[data-act="fav-post"]')?.textContent).toContain('已藏');
 
     shadow.querySelector<HTMLElement>('[data-act="fav-post"]')!.click();
-    await settle();
+    await settle(1600);
     expect(calls.some((c) => c.endsWith('/group/topic/999/uncollect'))).toBe(true);
     expect(state.collected).toBe(false);
     expect(shadow.querySelector('[data-act="fav-post"]')?.textContent).toContain('收藏');
@@ -266,12 +273,13 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
   });
 
   it('赞楼：走 /react，赞数取回读值而不是本地瞎加', async () => {
-    const state = { collected: false, reactions: 18, voted: 0 };
+    const state = { collected: false, reactions: 18, reacted: false, voted: 0 };
     mockRexxar(state);
     const shadow = boot();
 
     shadow.querySelector<HTMLElement>('[data-act="like-post"]')!.click();
-    await settle();
+    // 先点原页面、等 450ms 校验，再退到接口探测
+    await settle(900);
     expect(calls.some((c) => c.endsWith('/group/topic/999/react'))).toBe(true);
     expect(shadow.querySelector('[data-act="like-post"]')?.textContent).toContain('19');
   });
