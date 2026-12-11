@@ -104,9 +104,17 @@ export function parsePaginator(doc: Document = document, currentHref: string = w
   };
 }
 
-function shouldShowQuickNav(href: string): boolean {
-  // 登录页、设置页不需要跳楼/翻页胶囊
-  return /douban\.com\/(?:group|doumail|search)/i.test(href);
+export function shouldShowQuickNav(href: string): boolean {
+  // 仅在具体小组、帖子楼内与搜索页显示跳楼/翻页胶囊；私信（豆邮）、设置与我的小组目录不需要
+  try {
+    const u = new URL(href);
+    if (!/douban\.com$/i.test(u.hostname)) return false;
+    const p = u.pathname;
+    if (/^\/group\/(?:mine\/?|people\/[^/]+(?:\/joins)?\/?)?$/i.test(p)) return false;
+    return /^\/(?:group\/.+|search\/?)/i.test(p);
+  } catch {
+    return false;
+  }
 }
 
 const NAV_CSS = `
