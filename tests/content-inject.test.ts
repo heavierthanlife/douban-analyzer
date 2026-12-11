@@ -3,7 +3,7 @@ import { JSDOM } from 'jsdom';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import { GROUP_TOUR, TOPIC_TOUR } from '../src/shared/tutorial-steps.js';
-import { currentGroupId, matchGroupSlug } from '../src/ui/panel/group-scan.js';
+import { currentGroupId, findGroupFromTopicDom, matchGroupSlug } from '../src/ui/panel/group-scan.js';
 
 /**
  * 面板必须真的挂在页面上，而且是**带样式**地挂上去。
@@ -2815,6 +2815,19 @@ describe('个性域名（非数字 ID）豆瓣小组支持', () => {
       html: '<div id="content"><h1>哇组</h1><a href="/group/112233/join">加入</a></div>',
     });
     expect(h.shadow.querySelector('.da-btn')?.textContent).toContain('批量分析');
+  });
+
+  it('帖子页导航条含 /group/ 时，findGroupFromTopicDom 不被误导，能精确找到所属小组', () => {
+    const dom = new JSDOM(
+      `<html><body>
+        <nav><a href="https://www.douban.com/group/">豆瓣小组</a><a href="/group/mine">我的小组</a></nav>
+        <div class="aside"><div class="group-item"><div class="title"><a href="https://www.douban.com/group/728481/">我离不开音综</a></div></div></div>
+      </body></html>`,
+    );
+    expect(findGroupFromTopicDom(dom.window.document)).toEqual({
+      groupId: '728481',
+      groupName: '我离不开音综',
+    });
   });
 });
 

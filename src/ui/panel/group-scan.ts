@@ -216,3 +216,47 @@ export function currentGroupName(): string {
   return document.title.replace(/\s*\(豆瓣\)\s*$/, '').replace(/小组.*$/, '').trim() || '当前小组';
 }
 
+/**
+ * 在帖子详情页 DOM 里查找所属小组（供 topic:group 兜底，免得被导航栏第一个 /group/ 误导）。
+ *
+ * 优先级：
+ *  1. 帖子侧边栏/小组名片区里的数字 ID 小组链接（如 /group/728481/）
+ *  2. 页面头部的 mobile-agent / alternate 链接里的数字 ID
+ *  3. 遍历全页所有 a[href*="/group/"]，用 matchGroupSlug 过滤掉 /group/、/group/mine 等非具体组链接
+ */
+export function findGroupFromTopicDom(
+  doc: Document = document,
+): { groupId: string; groupName: string } | null {
+  const prioritySelectors = [
+    '.aside .group-item .title a[href*="/group/"]',
+    '#group-info a[href*="/group/"]',
+    '.group-info a[href*="/group/"]',
+    '.aside a[href*="/group/"]',
+    '.crumb a[href*="/group/"]',
+    'a[href*="/group/"]',
+  ];
+
+  let fallbackSlug: { groupId: string; groupName: string } | null = null;
+  const seen = new Set<Element>();
+
+  for (const sel of prioritySelectors) {
+    for (const a of Array.from(doc.querySelectorAll<HTMLAnchorElement>(sel))) {
+      if (seen.has(a)) continue;
+      seen.add(a);
+      if (a.closest('#douban-ai-analyzer-host')) continue;
+      const rawHref = a.getAttribute('href') ?? a.href ?? '';
+      const slug = matchGroupSlug(rawHref);
+      if (!slug) continue;
+      const text = (a.textContent ?? '').replace(/^(?:来自：?|小组：?)/, '').trim();
+      if (/^\d+$/.test(slug)) {
+        return { groupId: slug, groupName: text };
+      }
+      if (!fallbackSlug) {
+        fallbackSlug = { groupId: slug, groupName: text };
+      }
+    }
+  }
+
+  return fallbackSlug;
+}
+

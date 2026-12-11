@@ -5,7 +5,13 @@ import { openHistoryPanel } from './history-panel.js';
 import { hasSeenTour, markTourSeen, openTour } from '../../shared/tutorial.js';
 import { tourFor, type TourScope } from '../../shared/tutorial-steps.js';
 import { createBatchPanel, type BatchPanelHandle } from './batch-panel.js';
-import { currentGroupId, currentGroupName, extractTopicPostDate, normalizePostDate } from './group-scan.js';
+import {
+  currentGroupId,
+  currentGroupName,
+  extractTopicPostDate,
+  findGroupFromTopicDom,
+  normalizePostDate,
+} from './group-scan.js';
 import type { BatchSnapshot } from '../../background/batch.js';
 import type { TaskSnapshot } from '../../background/tasks.js';
 import {
@@ -792,10 +798,9 @@ export function mountPanel(opts: MountOptions): PanelHandle {
         } catch {
           /* 落到 DOM 兜底 */
         }
-        const href = document.querySelector('a[href*="/group/"]')?.getAttribute('href') ?? '';
-        const m = href.match(/\/group\/(\d+)/);
-        if (!m?.[1]) throw new Error('拿不到小组信息（页面里也没找到小组链接）');
-        return { groupId: m[1], groupName: opts.title };
+        const domGroup = findGroupFromTopicDom(document);
+        if (!domGroup?.groupId) throw new Error('拿不到小组信息（页面里也没找到小组链接）');
+        return { groupId: domGroup.groupId, groupName: domGroup.groupName || opts.title };
       },
     });
   }
@@ -851,14 +856,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
 
   function groupForLexicon(): { groupId: string; groupName: string } | null {
     if (isGroup && groupId) return { groupId, groupName: currentGroupName() };
-    for (const link of Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href*="/group/"]'))) {
-      const href = link.getAttribute('href') ?? '';
-      const match = href.match(/\/group\/(\d+)(?:\/|$)/);
-      if (match?.[1]) {
-        return { groupId: match[1], groupName: (link.textContent ?? '').trim() };
-      }
-    }
-    return null;
+    return findGroupFromTopicDom(document);
   }
 
   async function refreshLexiconHint(): Promise<void> {
