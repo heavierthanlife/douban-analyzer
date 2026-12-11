@@ -54,6 +54,16 @@
             android:textStyle="bold"
             android:visibility="gone" />
 
+        <ImageButton
+            android:id="@+id/btn_search"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="2dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="搜索小组或帖子"
+            android:src="@drawable/ic_search"
+            app:tint="@color/douban_green_dark" />
+
         <TextView
             android:id="@+id/btn_ua_mode"
             android:layout_width="wrap_content"

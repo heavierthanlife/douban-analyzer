@@ -8,6 +8,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.webkit.CookieManager
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -16,12 +18,15 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -40,6 +45,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnBack: ImageButton
     private lateinit var tvTitle: TextView
     private lateinit var btnBackGroup: TextView
+    private lateinit var btnSearch: ImageButton
     private lateinit var btnUaMode: TextView
     private lateinit var btnRefresh: ImageButton
 
@@ -136,6 +142,7 @@ class MainActivity : AppCompatActivity() {
         btnBack = findViewById(R.id.btn_back)
         tvTitle = findViewById(R.id.tv_title)
         btnBackGroup = findViewById(R.id.btn_back_group)
+        btnSearch = findViewById(R.id.btn_search)
         btnUaMode = findViewById(R.id.btn_ua_mode)
         btnRefresh = findViewById(R.id.btn_refresh)
     }
@@ -318,6 +325,10 @@ class MainActivity : AppCompatActivity() {
             mainWebView.loadUrl(DoubanRouter.groupHome(isDesktopMode))
         }
 
+        btnSearch.setOnClickListener {
+            showSearchDialog()
+        }
+
         btnUaMode.setOnClickListener {
             isDesktopMode = !isDesktopMode
             uiPrefs.edit().putBoolean("desktop_mode", isDesktopMode).apply()
@@ -377,6 +388,7 @@ class MainActivity : AppCompatActivity() {
     private fun showWebTab() {
         optionsWebView.visibility = View.GONE
         swipeRefresh.visibility = View.VISIBLE
+        btnSearch.visibility = View.VISIBLE
         btnUaMode.visibility = View.VISIBLE
         updateTopBarForUrl(mainWebView.url ?: "", mainWebView.title)
     }
@@ -384,6 +396,7 @@ class MainActivity : AppCompatActivity() {
     private fun showOptionsTab(hash: String) {
         swipeRefresh.visibility = View.GONE
         optionsWebView.visibility = View.VISIBLE
+        btnSearch.visibility = View.GONE
         btnUaMode.visibility = View.GONE
         btnBackGroup.visibility = View.GONE
         btnBack.alpha = 1f
@@ -391,6 +404,57 @@ class MainActivity : AppCompatActivity() {
         if (hash.isNotBlank()) {
             optionsWebView.evaluateJavascript("window.location.hash='#$hash';", null)
         }
+    }
+
+    private fun showSearchDialog() {
+        val density = resources.displayMetrics.density
+        val padH = (20 * density).toInt()
+        val padV = (12 * density).toInt()
+
+        val input = EditText(this).apply {
+            hint = "输入小组名或讨论关键词"
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+        }
+        val box = FrameLayout(this).apply {
+            setPadding(padH, padV, padH, 0)
+            addView(input)
+        }
+
+        fun go(searchTopics: Boolean, dialog: AlertDialog) {
+            val q = input.text?.toString()?.trim().orEmpty()
+            if (q.isEmpty()) {
+                Toast.makeText(this, "请先输入关键词", Toast.LENGTH_SHORT).show()
+                return
+            }
+            dialog.dismiss()
+            showWebTab()
+            mainWebView.loadUrl(DoubanRouter.groupSearchUrl(q, searchTopics, isDesktopMode))
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("搜索豆瓣小组")
+            .setView(box)
+            .setPositiveButton("搜小组", null)
+            .setNeutralButton("搜帖子", null)
+            .setNegativeButton("取消", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { go(false, dialog) }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { go(true, dialog) }
+            input.requestFocus()
+        }
+        input.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                go(false, dialog)
+                true
+            } else {
+                false
+            }
+        }
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        dialog.show()
     }
 
     private fun applyUserAgent() {

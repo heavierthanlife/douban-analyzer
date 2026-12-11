@@ -3,6 +3,7 @@ import { JSDOM } from 'jsdom';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import { GROUP_TOUR, TOPIC_TOUR } from '../src/shared/tutorial-steps.js';
+import { currentGroupId, matchGroupSlug } from '../src/ui/panel/group-scan.js';
 
 /**
  * 面板必须真的挂在页面上，而且是**带样式**地挂上去。
@@ -2783,3 +2784,37 @@ describe('分页面教程：各自在各自的页面出现一次', () => {
     expect(h.shadow.querySelector('.tour-root')).toBeTruthy();
   });
 });
+
+describe('个性域名（非数字 ID）豆瓣小组支持', () => {
+  it('matchGroupSlug 识别字母小组并排除保留路由', () => {
+    expect(matchGroupSlug('https://m.douban.com/group/blabla/')).toBe('blabla');
+    expect(matchGroupSlug('https://www.douban.com/group/kaopulove/discussion?start=25')).toBe('kaopulove');
+    expect(matchGroupSlug('https://www.douban.com/group/728481/')).toBe('728481');
+    expect(matchGroupSlug('https://www.douban.com/group/mine')).toBe('');
+    expect(matchGroupSlug('https://www.douban.com/group/search?q=x')).toBe('');
+    expect(matchGroupSlug('https://www.douban.com/group/topic/123456/')).toBe('');
+  });
+
+  it('currentGroupId 优先从 DOM 提取真实数字 ID，没有则退回 slug', () => {
+    const domWithMeta = new JSDOM(
+      '<html><head><meta name="mobile-agent" content="format=html5; url=https://m.douban.com/group/668899/"></head><body></body></html>',
+    );
+    expect(currentGroupId(domWithMeta.window.document, '/group/blabla/')).toBe('668899');
+
+    const domWithLink = new JSDOM(
+      '<html><body><a href="/group/554433/join">申请加入</a></body></html>',
+    );
+    expect(currentGroupId(domWithLink.window.document, '/group/blabla/')).toBe('554433');
+
+    const domPlain = new JSDOM('<html><body><h1>某个性域名小组</h1></body></html>');
+    expect(currentGroupId(domPlain.window.document, '/group/blabla/')).toBe('blabla');
+  });
+
+  it('个性域名小组页面也能正常挂载「🎵 批量分析」面板', () => {
+    const h = boot('https://m.douban.com/group/blabla/', undefined, {
+      html: '<div id="content"><h1>哇组</h1><a href="/group/112233/join">加入</a></div>',
+    });
+    expect(h.shadow.querySelector('.da-btn')?.textContent).toContain('批量分析');
+  });
+});
+

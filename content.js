@@ -4246,9 +4246,53 @@
     }
     return "";
   }
-  function currentGroupId() {
-    const m = window.location.pathname.match(/^\/group\/(\d+)/);
-    return m?.[1] ?? "";
+  var RESERVED_GROUP_PATHS = /* @__PURE__ */ new Set([
+    "topic",
+    "search",
+    "mine",
+    "explore",
+    "people",
+    "all",
+    "new_topic",
+    "invitation",
+    "join",
+    "about",
+    "manage",
+    "rec",
+    "rss"
+  ]);
+  function matchGroupSlug(urlOrPath) {
+    let pathname = urlOrPath;
+    try {
+      if (/^https?:\/\//i.test(urlOrPath)) pathname = new URL(urlOrPath).pathname;
+    } catch {
+    }
+    const m = pathname.match(/^\/group\/([a-zA-Z0-9_-]+)(?:\/(?:discussion)?)?(?:\/|$)/);
+    const slug = m?.[1] ?? "";
+    if (!slug || RESERVED_GROUP_PATHS.has(slug.toLowerCase())) return "";
+    return slug;
+  }
+  function currentGroupId(doc = document, pathname = window.location.pathname) {
+    const numeric = pathname.match(/^\/group\/(\d+)/);
+    if (numeric?.[1]) return numeric[1];
+    const slug = matchGroupSlug(pathname);
+    if (!slug) return "";
+    const mobileAgent = doc.querySelector('meta[name="mobile-agent"]')?.getAttribute("content") ?? "";
+    const ma = mobileAgent.match(/\/group\/(\d+)/);
+    if (ma?.[1]) return ma[1];
+    const alt = doc.querySelector('link[rel="alternate"]')?.getAttribute("href") ?? "";
+    const altMatch = alt.match(/\/group\/(\d+)/);
+    if (altMatch?.[1]) return altMatch[1];
+    const gidAttr = doc.querySelector("[data-gid], [data-group-id]");
+    const attrVal = gidAttr?.getAttribute("data-gid") ?? gidAttr?.getAttribute("data-group-id") ?? "";
+    if (/^\d+$/.test(attrVal)) return attrVal;
+    const groupLinks = doc.querySelectorAll('a[href*="/group/"]');
+    for (const a of Array.from(groupLinks)) {
+      const href = a.getAttribute("href") ?? "";
+      const gm = href.match(/\/group\/(\d+)(?:\/(?:discussion|join|members|new_topic|search))?(?:\/|$|\?)/);
+      if (gm?.[1]) return gm[1];
+    }
+    return slug;
   }
   function currentGroupName() {
     const el = document.querySelector("#group-info h1") ?? document.querySelector(".group-item .title a") ?? document.querySelector("h1");
@@ -6956,15 +7000,13 @@
 
   // src/content.ts
   var TOPIC_RE = /douban\.com\/group\/topic\/(\d+)/;
-  var GROUP_RE = /douban\.com\/group\/(\d+)/;
   function currentPage() {
     const href = window.location.href;
     const topic = href.match(TOPIC_RE);
     if (topic?.[1]) {
       return { mode: "topic", topicId: topic[1], url: `https://www.douban.com/group/topic/${topic[1]}/` };
     }
-    const group = href.match(GROUP_RE);
-    if (group?.[1]) {
+    if (/douban\.com\/group\//i.test(href) && matchGroupSlug(href)) {
       return { mode: "group", url: href };
     }
     return null;
