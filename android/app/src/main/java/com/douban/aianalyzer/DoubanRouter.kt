@@ -12,7 +12,7 @@ import android.net.Uri
  */
 object DoubanRouter {
 
-    const val GROUP_HOME = "https://www.douban.com/group/"
+    const val GROUP_HOME = "https://www.douban.com/group/mine"
     const val DOUMAIL_HOME = "https://www.douban.com/doumail/"
     const val ACCOUNT_URL = "https://www.douban.com/accounts/"
     const val OPTIONS_URL = "https://appassets.androidplatform.net/web/options.html"

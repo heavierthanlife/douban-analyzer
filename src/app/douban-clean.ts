@@ -70,15 +70,36 @@ body {
 
 /** 紧凑单栏自适应样式：作用于 www.douban.com 与 accounts.douban.com/passport/setting */
 const RESPONSIVE_CSS = `
+:root {
+  --da-c-bg: #f2f3f5;
+  --da-c-card: #ffffff;
+  --da-c-fg: #1f2328;
+  --da-c-muted: #6b7770;
+  --da-c-border: #e3e6ea;
+  --da-c-accent: #008f17;
+  --da-c-soft: rgba(0, 181, 29, 0.1);
+}
+html.da-app-dark {
+  --da-c-bg: #101317;
+  --da-c-card: #1b1f24;
+  --da-c-fg: #e6e8eb;
+  --da-c-muted: #9aa4af;
+  --da-c-border: #2c3138;
+  --da-c-accent: #4ade80;
+  --da-c-soft: rgba(74, 222, 128, 0.14);
+}
 html, body {
   width: 100% !important;
   max-width: 100% !important;
   overflow-x: hidden !important;
   margin: 0 !important;
   padding: 0 0 68px 0 !important;
-  background: #ffffff !important;
+  background: var(--da-c-bg) !important;
+  color: var(--da-c-fg) !important;
+  font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif !important;
   -webkit-text-size-adjust: 100%;
 }
+html.da-app-dark a { color: var(--da-c-accent) !important; }
 
 /* 隐藏占 76px 高的网页大绿导航头（App 顶栏已有搜索与切换，底栏已有小组） */
 #db-nav-group .nav-primary,
@@ -147,16 +168,17 @@ html, body {
 }
 
 #wrapper {
-  padding: 6px 10px 12px !important;
+  padding: 6px 8px 12px !important;
 }
 #content {
   padding: 0 !important;
 }
 #content > h1 {
-  font-size: 18px !important;
-  line-height: 1.4 !important;
-  margin: 4px 0 8px !important;
-  padding: 0 !important;
+  font-size: 16.5px !important;
+  line-height: 1.35 !important;
+  margin: 2px 0 8px !important;
+  padding: 0 2px !important;
+  color: var(--da-c-fg) !important;
   word-break: break-word !important;
 }
 
@@ -396,41 +418,164 @@ input[type="submit"],
   font-size: 14px !important;
 }
 
-/* 豆邮私信 & 豆瓣设置表格 */
-.doumail-list li,
-.doumail-bd,
-table.doumail-list {
-  width: 100% !important;
-  display: block !important;
+/* 豆邮私信 & 豆瓣设置页：按小组微卡片标准统一紧凑排版（#f2f3f5 灰底 + 8px 圆角白卡） */
+#db-nav-sns .nav-primary,
+#db-nav-sns .nav-search,
+#db-nav-sns .nav-logo {
+  display: none !important;
 }
-table.doumail-list tr {
+#db-nav-sns,
+#db-nav-sns .nav-secondary {
+  background: var(--da-c-card) !important;
+  border-bottom: 1px solid var(--da-c-border) !important;
+  padding: 6px 8px !important;
+  margin-bottom: 6px !important;
+}
+#db-nav-sns .nav-items ul,
+.tabs,
+.nav-tabs {
   display: flex !important;
-  flex-wrap: wrap !important;
-  gap: 4px 10px !important;
-  padding: 8px 2px !important;
-  border-bottom: 1px solid #eef0f2 !important;
-}
-table.doumail-list td {
-  width: auto !important;
+  flex-wrap: nowrap !important;
+  overflow-x: auto !important;
+  gap: 6px !important;
+  margin: 0 0 8px !important;
   padding: 0 !important;
-  border: none !important;
+  list-style: none !important;
+  scrollbar-width: none;
+}
+.tabs li,
+.nav-tabs li,
+#db-nav-sns .nav-items li {
+  flex: 0 0 auto !important;
+  margin: 0 !important;
+}
+.tabs a,
+.nav-tabs a,
+#db-nav-sns .nav-items a {
+  display: inline-flex !important;
+  align-items: center !important;
+  padding: 4px 11px !important;
+  border-radius: 14px !important;
+  border: 1px solid var(--da-c-border) !important;
+  background: var(--da-c-card) !important;
+  color: var(--da-c-fg) !important;
+  font-size: 12.5px !important;
+  line-height: 1.3 !important;
+  text-decoration: none !important;
+}
+.tabs li.on a,
+.nav-tabs li.active a {
+  background: var(--da-c-soft) !important;
+  border-color: var(--da-c-accent) !important;
+  color: var(--da-c-accent) !important;
+  font-weight: 600 !important;
 }
 
+.doumail-list,
+table.doumail-list,
+table.doumail-list tbody {
+  width: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 5px !important;
+}
+.doumail-list li,
+table.doumail-list tr,
+.doumail-bd .item,
+.doumail-item {
+  width: 100% !important;
+  box-sizing: border-box !important;
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: flex-start !important;
+  gap: 4px 8px !important;
+  padding: 9px 10px !important;
+  margin: 0 !important;
+  background: var(--da-c-card) !important;
+  color: var(--da-c-fg) !important;
+  border: 1px solid var(--da-c-border) !important;
+  border-radius: 8px !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03) !important;
+}
+table.doumail-list td,
+.doumail-list li .content {
+  width: auto !important;
+  min-width: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  font-size: 13.5px !important;
+  line-height: 1.45 !important;
+}
+table.doumail-list td.title,
+.doumail-list li .title,
+.doumail-list li .content {
+  flex: 1 1 200px !important;
+}
+.doumail-list .sender,
+.doumail-list .time,
+.doumail-bd .date {
+  font-size: 11.5px !important;
+  color: var(--da-c-muted) !important;
+}
+
+.doumail-bd,
+.account-wrap,
+.settings-wrap,
+.passport-setting,
+.account-form,
+#content .infobox {
+  background: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+}
 table.infobox,
 .account-form table,
 #content table {
   width: 100% !important;
+  border-collapse: separate !important;
+  border-spacing: 0 6px !important;
 }
-#content form table tr {
+#content form table tr,
+table.infobox tr,
+.passport-setting .item,
+.setting-item {
   display: flex !important;
   flex-direction: column !important;
-  padding: 6px 0 !important;
+  gap: 4px !important;
+  padding: 9px 11px !important;
+  margin-bottom: 6px !important;
+  background: var(--da-c-card) !important;
+  color: var(--da-c-fg) !important;
+  border: 1px solid var(--da-c-border) !important;
+  border-radius: 8px !important;
+  box-sizing: border-box !important;
 }
 #content form table td,
 #content form table th {
   width: 100% !important;
   text-align: left !important;
-  padding: 2px 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  font-size: 13.5px !important;
+  line-height: 1.45 !important;
+  color: var(--da-c-fg) !important;
+}
+#content form table th,
+.account-form .label {
+  font-size: 12px !important;
+  color: var(--da-c-muted) !important;
+  font-weight: 600 !important;
+}
+#content input[type="text"],
+#content input[type="password"],
+#content input[type="email"],
+#content textarea,
+#content select {
+  background: var(--da-c-bg) !important;
+  color: var(--da-c-fg) !important;
+  border: 1px solid var(--da-c-border) !important;
+  border-radius: 8px !important;
+  padding: 7px 10px !important;
 }
 
 .paginator {
@@ -570,7 +715,19 @@ export function installDoubanCleaner(): void {
     mountQuickNav(document);
   }
 
-  const bridge = (window as unknown as { __DA_ANDROID__?: { getResponsiveMode?: () => boolean } }).__DA_ANDROID__;
+  const bridge = (window as unknown as {
+    __DA_ANDROID__?: { getResponsiveMode?: () => boolean; getDarkMode?: () => boolean };
+  }).__DA_ANDROID__;
+  const syncCleanDark = (dark: boolean): void => {
+    document.documentElement.classList.toggle('da-app-dark', dark);
+  };
+  if (bridge?.getDarkMode) syncCleanDark(bridge.getDarkMode());
+  const prevDarkSetter = (window as unknown as { __daSetNativeDark?: (d: boolean) => void }).__daSetNativeDark;
+  (window as unknown as { __daSetNativeDark?: (d: boolean) => void }).__daSetNativeDark = (dark: boolean) => {
+    syncCleanDark(dark);
+    prevDarkSetter?.(dark);
+  };
+
   const initialResponsive = bridge?.getResponsiveMode ? bridge.getResponsiveMode() : true;
   setResponsiveMode(initialResponsive);
 

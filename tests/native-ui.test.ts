@@ -5,6 +5,13 @@ import { parseGroupFromDoc } from '../src/app/native-ui/group-parser.js';
 import { installNativeViews } from '../src/app/native-ui/native-views.js';
 import { openLightbox } from '../src/app/native-ui/lightbox.js';
 import { createBatchPanel } from '../src/ui/panel/batch-panel.js';
+import {
+  applyGroupVisit,
+  emptyDirectoryMeta,
+  parseJoinedGroupsFromDoc,
+  sortDirectoryGroups,
+  toggleDirectoryPin,
+} from '../src/app/native-ui/my-groups.js';
 
 const origWindow = globalThis.window;
 const origDocument = globalThis.document;
@@ -318,5 +325,47 @@ describe('批量分析列表行两行布局（楼名不被时间挤没）', () =
       ?.shadowRoot?.querySelector<HTMLElement>('[data-act="close"]')
       ?.click();
     expect(lockCalls).toEqual([true, false]);
+  });
+
+  it('历史列表在手机端必须允许换行，不能让操作栏把标题挤成一字一行，且徽章不掰断', async () => {
+    const fs = await import('node:fs');
+    const css = fs.readFileSync(new URL('../src/ui/panel/styles.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.da-root\.mobile \.da-history-row[\s\S]*?flex-wrap:\s*wrap/);
+    expect(css).toMatch(/\.da-badge\s*\{[^}]*white-space:\s*nowrap/);
+  });
+});
+
+describe('我的小组目录（频率排序 + 默认音综置顶 + 手动多组置顶）', () => {
+  it('无频率记录时默认将「我离不开音综」置顶；有访问频率后按频率与最近访问排序，且支持手动置顶多个组', () => {
+    const dom = new JSDOM(`<!doctype html><html><body>
+      <div class="group-list"><ul>
+        <li><div class="pic"><img src="https://img/a.jpg"></div><div class="title"><a href="https://www.douban.com/group/111/">吃瓜一组</a></div><span class="num">(1000)</span></li>
+        <li><div class="pic"><img src="https://img/b.jpg"></div><div class="title"><a href="https://www.douban.com/group/728481/">我离不开音综</a></div><span class="num">(8888)</span></li>
+        <li><div class="pic"><img src="https://img/c.jpg"></div><div class="title"><a href="https://www.douban.com/group/222/">电影二组</a></div><span class="num">(500)</span></li>
+      </ul></div>
+    </body></html>`);
+    const groups = parseJoinedGroupsFromDoc(dom.window.document, 'https://www.douban.com/group/mine');
+    expect(groups.map((g) => g.groupId)).toEqual(['111', '728481', '222']);
+
+    // 1. 尚无访问记录：默认音综置顶
+    const initSorted = sortDirectoryGroups(groups, emptyDirectoryMeta());
+    expect(initSorted[0]?.groupId).toBe('728481');
+    expect(initSorted[0]?.pinned).toBe(true);
+
+    // 2. 访问频率生效（222 逛 5 次，111 逛 2 次）
+    let meta = emptyDirectoryMeta();
+    for (let i = 0; i < 5; i += 1) meta = applyGroupVisit(meta, { groupId: '222', name: '电影二组' }, 1000 + i);
+    for (let i = 0; i < 2; i += 1) meta = applyGroupVisit(meta, { groupId: '111', name: '吃瓜一组' }, 2000 + i);
+    const freqSorted = sortDirectoryGroups(groups, meta);
+    expect(freqSorted.map((g) => g.groupId)).toEqual(['222', '111', '728481']);
+
+    // 3. 手动置顶多个组（728481 与 111）
+    meta = toggleDirectoryPin(meta, '728481', groups);
+    meta = toggleDirectoryPin(meta, '111', groups);
+    const pinnedSorted = sortDirectoryGroups(groups, meta);
+    expect(pinnedSorted.slice(0, 2).map((g) => g.groupId)).toEqual(['728481', '111']);
+    expect(pinnedSorted[0]?.pinned).toBe(true);
+    expect(pinnedSorted[1]?.pinned).toBe(true);
+    expect(pinnedSorted[2]?.pinned).toBe(false);
   });
 });

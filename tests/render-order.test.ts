@@ -181,6 +181,22 @@ describe('结果页显示「本次使用」哪个端点', () => {
     expect(html).not.toContain('class="da-fold da-meta-fold" open');
     expect(html).toContain('data-role="meta-fold"');
   });
+
+  it('App 内引用弹窗隐藏「在豆瓣打开这一页」，浏览器扩展保留', async () => {
+    const { renderCitationCard } = await import('../src/ui/panel/render.js');
+    const ref = { id: 'c1', floor: 12, authorName: 'A', text: '正文' };
+    const extHtml = renderCitationCard(ref, 'https://www.douban.com/group/topic/1/');
+    expect(extHtml).toContain('在豆瓣打开这一页');
+
+    const prevWin = (globalThis as { window?: unknown }).window;
+    (globalThis as { window: unknown }).window = { __DA_ANDROID__: {} };
+    try {
+      const appHtml = renderCitationCard(ref, 'https://www.douban.com/group/topic/1/');
+      expect(appHtml).not.toContain('在豆瓣打开这一页');
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWin;
+    }
+  });
 });
 
 describe('立场分布：比例条、论点与观点聚类', () => {

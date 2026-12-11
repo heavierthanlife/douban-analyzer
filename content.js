@@ -278,12 +278,17 @@
   margin-bottom: 12px;
 }
 .da-chip {
+  display: inline-block;
   font-size: 12px;
   padding: 3px 9px;
   border-radius: 10px;
   background: var(--da-accent-soft);
   color: var(--da-accent);
   white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
 }
 
 
@@ -602,12 +607,15 @@
 }
 
 .da-badge {
+  display: inline-block;
+  white-space: nowrap;
+  vertical-align: middle;
   font-size: 10px;
   font-style: normal;
   padding: 1px 6px;
   border-radius: 8px;
   border: 1px solid rgba(127, 127, 127, 0.35);
-  opacity: 0.8;
+  opacity: 0.85;
   margin-left: 4px;
 }
 .da-badge.manual {
@@ -1518,12 +1526,31 @@
   padding: 4px 8px;
   font-size: 12px;
 }
+.da-root.mobile .da-history-row,
 .da-root.mobile .da-lex-row {
   flex-wrap: wrap;
 }
+.da-root.mobile .da-history-row > .da-check {
+  flex: 0 0 auto;
+}
+.da-root.mobile .da-history-row > .da-lex-main,
+.da-root.mobile .da-lex-row > .da-lex-main {
+  flex: 1 1 200px;
+  min-width: 0;
+}
 .da-root.mobile .da-lex-actions {
+  flex: 0 0 100%;
   width: 100%;
+  max-width: none;
   justify-content: flex-end;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--da-border);
+}
+.da-root.mobile .da-lex-actions .da-mini {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
 }
 .da-root.mobile .da-manual-row {
   flex-wrap: wrap;
@@ -5496,6 +5523,7 @@
     const start = Math.floor((ref.floor - 1) / 100) * 100;
     const link = `${topicUrl.split("?")[0]}?start=${start}`;
     const text = ref.text.length > 300 ? `${ref.text.slice(0, 300)}\u2026` : ref.text;
+    const inNativeApp = typeof window !== "undefined" && Boolean(window.__DA_ANDROID__);
     return `<div class="da-cite-backdrop" data-role="citation-card">
     <div class="da-cite-card" data-role="cite-card" role="dialog" aria-label="\u7B2C ${ref.floor} \u5C42\u539F\u6587">
       <div class="da-cite-head">
@@ -5506,7 +5534,7 @@
       </div>
       <div class="da-cite-body">${escapeHtml(text)}</div>
       <div class="da-cite-foot">
-        <a class="da-mini" href="${escapeHtml(link)}" target="_blank" rel="noreferrer">\u5728\u8C46\u74E3\u6253\u5F00\u8FD9\u4E00\u9875</a>
+        ${inNativeApp ? "" : `<a class="da-mini" href="${escapeHtml(link)}" target="_blank" rel="noreferrer">\u5728\u8C46\u74E3\u6253\u5F00\u8FD9\u4E00\u9875</a>`}
         <span style="flex: 1"></span>
         <button class="da-mini" data-action="close-cite">\u5173\u95ED</button>
       </div>
