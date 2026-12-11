@@ -1158,7 +1158,9 @@ function openTour(opts) {
   document.addEventListener("keydown", onKey, true);
   opts.mount.appendChild(root);
   render();
-  requestAnimationFrame?.(() => !closed && place());
+  if (typeof globalThis.requestAnimationFrame === "function") {
+    globalThis.requestAnimationFrame(() => !closed && place());
+  }
   return { close, index: () => index };
 }
 
@@ -2853,9 +2855,37 @@ async function renderStatus() {
     $("status-body").textContent = `\u8BFB\u53D6\u5931\u8D25\uFF1A${err instanceof Error ? err.message : String(err)}`;
   }
 }
+async function loadInitialConfig() {
+  let lastErr;
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    try {
+      const res = await Promise.race([
+        send({ type: "config:get" }),
+        new Promise((_, rej) => window.setTimeout(() => rej(new Error("\u540E\u53F0\u5C1A\u672A\u54CD\u5E94")), 2500))
+      ]);
+      if (res?.config) return res.config;
+    } catch (err) {
+      lastErr = err;
+      await new Promise((r) => window.setTimeout(r, 250));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error("\u8BFB\u53D6\u8BBE\u7F6E\u8D85\u65F6");
+}
 async function init() {
-  const res = await send({ type: "config:get" });
-  state.config = res.config;
+  renderProviderList();
+  try {
+    state.config = await loadInitialConfig();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const saved = $("saved-list");
+    saved.innerHTML = `<span class="result-fail">\u8BFB\u53D6\u5931\u8D25\uFF1A${escapeHtml(msg)}</span> <button id="cfg-retry" style="margin-left:8px">\u91CD\u8BD5</button>`;
+    document.getElementById("cfg-retry")?.addEventListener("click", () => {
+      saved.innerHTML = '<span class="hint">\u8BFB\u53D6\u4E2D\u2026</span>';
+      void init();
+    });
+    select("deepseek");
+    return;
+  }
   const stored = await chrome.storage.local.get(["recentProviders", "darkMode"]);
   state.recent = stored.recentProviders ?? [];
   if (stored.darkMode === true) {

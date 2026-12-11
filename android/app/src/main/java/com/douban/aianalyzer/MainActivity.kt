@@ -409,10 +409,19 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupWebViews() {
-        // 1. Engine（隐藏后台）
+        // 1. Engine（隐藏后台，必须以 INVISIBLE 挂入视图树，否则部分国产系统会冻结 RenderProcess 导致消息永远无响应）
         configureBaseSettings(engineWebView)
+        engineWebView.layoutParams = FrameLayout.LayoutParams(1, 1)
+        engineWebView.alpha = 0f
+        engineWebView.visibility = View.INVISIBLE
+        (swipeRefresh.parent as? android.view.ViewGroup)?.addView(engineWebView, 0)
         engineWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "engine"), "__DA_ANDROID__")
         engineWebView.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                bridgeHost.engineReady = false
+            }
+
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 return assetLoader.shouldInterceptRequest(request.url)
             }
@@ -466,7 +475,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openDetailPage(url: String) {
-        optionsWebView.visibility = View.GONE
+        optionsWebView.visibility = View.INVISIBLE
         swipeDetail.visibility = View.VISIBLE
         swipeDetail.alpha = 0f
         swipeDetail.translationX = resources.displayMetrics.widthPixels * 0.18f
@@ -584,7 +593,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showWebTab() {
-        optionsWebView.visibility = View.GONE
+        optionsWebView.visibility = View.INVISIBLE
         swipeRefresh.visibility = View.VISIBLE
         btnSearch.visibility = View.VISIBLE
         btnUaMode.visibility = View.VISIBLE
@@ -594,6 +603,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showOptionsTab(hash: String) {
         optionsWebView.visibility = View.VISIBLE
+        optionsWebView.bringToFront()
         btnSearch.visibility = View.GONE
         btnUaMode.visibility = View.GONE
         btnBackGroup.visibility = View.GONE
@@ -602,6 +612,11 @@ class MainActivity : AppCompatActivity() {
         if (hash.isNotBlank()) {
             optionsWebView.evaluateJavascript("window.location.hash='#$hash';", null)
         }
+        // 兜底：如果切进来发现还在“读取中…”，自动再触发一次加载
+        optionsWebView.evaluateJavascript(
+            "(function(){var el=document.getElementById('saved-list');if(el&&el.textContent.indexOf('读取中')>=0&&document.querySelectorAll('.pv-item').length===0){location.reload();}})();",
+            null
+        )
     }
 
     private fun showSearchDialog() {

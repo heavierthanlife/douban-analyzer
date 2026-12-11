@@ -329,7 +329,9 @@ export function openTour(opts: OpenTourOptions): TourHandle {
   opts.mount.appendChild(root);
   render();
   // 首帧量高度可能还没算完（字体/布局），下一帧再摆一次
-  requestAnimationFrame?.((() => !closed && place()) as FrameRequestCallback);
+  if (typeof globalThis.requestAnimationFrame === 'function') {
+    globalThis.requestAnimationFrame(() => !closed && place());
+  }
 
   return { close, index: () => index };
 }

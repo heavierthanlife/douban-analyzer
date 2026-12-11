@@ -22,6 +22,9 @@ async function bootEngine(): Promise<void> {
   // 2. 启动原有 background 主引擎（不改一行业务逻辑）
   const { tasks, batch } = await import('../background/index.js');
 
+  // 通知原生宿主：Engine 的 onMessage / onConnect 已就绪，可以把排队的客户端消息冲刷过来了
+  bridge.markEngineReady?.();
+
   // 3. 补齐浏览器扩展 onInstalled 的首次预置逻辑（不抢占首页跳转设置页）
   try {
     const storage = chromeStorage();
