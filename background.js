@@ -679,10 +679,14 @@ function joinUrl(base, path) {
 }
 function normalizeApiBase(baseUrl) {
   const trimmed = (baseUrl || "").trim().replace(/\/+$/, "");
-  return trimmed.replace(/\/(?:chat\/completions|completions)$/i, "");
+  return trimmed.replace(/\/(?:chat\/completions|completions|responses)$/i, "");
+}
+function isResponsesEndpoint(baseUrl) {
+  return /\/responses\/?$/i.test((baseUrl || "").trim());
 }
 function chatCompletionsUrl(preset2, baseUrl = preset2.baseUrl) {
   if (isAzure(preset2)) return azureChatUrl(baseUrl);
+  if (isResponsesEndpoint(baseUrl)) return baseUrl.trim().replace(/\/+$/, "");
   return joinUrl(normalizeApiBase(baseUrl), "/chat/completions");
 }
 function modelsUrl(preset2, baseUrl = preset2.baseUrl) {
@@ -701,16 +705,38 @@ function buildChatRequest(request, fetchImpl) {
   const { preset: preset2, model, messages, temperature, maxTokens, signal } = request;
   const quirk = quirksFor(preset2.id);
   const thinking = request.thinking === null ? null : request.thinking ?? "off";
-  const body = {
-    model,
-    messages: prepareMessages(messages, preset2),
-    temperature,
-    stream: false
-  };
-  body[quirk.maxTokensField] = Math.max(1, Math.floor(maxTokens));
-  if (thinking !== null) applyThinkingPolicy(body, preset2, thinking);
-  if (request.jsonMode && !isAzure(preset2)) {
-    body["response_format"] = { type: "json_object" };
+  const omitTemp = Boolean(request.omitTemperature);
+  const prepared = prepareMessages(messages, preset2);
+  let body;
+  if (isResponsesEndpoint(preset2.baseUrl)) {
+    const instructions = prepared.filter((m) => m.role === "system").map((m) => m.content).join("\n\n").trim();
+    const input = prepared.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content }));
+    body = {
+      model,
+      input: input.length > 0 ? input : [{ role: "user", content: "" }],
+      max_output_tokens: Math.max(16, Math.floor(maxTokens)),
+      stream: false
+    };
+    if (instructions) body["instructions"] = instructions;
+    if (!omitTemp) body["temperature"] = temperature;
+    if (request.jsonMode) {
+      body["text"] = { format: { type: "json_object" } };
+    }
+    if (thinking === "low" || thinking === "high") {
+      body["reasoning"] = { effort: thinking };
+    }
+  } else {
+    body = {
+      model,
+      messages: prepared,
+      stream: false
+    };
+    if (!omitTemp) body["temperature"] = temperature;
+    body[quirk.maxTokensField] = Math.max(1, Math.floor(maxTokens));
+    if (thinking !== null) applyThinkingPolicy(body, preset2, thinking);
+    if (request.jsonMode && !isAzure(preset2)) {
+      body["response_format"] = { type: "json_object" };
+    }
   }
   return {
     url: chatCompletionsUrl(preset2),
@@ -726,27 +752,63 @@ function buildChatRequest(request, fetchImpl) {
 function extractFinishReason(data) {
   const obj = data;
   const choices = obj?.["choices"];
-  if (!Array.isArray(choices) || choices.length === 0) return void 0;
-  const first = choices[0];
-  const reason = first["finish_reason"];
-  return typeof reason === "string" ? reason : void 0;
+  if (Array.isArray(choices) && choices.length > 0) {
+    const first = choices[0];
+    const reason = first["finish_reason"];
+    return typeof reason === "string" ? reason : void 0;
+  }
+  const status = obj?.["status"];
+  if (status === "incomplete") {
+    const details = obj?.["incomplete_details"];
+    return details?.["reason"] === "max_output_tokens" ? "length" : "incomplete";
+  }
+  if (status === "completed") return "stop";
+  return void 0;
 }
 function extractText(data) {
   const obj = data;
   const choices = obj?.["choices"];
-  if (!Array.isArray(choices) || choices.length === 0) return "";
-  const first = choices[0];
-  const message = first["message"];
-  const content = message?.["content"];
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    return content.map((part) => {
-      if (typeof part === "string") return part;
-      const p = part;
-      return typeof p["text"] === "string" ? p["text"] : "";
-    }).join("");
+  if (Array.isArray(choices) && choices.length > 0) {
+    const first = choices[0];
+    const message = first["message"];
+    const content = message?.["content"];
+    if (typeof content === "string") return content;
+    if (Array.isArray(content)) {
+      return content.map((part) => {
+        if (typeof part === "string") return part;
+        const p = part;
+        return typeof p["text"] === "string" ? p["text"] : "";
+      }).join("");
+    }
+    if (typeof first["text"] === "string") return first["text"];
+    return "";
   }
-  if (typeof first["text"] === "string") return first["text"];
+  if (typeof obj?.["output_text"] === "string" && obj["output_text"].length > 0) {
+    return obj["output_text"];
+  }
+  const output = obj?.["output"];
+  if (Array.isArray(output)) {
+    const parts = [];
+    for (const item of output) {
+      if (!item || typeof item !== "object") continue;
+      const o = item;
+      if (o["type"] !== "message" && !Array.isArray(o["content"])) continue;
+      if (o["type"] === "reasoning") continue;
+      const content = o["content"];
+      if (typeof content === "string") {
+        parts.push(content);
+      } else if (Array.isArray(content)) {
+        for (const part of content) {
+          if (typeof part === "string") parts.push(part);
+          else if (part && typeof part === "object") {
+            const p = part;
+            if (typeof p["text"] === "string") parts.push(p["text"]);
+          }
+        }
+      }
+    }
+    return parts.join("");
+  }
   return "";
 }
 function extractUsage(data) {
@@ -858,12 +920,14 @@ async function sendChat(request, fetchImpl, opts = {}) {
     throw err;
   }
   let latencyMs = Date.now() - startedAt;
+  const isResponses = isResponsesEndpoint(request.preset.baseUrl);
   const level = request.thinking === null ? null : request.thinking ?? "off";
-  const hadThinkingParams = level !== null && Object.keys(thinkingParams(request.preset, level)).length > 0;
-  const hadExtraParams = hadThinkingParams || Boolean(request.jsonMode);
+  const hadThinkingParams = level !== null && Object.keys(thinkingParams(request.preset, level)).length > 0 || isResponses && (level === "low" || level === "high");
+  const badTemp = !resp.ok && (resp.status === 400 || resp.status === 422) && /temperature/i.test(text);
+  const hadExtraParams = hadThinkingParams || Boolean(request.jsonMode) || badTemp;
   if (!resp.ok && (resp.status === 400 || resp.status === 422) && hadExtraParams) {
     const stripped = buildChatRequest(
-      { ...guarded, thinking: null, jsonMode: false },
+      { ...guarded, thinking: null, jsonMode: false, ...badTemp ? { omitTemperature: true } : {} },
       fetchImpl
     );
     const out2 = await guardWithDeadline(
@@ -1004,14 +1068,16 @@ async function testConnection(opts) {
         models: ids
       };
     }
-    return {
-      ok: true,
-      via: "models",
-      status: 200,
-      latencyMs,
-      message: `Key \u6709\u6548\uFF0C\u53D1\u73B0 ${ids.length} \u4E2A\u53EF\u7528\u6A21\u578B`,
-      models: ids
-    };
+    if (!(isResponsesEndpoint(effective.baseUrl) && model)) {
+      return {
+        ok: true,
+        via: "models",
+        status: 200,
+        latencyMs,
+        message: `Key \u6709\u6548\uFF0C\u53D1\u73B0 ${ids.length} \u4E2A\u53EF\u7528\u6A21\u578B`,
+        models: ids
+      };
+    }
   }
   if (modelsError instanceof LlmHttpError) {
     return {
@@ -1809,6 +1875,13 @@ function createSseDeltaParser() {
     }
     try {
       const json = JSON.parse(data);
+      if (json.type === "response.completed" || json.type === "response.done") {
+        done = true;
+        return null;
+      }
+      if (json.type === "response.output_text.delta") {
+        return typeof json.delta === "string" ? json.delta : null;
+      }
       const choice = json.choices?.[0];
       const delta = choice?.delta?.content ?? choice?.text;
       return typeof delta === "string" ? delta : null;

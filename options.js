@@ -1597,8 +1597,9 @@ function renderDetail() {
     <div class="field">
       <label>Base URL\uFF08${urlEditable ? "\u81EA\u5DF1\u586B" : "\u5185\u7F6E\uFF0C\u4E0D\u53EF\u6539"}\uFF09</label>
       <div class="ro">
-        ${urlEditable ? `<input type="text" id="pv-url" value="${escapeHtml(baseUrl)}" placeholder="https://your-gateway/v1" style="flex:1;font-family:ui-monospace,monospace" />` : `<code id="pv-url-text">${escapeHtml(baseUrl)}</code><button id="pv-copy" title="\u590D\u5236">\u590D\u5236</button>`}
+        ${urlEditable ? `<input type="text" id="pv-url" value="${escapeHtml(baseUrl)}" placeholder="https://your-gateway/v1 \u6216 .../v1/responses" style="flex:1;font-family:ui-monospace,monospace" />` : `<code id="pv-url-text">${escapeHtml(baseUrl)}</code><button id="pv-copy" title="\u590D\u5236">\u590D\u5236</button>`}
       </div>
+      ${urlEditable ? '<p class="hint">\u586B\u6839\u5730\u5740\uFF08\u5982 <code>.../v1</code>\uFF09\u8D70 Chat Completions\uFF1B\u82E5\u4E2D\u8F6C\u7AD9\u53EA\u5F00 Responses API\uFF0C\u76F4\u63A5\u586B\u5B8C\u6574 <code>.../v1/responses</code>\u3002</p>' : ""}
     </div>
 
     <div class="field">

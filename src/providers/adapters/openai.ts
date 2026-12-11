@@ -30,17 +30,23 @@ export function joinUrl(base: string, path: string): string {
 
 /**
  * 用户（或目录）有时把 Base URL 填成完整端点，例如
- * `https://api-maas.teleai.com.cn/v1/chat/completions`。
- * 再拼 /models 就会变成 `.../chat/completions/models` —— 404 + CORS 报错。
+ * `https://api-maas.teleai.com.cn/v1/chat/completions` 或 `https://api.subq.ai/v1/responses`。
+ * 再拼 /models 就会变成 `.../responses/models` —— 404 + CORS 报错。
  * 这里统一把已知的端点后缀剥掉，只留 API 根。
  */
 export function normalizeApiBase(baseUrl: string): string {
   const trimmed = (baseUrl || '').trim().replace(/\/+$/, '');
-  return trimmed.replace(/\/(?:chat\/completions|completions)$/i, '');
+  return trimmed.replace(/\/(?:chat\/completions|completions|responses)$/i, '');
+}
+
+/** 是否显式指定了 OpenAI Responses API 端点（以 /responses 结尾） */
+export function isResponsesEndpoint(baseUrl: string): boolean {
+  return /\/responses\/?$/i.test((baseUrl || '').trim());
 }
 
 export function chatCompletionsUrl(preset: ProviderPreset, baseUrl = preset.baseUrl): string {
   if (isAzure(preset)) return azureChatUrl(baseUrl);
+  if (isResponsesEndpoint(baseUrl)) return baseUrl.trim().replace(/\/+$/, '');
   return joinUrl(normalizeApiBase(baseUrl), '/chat/completions');
 }
 
@@ -72,19 +78,49 @@ export function buildChatRequest(
   // null 表示连关闭参数都不发（用于 400 后的降级重试）
   const thinking: ThinkingLevel | null =
     request.thinking === null ? null : (request.thinking ?? 'off');
+  const omitTemp = Boolean((request as { omitTemperature?: boolean }).omitTemperature);
+  const prepared = prepareMessages(messages, preset);
 
-  const body: Record<string, unknown> = {
-    model,
-    messages: prepareMessages(messages, preset),
-    temperature,
-    stream: false,
-  };
-  body[quirk.maxTokensField] = Math.max(1, Math.floor(maxTokens));
-  if (thinking !== null) applyThinkingPolicy(body, preset, thinking);
-  // 让厂商按 JSON 输出，能显著减少"返回一段散文"导致的降级；
-  // 不认这个参数的厂商会 400，下面有自动去参数重试。
-  if (request.jsonMode && !isAzure(preset)) {
-    body['response_format'] = { type: 'json_object' };
+  let body: Record<string, unknown>;
+  if (isResponsesEndpoint(preset.baseUrl)) {
+    // OpenAI Responses API（/v1/responses）：system 进 instructions，其余进 input；
+    // max_output_tokens 规范要求最小为 16
+    const instructions = prepared
+      .filter((m) => m.role === 'system')
+      .map((m) => m.content)
+      .join('\n\n')
+      .trim();
+    const input = prepared
+      .filter((m) => m.role !== 'system')
+      .map((m) => ({ role: m.role, content: m.content }));
+    body = {
+      model,
+      input: input.length > 0 ? input : [{ role: 'user', content: '' }],
+      max_output_tokens: Math.max(16, Math.floor(maxTokens)),
+      stream: false,
+    };
+    if (instructions) body['instructions'] = instructions;
+    if (!omitTemp) body['temperature'] = temperature;
+    if (request.jsonMode) {
+      body['text'] = { format: { type: 'json_object' } };
+    }
+    if (thinking === 'low' || thinking === 'high') {
+      body['reasoning'] = { effort: thinking };
+    }
+  } else {
+    body = {
+      model,
+      messages: prepared,
+      stream: false,
+    };
+    if (!omitTemp) body['temperature'] = temperature;
+    body[quirk.maxTokensField] = Math.max(1, Math.floor(maxTokens));
+    if (thinking !== null) applyThinkingPolicy(body, preset, thinking);
+    // 让厂商按 JSON 输出，能显著减少"返回一段散文"导致的降级；
+    // 不认这个参数的厂商会 400，下面有自动去参数重试。
+    if (request.jsonMode && !isAzure(preset)) {
+      body['response_format'] = { type: 'json_object' };
+    }
   }
 
   return {
@@ -102,31 +138,70 @@ export function buildChatRequest(
 export function extractFinishReason(data: unknown): string | undefined {
   const obj = data as Record<string, unknown> | null;
   const choices = obj?.['choices'];
-  if (!Array.isArray(choices) || choices.length === 0) return undefined;
-  const first = choices[0] as Record<string, unknown>;
-  const reason = first['finish_reason'];
-  return typeof reason === 'string' ? reason : undefined;
+  if (Array.isArray(choices) && choices.length > 0) {
+    const first = choices[0] as Record<string, unknown>;
+    const reason = first['finish_reason'];
+    return typeof reason === 'string' ? reason : undefined;
+  }
+  // Responses API 结束状态映射
+  const status = obj?.['status'];
+  if (status === 'incomplete') {
+    const details = obj?.['incomplete_details'] as Record<string, unknown> | undefined;
+    return details?.['reason'] === 'max_output_tokens' ? 'length' : 'incomplete';
+  }
+  if (status === 'completed') return 'stop';
+  return undefined;
 }
 
 export function extractText(data: unknown): string {
   const obj = data as Record<string, unknown> | null;
   const choices = obj?.['choices'];
-  if (!Array.isArray(choices) || choices.length === 0) return '';
-  const first = choices[0] as Record<string, unknown>;
-  const message = first['message'] as Record<string, unknown> | undefined;
-  const content = message?.['content'];
-  if (typeof content === 'string') return content;
-  if (Array.isArray(content)) {
-    return content
-      .map((part) => {
-        if (typeof part === 'string') return part;
-        const p = part as Record<string, unknown>;
-        return typeof p['text'] === 'string' ? p['text'] : '';
-      })
-      .join('');
+  if (Array.isArray(choices) && choices.length > 0) {
+    const first = choices[0] as Record<string, unknown>;
+    const message = first['message'] as Record<string, unknown> | undefined;
+    const content = message?.['content'];
+    if (typeof content === 'string') return content;
+    if (Array.isArray(content)) {
+      return content
+        .map((part) => {
+          if (typeof part === 'string') return part;
+          const p = part as Record<string, unknown>;
+          return typeof p['text'] === 'string' ? p['text'] : '';
+        })
+        .join('');
+    }
+    // 少数厂商把纯文本放在 text 字段
+    if (typeof first['text'] === 'string') return first['text'];
+    return '';
   }
-  // 少数厂商把纯文本放在 text 字段
-  if (typeof first['text'] === 'string') return first['text'];
+
+  // OpenAI Responses API 响应提取
+  if (typeof obj?.['output_text'] === 'string' && obj['output_text'].length > 0) {
+    return obj['output_text'];
+  }
+  const output = obj?.['output'];
+  if (Array.isArray(output)) {
+    const parts: string[] = [];
+    for (const item of output) {
+      if (!item || typeof item !== 'object') continue;
+      const o = item as Record<string, unknown>;
+      if (o['type'] !== 'message' && !Array.isArray(o['content'])) continue;
+      if (o['type'] === 'reasoning') continue;
+      const content = o['content'];
+      if (typeof content === 'string') {
+        parts.push(content);
+      } else if (Array.isArray(content)) {
+        for (const part of content) {
+          if (typeof part === 'string') parts.push(part);
+          else if (part && typeof part === 'object') {
+            const p = part as Record<string, unknown>;
+            if (typeof p['text'] === 'string') parts.push(p['text']);
+          }
+        }
+      }
+    }
+    return parts.join('');
+  }
   return '';
 }
 
@@ -273,13 +348,16 @@ export async function sendChat(
 
   // 某些厂商/模型不认思考相关参数，会直接 400。
   // 与其让用户自己排查，不如自动去掉这些参数重试一次——档位降级比整轮失败好。
+  const isResponses = isResponsesEndpoint(request.preset.baseUrl);
   const level = request.thinking === null ? null : (request.thinking ?? 'off');
   const hadThinkingParams =
-    level !== null && Object.keys(thinkingParams(request.preset, level)).length > 0;
-  const hadExtraParams = hadThinkingParams || Boolean(request.jsonMode);
+    (level !== null && Object.keys(thinkingParams(request.preset, level)).length > 0) ||
+    (isResponses && (level === 'low' || level === 'high'));
+  const badTemp = !resp.ok && (resp.status === 400 || resp.status === 422) && /temperature/i.test(text);
+  const hadExtraParams = hadThinkingParams || Boolean(request.jsonMode) || badTemp;
   if (!resp.ok && (resp.status === 400 || resp.status === 422) && hadExtraParams) {
     const stripped = buildChatRequest(
-      { ...guarded, thinking: null, jsonMode: false },
+      { ...guarded, thinking: null, jsonMode: false, ...(badTemp ? { omitTemperature: true } : {}) } as LlmRequest,
       fetchImpl,
     );
     const out = await guardWithDeadline(

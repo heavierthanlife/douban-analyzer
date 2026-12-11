@@ -81,4 +81,29 @@ describe('streamChat 请求', () => {
       }
     }).rejects.toThrow(/401|鉴权|key/i);
   });
+
+  it('兼容 OpenAI Responses API 流式事件 (response.output_text.delta / response.completed)', async () => {
+    let targetUrl = '';
+    const fake = (async (url: string) => {
+      targetUrl = url;
+      return new Response(
+        'event: response.output_text.delta\n' +
+          'data: {"type":"response.output_text.delta","delta":"回"}\n\n' +
+          'event: response.output_text.delta\n' +
+          'data: {"type":"response.output_text.delta","delta":"复"}\n\n' +
+          'event: response.completed\n' +
+          'data: {"type":"response.completed"}\n\n',
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+      );
+    }) as never;
+
+    const respReq = {
+      ...request,
+      preset: { ...request.preset, baseUrl: 'https://api.subq.ai/v1/responses' },
+    };
+    const out: string[] = [];
+    for await (const d of streamChat(respReq, fake, { timeoutMs: 5000 })) out.push(d);
+    expect(targetUrl).toBe('https://api.subq.ai/v1/responses');
+    expect(out).toEqual(['回', '复']);
+  });
 });
