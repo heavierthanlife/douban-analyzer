@@ -27,6 +27,7 @@ export interface GroupDirectoryMeta {
   visits: Record<string, GroupVisitRecord>;
   pinnedIds: string[];
   pinnedInitialized?: boolean;
+  cachedGroups?: DirectoryGroup[];
 }
 
 export interface SortedDirectoryGroup extends DirectoryGroup {
@@ -51,6 +52,28 @@ export function emptyDirectoryMeta(): GroupDirectoryMeta {
   return { visits: {}, pinnedIds: [], pinnedInitialized: false };
 }
 
+function normalizeCachedGroups(raw: unknown): DirectoryGroup[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: DirectoryGroup[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const groupId = typeof obj['groupId'] === 'string' ? obj['groupId'].trim() : '';
+    const name = typeof obj['name'] === 'string' ? obj['name'].trim() : '';
+    if (!groupId || !name || seen.has(groupId)) continue;
+    seen.add(groupId);
+    out.push({
+      groupId,
+      name,
+      url: typeof obj['url'] === 'string' && obj['url'] ? obj['url'] : `https://www.douban.com/group/${groupId}/`,
+      icon: typeof obj['icon'] === 'string' ? obj['icon'] : '',
+      membersText: typeof obj['membersText'] === 'string' ? obj['membersText'] : '',
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 export function normalizeDirectoryMeta(raw: unknown): GroupDirectoryMeta {
   if (!raw || typeof raw !== 'object') return emptyDirectoryMeta();
   const obj = raw as Record<string, unknown>;
@@ -73,10 +96,12 @@ export function normalizeDirectoryMeta(raw: unknown): GroupDirectoryMeta {
   const pinnedIds = Array.isArray(obj['pinnedIds'])
     ? [...new Set(obj['pinnedIds'].map(String).filter(Boolean))]
     : [];
+  const cachedGroups = normalizeCachedGroups(obj['cachedGroups']);
   return {
     visits,
     pinnedIds,
     pinnedInitialized: Boolean(obj['pinnedInitialized']),
+    ...(cachedGroups ? { cachedGroups } : {}),
   };
 }
 
@@ -87,6 +112,90 @@ export function isGroupDirectoryUrl(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function isGroupJoinsUrl(url: string): boolean {
+  try {
+    const path = new URL(url).pathname;
+    return /^\/group\/people\/[^/]+\/joins\/?$/i.test(path);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 从当前豆瓣小组文档（/group/、/group/mine、/group/people/<id>/）推导完整的「加入的小组 (/joins)」列表地址。
+ * 只在导航栏/侧栏/主栏非帖子表区查找，绝不误抓 table.olt 里的发帖者主页。
+ */
+export function findJoinsUrlFromDoc(doc: Document, baseUrl: string): string | null {
+  try {
+    const parsed = new URL(baseUrl);
+    if (/^\/group\/people\/([^/]+)\/joins\/?$/i.test(parsed.pathname)) {
+      parsed.hash = '';
+      return parsed.toString();
+    }
+  } catch {
+    /* ignore */
+  }
+
+  for (const a of Array.from(doc.querySelectorAll<HTMLAnchorElement>('a[href*="/joins"]'))) {
+    if (a.closest('table.olt') || a.closest('.paginator')) continue;
+    const href = a.getAttribute('href') ?? '';
+    if (!href) continue;
+    try {
+      const u = new URL(href, baseUrl);
+      if (/^\/group\/people\/[^/]+\/joins\/?$/i.test(u.pathname)) {
+        u.hash = '';
+        return u.toString();
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const peopleFromUrl = /\/group\/people\/([^/?#]+)/i.exec(baseUrl)?.[1];
+  if (peopleFromUrl && peopleFromUrl.toLowerCase() !== 'mine') {
+    try {
+      return new URL(`/group/people/${peopleFromUrl}/joins`, baseUrl).toString();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  for (const a of Array.from(
+    doc.querySelectorAll<HTMLAnchorElement>(
+      '#db-nav-group a[href*="/group/people/"], .aside a[href*="/group/people/"], #content a[href*="/group/people/"]',
+    ),
+  )) {
+    if (a.closest('table.olt') || a.closest('.topic-list')) continue;
+    const href = a.getAttribute('href') ?? '';
+    try {
+      const u = new URL(href, baseUrl);
+      const m = /^\/group\/people\/([^/]+)(?:\/|$)/i.exec(u.pathname);
+      if (m?.[1] && m[1].toLowerCase() !== 'mine') {
+        return new URL(`/group/people/${m[1]}/joins`, baseUrl).toString();
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  for (const a of Array.from(
+    doc.querySelectorAll<HTMLAnchorElement>('#db-global-nav .nav-user-account a[href*="/people/"]'),
+  )) {
+    const href = a.getAttribute('href') ?? '';
+    try {
+      const u = new URL(href, baseUrl);
+      const m = /^\/people\/([^/]+)(?:\/|$)/i.exec(u.pathname);
+      if (m?.[1] && m[1].toLowerCase() !== 'mine') {
+        return new URL(`/group/people/${m[1]}/joins`, baseUrl).toString();
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  return null;
 }
 
 export function extractGroupIdFromUrl(url: string): string {
@@ -126,10 +235,13 @@ export function parseJoinedGroupsFromDoc(doc: Document, baseUrl: string): Direct
     });
   };
 
-  // 1. /group/mine 与 /group/people/<id>/joins 标准结构（.group-list li / .group-cards / dl.ob）
-  for (const item of Array.from(
-    doc.querySelectorAll<HTMLElement>('.group-list li, .group-cards .group-card, .obss dl.ob, dl.ob'),
-  )) {
+  // 1. /group/mine 与 /group/people/<id>/joins 标准结构（优先主栏 #content，避免混入侧栏推荐组）
+  const cardSelector = '.group-list li, .group-cards .group-card, .obss dl.ob, dl.ob';
+  const contentEl = doc.querySelector('#content');
+  const contentItems = contentEl ? Array.from(contentEl.querySelectorAll<HTMLElement>(cardSelector)) : [];
+  const items = contentItems.length > 0 ? contentItems : Array.from(doc.querySelectorAll<HTMLElement>(cardSelector));
+
+  for (const item of items) {
     const link =
       item.querySelector<HTMLAnchorElement>('.title a[href*="/group/"], a.title[href*="/group/"], dd a[href*="/group/"]') ??
       Array.from(item.querySelectorAll<HTMLAnchorElement>('a[href*="/group/"]')).find((a) =>
@@ -149,7 +261,7 @@ export function parseJoinedGroupsFromDoc(doc: Document, baseUrl: string): Direct
     pushGroup(href, name, icon, numEl?.textContent ?? '');
   }
 
-  // 2. 兜底：从侧栏或非帖子表区域找小组入口（绝不抓 table.olt 里的发帖记录，否则会混进"我在各组发过的楼"）
+  // 2. 兜底：从非帖子表区域找小组入口（绝不抓 table.olt 里的发帖记录，否则会混进"我在各组发过的楼"）
   if (out.length === 0) {
     for (const a of Array.from(doc.querySelectorAll<HTMLAnchorElement>('#content a[href*="/group/"]'))) {
       if (a.closest('table.olt') || a.closest('.paginator')) continue;

@@ -14,7 +14,9 @@ import {
   applyGroupVisit,
   emptyDirectoryMeta,
   extractGroupIdFromUrl,
+  findJoinsUrlFromDoc,
   isGroupDirectoryUrl,
+  isGroupJoinsUrl,
   loadDirectoryMeta,
   parseJoinedGroupsFromDoc,
   saveDirectoryMeta,
@@ -1257,20 +1259,23 @@ function renderMyGroupsShell(
   wrap.className = isDarkPreferred() ? 'nu-wrap dark' : 'nu-wrap';
   shadow.appendChild(wrap);
 
-  let groups: DirectoryGroup[] = [...initialGroups];
+  const isOnJoins = isGroupJoinsUrl(currentUrl);
+  let groups: DirectoryGroup[] = isOnJoins ? [...initialGroups] : [];
   let meta: GroupDirectoryMeta = emptyDirectoryMeta();
   let query = '';
-  let loadingMine = false;
+  let loadingMine = !isOnJoins || Boolean(document.querySelector('.paginator .next a[href]'));
 
   const paint = (): void => {
-    const sorted = sortDirectoryGroups(groups, meta);
+    const sorted = loadingMine && groups.length === 0 ? [] : sortDirectoryGroups(groups, meta);
     const q = query.trim().toLowerCase();
     const visible = q ? sorted.filter((g) => g.name.toLowerCase().includes(q)) : sorted;
     const darkIcon = wrap.classList.contains('dark') ? '☀️' : '🌙';
+    const placeholder = sorted.length > 0 ? `筛选我的小组（共 ${sorted.length} 个）…` : '筛选我的小组…';
 
     wrap.innerHTML = `
       <div class="nu-dir-bar">
-        <input class="nu-dir-search" data-role="dir-search" placeholder="筛选我的小组…" value="${escapeHtml(query)}" />
+        <input class="nu-dir-search" data-role="dir-search" placeholder="${escapeHtml(placeholder)}" value="${escapeHtml(query)}" />
+        ${loadingMine && groups.length > 0 ? '<span class="nu-chip" style="opacity:.75;cursor:default">同步中…</span>' : ''}
         <button class="nu-chip" data-mact="dark">${darkIcon}</button>
         <button class="nu-chip" data-mact="orig">原网页</button>
       </div>
@@ -1278,7 +1283,7 @@ function renderMyGroupsShell(
         ${
           visible.length === 0
             ? `<div class="nu-card" style="text-align:center;color:var(--nu-muted)">${
-                loadingMine ? '正在读取加入的小组…' : '没有匹配的小组'
+                loadingMine ? '正在读取加入的全部小组…' : '没有匹配的小组'
               }</div>`
             : visible
                 .map((g) => {
@@ -1344,21 +1349,23 @@ function renderMyGroupsShell(
 
   paint();
 
-  void loadDirectoryMeta().then((loaded) => {
+  const metaPromise = loadDirectoryMeta().then((loaded) => {
     meta = loaded;
+    if (!isOnJoins && groups.length === 0 && loaded.cachedGroups?.length) {
+      groups = [...loaded.cachedGroups];
+    }
     paint();
+    return loaded;
   });
 
-  // 若页面是 /group/ 或 /group/people/<id>/，后台拉取 /group/mine（并跟进 /joins 与分页）补全全部已加入小组
-  const needsRemoteMine =
-    groups.length < 2 ||
-    (!/\/joins(?:\/|$|\?)/i.test(currentUrl) && !document.querySelector('.group-list li'));
-  if (needsRemoteMine) {
-    loadingMine = true;
+  // 只要不是已经在 /joins 页，或 /joins 页还有下一页，就后台拉取完整的 /group/people/<id>/joins 全部分页
+  // （/group/、/group/mine 与 /group/people/<id>/ 上只展示少量示例/常逛组，绝不能直接当成完整列表）
+  if (loadingMine) {
     void (async () => {
       try {
         const collected: DirectoryGroup[] = [];
         const seen = new Set<string>();
+        const visitedUrls = new Set<string>();
         const addMany = (list: DirectoryGroup[]): void => {
           for (const g of list) {
             if (seen.has(g.groupId)) continue;
@@ -1367,46 +1374,82 @@ function renderMyGroupsShell(
           }
         };
 
-        const mineResp = await fetch('https://www.douban.com/group/mine', { credentials: 'include' });
-        const mineUrl = mineResp.url || 'https://www.douban.com/group/mine';
-        const mineHtml = await mineResp.text();
-        let doc = new DOMParser().parseFromString(mineHtml, 'text/html');
-        let pageUrl = mineUrl;
-        addMany(parseJoinedGroupsFromDoc(doc, pageUrl));
+        const ParserCtor = (window as unknown as { DOMParser?: typeof DOMParser }).DOMParser ?? DOMParser;
+        let doc: Document = document;
+        let pageUrl = currentUrl;
 
-        // 若 /group/mine 主栏没直接列出，找「加入的小组 (/joins)」链接跟进去
-        const joinsHref = doc.querySelector<HTMLAnchorElement>('a[href*="/joins"]')?.getAttribute('href');
-        if (collected.length === 0 && joinsHref) {
-          const joinsUrl = new URL(joinsHref, pageUrl).toString();
-          const jr = await fetch(joinsUrl, { credentials: 'include' });
-          doc = new DOMParser().parseFromString(await jr.text(), 'text/html');
-          pageUrl = jr.url || joinsUrl;
-          addMany(parseJoinedGroupsFromDoc(doc, pageUrl));
+        if (isOnJoins) {
+          visitedUrls.add(currentUrl);
+          addMany(initialGroups);
+        } else {
+          let joinsUrl = findJoinsUrlFromDoc(document, currentUrl);
+          let mineDoc: Document | null = null;
+          let minePageUrl = '';
+
+          if (!joinsUrl) {
+            const mineResp = await fetch('https://www.douban.com/group/mine', { credentials: 'include' });
+            minePageUrl = mineResp.url || 'https://www.douban.com/group/mine';
+            mineDoc = new ParserCtor().parseFromString(await mineResp.text(), 'text/html');
+            joinsUrl = findJoinsUrlFromDoc(mineDoc, minePageUrl);
+          }
+
+          if (joinsUrl) {
+            visitedUrls.add(joinsUrl);
+            const jr = await fetch(joinsUrl, { credentials: 'include' });
+            pageUrl = jr.url || joinsUrl;
+            visitedUrls.add(pageUrl);
+            doc = new ParserCtor().parseFromString(await jr.text(), 'text/html');
+            addMany(parseJoinedGroupsFromDoc(doc, pageUrl));
+          }
+
+          if (collected.length === 0 && mineDoc) {
+            doc = mineDoc;
+            pageUrl = minePageUrl;
+            addMany(parseJoinedGroupsFromDoc(doc, pageUrl));
+          }
         }
 
-        // 最多跟 3 页，避免用户加了 40+ 小组时漏掉后面的组
-        for (let p = 0; p < 3; p += 1) {
-          const nextHref = doc.querySelector<HTMLAnchorElement>('.paginator .next a[href]')?.getAttribute('href');
+        // 最多跟 10 页，覆盖 200+ 已加入小组
+        for (let p = 0; p < 10; p += 1) {
+          const nextHref = doc
+            .querySelector<HTMLAnchorElement>('.paginator .next a[href], link[rel="next"][href]')
+            ?.getAttribute('href');
           if (!nextHref) break;
           const nextUrl = new URL(nextHref, pageUrl).toString();
+          if (visitedUrls.has(nextUrl)) break;
+          visitedUrls.add(nextUrl);
           const nr = await fetch(nextUrl, { credentials: 'include' });
-          doc = new DOMParser().parseFromString(await nr.text(), 'text/html');
           pageUrl = nr.url || nextUrl;
+          doc = new ParserCtor().parseFromString(await nr.text(), 'text/html');
           const before = collected.length;
           addMany(parseJoinedGroupsFromDoc(doc, pageUrl));
           if (collected.length === before) break;
         }
 
         if (collected.length > 0) {
-          groups = [...collected, ...groups.filter((g) => !seen.has(g.groupId))];
+          groups = collected;
+          await metaPromise;
+          meta = { ...meta, cachedGroups: collected };
+          void saveDirectoryMeta(meta);
+        } else if (groups.length === 0 && initialGroups.length > 0) {
+          groups = [...initialGroups];
         }
       } catch {
-        /* 失败时仍用缓存/默认列表 */
+        if (groups.length === 0 && initialGroups.length > 0) {
+          groups = [...initialGroups];
+        }
       } finally {
         loadingMine = false;
         paint();
       }
     })();
+  } else {
+    void metaPromise.then((loaded) => {
+      if (groups.length > 0) {
+        meta = { ...loaded, cachedGroups: groups };
+        void saveDirectoryMeta(meta);
+      }
+    });
   }
 
   return {
