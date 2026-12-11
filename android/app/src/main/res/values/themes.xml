@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.DoubanGroupAI" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/douban_green</item>
+        <item name="colorPrimaryDark">@color/douban_green_dark</item>
+        <item name="android:statusBarColor">@color/bg_bar</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">@color/bg_bar</item>
+    </style>
+</resources>

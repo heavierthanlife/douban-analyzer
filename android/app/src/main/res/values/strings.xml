@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">豆瓣小组 AI</string>
+    <string name="tab_group">小组</string>
+    <string name="tab_doumail">私信</string>
+    <string name="tab_account">豆瓣设置</string>
+    <string name="tab_ai">AI 设置</string>
+    <string name="mode_mobile">触屏版</string>
+    <string name="mode_desktop">桌面版</string>
+    <string name="back_to_group">回小组</string>
+</resources>

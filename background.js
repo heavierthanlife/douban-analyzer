@@ -7967,5 +7967,7 @@ batch.subscribe((snap) => {
 var lexiconPrune = prunePhantomSeedLexicons();
 export {
   analyzeTopic,
-  startTask
+  batch,
+  startTask,
+  tasks
 };
