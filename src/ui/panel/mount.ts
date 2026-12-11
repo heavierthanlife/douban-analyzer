@@ -113,7 +113,10 @@ export function mountPanel(opts: MountOptions): PanelHandle {
    */
   function syncMobileMode(): boolean {
     const vp = viewportSize();
-    const next = isMobileViewport({ width: vp.width, height: vp.height });
+    // 独立手机 App 里永远走全屏抽屉：哪怕切到“电脑原版”缩放网页，
+    // 面板也不能退化成缩在 980px 视口里小如蚂蚁的悬浮窗
+    const inNativeApp = Boolean((window as unknown as { __DA_ANDROID__?: unknown }).__DA_ANDROID__);
+    const next = inNativeApp || isMobileViewport({ width: vp.width, height: vp.height });
     if (next === mobile) return false;
     mobile = next;
     root.classList.toggle('mobile', mobile);

@@ -5763,7 +5763,8 @@
     let mobile = false;
     function syncMobileMode() {
       const vp = viewportSize();
-      const next = isMobileViewport({ width: vp.width, height: vp.height });
+      const inNativeApp = Boolean(window.__DA_ANDROID__);
+      const next = inNativeApp || isMobileViewport({ width: vp.width, height: vp.height });
       if (next === mobile) return false;
       mobile = next;
       root.classList.toggle("mobile", mobile);

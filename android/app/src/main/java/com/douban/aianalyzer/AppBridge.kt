@@ -53,6 +53,7 @@ class BridgeHost(
     @Volatile var mainWebView: WebView? = null
     @Volatile var optionsWebView: WebView? = null
     @Volatile var engineWebView: WebView? = null
+    @Volatile var isResponsiveMode: Boolean = true
 
     private fun webViewFor(role: String): WebView? = when (role) {
         "engine" -> engineWebView
@@ -194,7 +195,7 @@ class BridgeHost(
                 builder.header("User-Agent", ua)
             }
             if (url.contains("douban.com")) {
-                builder.header("Referer", "https://m.douban.com/group/")
+                builder.header("Referer", "https://www.douban.com/group/")
             }
         }
 
@@ -381,4 +382,7 @@ class JsBridgeEndpoint(
 
     @JavascriptInterface
     fun getAppVersion(): String = "3.8.0"
+
+    @JavascriptInterface
+    fun getResponsiveMode(): Boolean = host.isResponsiveMode
 }

@@ -34,7 +34,7 @@ export interface AndroidBridgeApi {
   notify(title: string, message: string): void;
   setKeepAlive(active: boolean, text: string): void;
   getAppVersion(): string;
-  getModePreference?(): string;
+  getResponsiveMode?(): boolean;
 }
 
 declare global {

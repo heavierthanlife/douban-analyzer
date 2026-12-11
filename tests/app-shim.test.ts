@@ -6,7 +6,7 @@ import {
   installDownloadInterceptor,
   type AndroidBridgeApi,
 } from '../src/app/shim.js';
-import { installDoubanCleaner } from '../src/app/douban-clean.js';
+import { installDoubanCleaner, setResponsiveMode } from '../src/app/douban-clean.js';
 
 /**
  * Android WebView 垫片测试：
@@ -266,5 +266,21 @@ describe('下载拦截与豆瓣网页净化', () => {
     const topicEv = new dom.window.MouseEvent('click', { bubbles: true, cancelable: true });
     topicLink.dispatchEvent(topicEv);
     expect(topicEv.defaultPrevented).toBe(false);
+  });
+
+  it('自适应排版模式可动态开关 viewport 与单栏 CSS（供顶栏切换用）', () => {
+    const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', {
+      url: 'https://www.douban.com/group/topic/123/',
+    });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+
+    setResponsiveMode(true);
+    expect(dom.window.document.getElementById('da-app-viewport-meta')).toBeTruthy();
+    expect(dom.window.document.getElementById('da-app-responsive-style')).toBeTruthy();
+
+    setResponsiveMode(false);
+    expect(dom.window.document.getElementById('da-app-viewport-meta')).toBeNull();
+    expect(dom.window.document.getElementById('da-app-responsive-style')).toBeNull();
   });
 });
