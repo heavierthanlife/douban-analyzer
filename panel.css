@@ -1380,8 +1380,12 @@
   -webkit-overflow-scrolling: touch;
 }
 
-/* 浮动按钮：拇指区，并让开系统手势条 */
+/* 浮动按钮：紧贴右下角，紧凑不遮挡正文 */
 .da-root.mobile .da-btn {
+  right: 12px;
+  padding: 7px 12px;
+  font-size: 13px;
+  border-radius: 18px;
   transition: opacity 0.15s ease;
 }
 

@@ -1383,8 +1383,12 @@
   -webkit-overflow-scrolling: touch;
 }
 
-/* \u6D6E\u52A8\u6309\u94AE\uFF1A\u62C7\u6307\u533A\uFF0C\u5E76\u8BA9\u5F00\u7CFB\u7EDF\u624B\u52BF\u6761 */
+/* \u6D6E\u52A8\u6309\u94AE\uFF1A\u7D27\u8D34\u53F3\u4E0B\u89D2\uFF0C\u7D27\u51D1\u4E0D\u906E\u6321\u6B63\u6587 */
 .da-root.mobile .da-btn {
+  right: 12px;
+  padding: 7px 12px;
+  font-size: 13px;
+  border-radius: 18px;
   transition: opacity 0.15s ease;
 }
 

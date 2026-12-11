@@ -56,9 +56,11 @@ class MainActivity : AppCompatActivity() {
     /** 默认开启「手机单栏自适应」；关闭时呈现电脑原版缩放视图 */
     private var isResponsiveMode = true
 
-    /** 恒定桌面 Chrome UA：豆瓣在 Mobile UA 下会隐藏帖子回帖、豆邮 404、账号设置页引导下载 App */
+    private var mobileUserAgent = ""
+    /** 桌面 Chrome UA：www.douban.com 在 Mobile UA 下会隐藏帖子回帖、豆邮 404、账号设置页引导下载 App */
     private val desktopUserAgent =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private var lastUaSwitchedUrl = ""
 
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
 
@@ -97,7 +99,16 @@ class MainActivity : AppCompatActivity() {
         optionsWebView.loadUrl(DoubanRouter.OPTIONS_URL)
 
         val sharedUrl = extractIntentUrl(intent)
-        mainWebView.loadUrl(sharedUrl ?: DoubanRouter.GROUP_HOME)
+        loadDoubanUrl(sharedUrl ?: DoubanRouter.GROUP_HOME)
+    }
+
+    private fun desiredUaFor(url: String): String =
+        if (DoubanRouter.isAccountsHost(url)) mobileUserAgent else desktopUserAgent
+
+    private fun loadDoubanUrl(url: String) {
+        val full = DoubanRouter.toFullDoubanUrl(url)
+        mainWebView.settings.userAgentString = desiredUaFor(full)
+        mainWebView.loadUrl(full)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -105,7 +116,7 @@ class MainActivity : AppCompatActivity() {
         val sharedUrl = extractIntentUrl(intent) ?: return
         bottomNav.selectedItemId = R.id.nav_group
         showWebTab()
-        mainWebView.loadUrl(sharedUrl)
+        loadDoubanUrl(sharedUrl)
     }
 
     override fun onPause() {
@@ -210,27 +221,38 @@ class MainActivity : AppCompatActivity() {
         }
         optionsWebView.webChromeClient = createFileChooserChromeClient()
 
-        // 3. Main（豆瓣完整桌面后端 + 手机单栏自适应重排）
+        // 3. Main（豆瓣完整桌面后端 + accounts 登录域自动切移动版 + 自适应排版）
         configureBaseSettings(mainWebView)
+        mobileUserAgent = mainWebView.settings.userAgentString
         mainWebView.settings.userAgentString = desktopUserAgent
         mainWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "main"), "__DA_ANDROID__")
 
         mainWebView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (!request.isForMainFrame) return false
                 val url = request.url.toString()
                 if (DoubanRouter.isBlockedAppRedirect(url)) {
                     return true
                 }
                 if (DoubanRouter.isDoubanFeedHome(url)) {
+                    view.settings.userAgentString = desktopUserAgent
                     view.loadUrl(DoubanRouter.GROUP_HOME)
                     return true
                 }
                 val full = DoubanRouter.toFullDoubanUrl(url)
                 if (full != url) {
+                    view.settings.userAgentString = desiredUaFor(full)
                     view.loadUrl(full)
                     return true
                 }
                 if (DoubanRouter.isDoubanHost(url)) {
+                    val targetUa = desiredUaFor(url)
+                    if (view.settings.userAgentString != targetUa) {
+                        view.settings.userAgentString = targetUa
+                        lastUaSwitchedUrl = url
+                        view.loadUrl(url)
+                        return true
+                    }
                     return false
                 }
                 openExternal(url)
@@ -241,15 +263,28 @@ class MainActivity : AppCompatActivity() {
                 super.onPageStarted(view, url, favicon)
                 if (DoubanRouter.isDoubanFeedHome(url)) {
                     view.stopLoading()
+                    view.settings.userAgentString = desktopUserAgent
                     view.loadUrl(DoubanRouter.GROUP_HOME)
                     return
                 }
                 val full = DoubanRouter.toFullDoubanUrl(url)
                 if (full != url) {
                     view.stopLoading()
+                    view.settings.userAgentString = desiredUaFor(full)
                     view.loadUrl(full)
                     return
                 }
+                if (DoubanRouter.isDoubanHost(url)) {
+                    val targetUa = desiredUaFor(url)
+                    if (view.settings.userAgentString != targetUa && lastUaSwitchedUrl != url) {
+                        lastUaSwitchedUrl = url
+                        view.stopLoading()
+                        view.settings.userAgentString = targetUa
+                        view.loadUrl(url)
+                        return
+                    }
+                }
+                lastUaSwitchedUrl = ""
                 updateTopBarForUrl(url, view.title)
             }
 
@@ -333,7 +368,7 @@ class MainActivity : AppCompatActivity() {
         btnBackGroup.setOnClickListener {
             bottomNav.selectedItemId = R.id.nav_group
             showWebTab()
-            mainWebView.loadUrl(DoubanRouter.GROUP_HOME)
+            loadDoubanUrl(DoubanRouter.GROUP_HOME)
         }
 
         btnSearch.setOnClickListener {
@@ -369,20 +404,20 @@ class MainActivity : AppCompatActivity() {
                     showWebTab()
                     val cur = mainWebView.url ?: ""
                     if (!wasOnOptions && !cur.contains("/group")) {
-                        mainWebView.loadUrl(DoubanRouter.GROUP_HOME)
+                        loadDoubanUrl(DoubanRouter.GROUP_HOME)
                     } else if (wasOnOptions && cur.isBlank()) {
-                        mainWebView.loadUrl(DoubanRouter.GROUP_HOME)
+                        loadDoubanUrl(DoubanRouter.GROUP_HOME)
                     }
                     true
                 }
                 R.id.nav_doumail -> {
                     showWebTab()
-                    mainWebView.loadUrl(DoubanRouter.DOUMAIL_HOME)
+                    loadDoubanUrl(DoubanRouter.DOUMAIL_HOME)
                     true
                 }
                 R.id.nav_account -> {
                     showWebTab()
-                    mainWebView.loadUrl(DoubanRouter.ACCOUNT_URL)
+                    loadDoubanUrl(DoubanRouter.ACCOUNT_URL)
                     true
                 }
                 R.id.nav_ai -> {
@@ -438,7 +473,7 @@ class MainActivity : AppCompatActivity() {
             }
             dialog.dismiss()
             showWebTab()
-            mainWebView.loadUrl(DoubanRouter.groupSearchUrl(q, searchTopics))
+            loadDoubanUrl(DoubanRouter.groupSearchUrl(q, searchTopics))
         }
 
         val dialog = AlertDialog.Builder(this)

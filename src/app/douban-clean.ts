@@ -1,21 +1,23 @@
 /**
- * 豆瓣网页版在独立 WebView App 里的净化与「手机单栏自适应」层。
+ * 豆瓣网页版在独立 WebView App 里的净化与「紧凑单栏自适应」层。
  *
- * 背景：实测豆瓣触屏版（m.douban.com）和 Mobile UA 下：
- *  - 帖子里不吐回帖，只显示不可点击的“打开豆瓣 App 参与互动”
- *  - 私信（m.douban.com/doumail/）直接 404
- *  - 账号设置页只剩一行“用 App 打开看更多精彩内容”
- *
- * 所以 App 全程走 www.douban.com + 桌面 UA 拿到完整 HTML 和交互，
- * 再靠这里的自适应 CSS 把桌面 1040px 固定宽改成适合手机竖屏阅读的单栏排版。
- * 用户随时可以从顶栏一键热切回“电脑原版”缩放视图。
+ * 原则：
+ *  1. accounts.douban.com（登录/短信/滑块页）在 Mobile UA 下原生就是好用的竖屏页，
+ *     绝不注入桌面自适应样式破坏它！
+ *  2. www.douban.com 拿到完整服务端 HTML（有回帖/豆邮/设置），再用这套样式
+ *     把桌面固定宽和左缩进彻底打平，同时干掉冗余网页顶栏，把屏幕还给内容。
+ *  3. 用户随时可以从 App 顶栏按钮热切回「电脑原版」。
  */
 
 const CLEAN_STYLE_ID = 'da-app-clean-style';
 const RESPONSIVE_STYLE_ID = 'da-app-responsive-style';
 const VIEWPORT_META_ID = 'da-app-viewport-meta';
 
-/** 常驻净化：隐藏广告、下载客户端提示、无关的全球导航（保留账号区），不影响任何小组/私信/设置操作 */
+function isAccountsLoginHost(loc: Location = window.location): boolean {
+  return loc.hostname.toLowerCase() === 'accounts.douban.com';
+}
+
+/** 常驻净化：隐藏广告、下载客户端提示、无关的全局顶栏 */
 const CLEAN_CSS = `
 .top-nav-doubanapp,
 .lnk-doubanapp,
@@ -39,30 +41,58 @@ a[href*="douban.com/doubanapp"],
   display: none !important;
 }
 
-/* 保留个人登录入口与私信提示，隐藏顶栏的“读书/电影/音乐/同城/豆品/FM”等无关入口 */
-#db-global-nav .global-nav-items {
+/* 隐藏全站黑色顶栏（已有原生底栏管小组/私信/设置） */
+#db-global-nav {
   display: none !important;
 }
 
-/* 给右下角悬浮 AI 按钮留出喘息空间 */
+/* 给右下角 AI 浮动按钮留少量底边空间 */
 body {
-  padding-bottom: 84px !important;
+  padding-bottom: 68px !important;
 }
 `;
 
-/** 手机单栏自适应样式：作用于 www.douban.com 桌面版页面 */
+/** 紧凑单栏自适应样式：作用于 www.douban.com 桌面版页面 */
 const RESPONSIVE_CSS = `
 html, body {
+  width: 100% !important;
   max-width: 100% !important;
   overflow-x: hidden !important;
+  margin: 0 !important;
+  padding: 0 0 68px 0 !important;
+  background: #ffffff !important;
   -webkit-text-size-adjust: 100%;
 }
 
-/* 去掉桌面版写死的 1040px / 950px / 675px 宽度 */
-#db-global-nav,
-#db-nav-group,
-#db-nav-group .nav-wrap,
+/* 隐藏占 76px 高的网页大绿导航头（App 顶栏已有搜索与切换，底栏已有小组） */
 #db-nav-group .nav-primary,
+#db-nav-group .nav-logo,
+#db-nav-group .nav-search {
+  display: none !important;
+}
+#db-nav-group {
+  margin-bottom: 4px !important;
+  background: transparent !important;
+  border-bottom: 1px solid #eef0f2 !important;
+}
+#db-nav-group .nav-secondary {
+  padding: 4px 10px !important;
+}
+#db-nav-group .nav-items ul {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 6px 14px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+#db-nav-group .nav-items li {
+  margin: 0 !important;
+  font-size: 13px !important;
+  line-height: 28px !important;
+}
+
+/* 所有固定 950px / 1040px / 675px 容器全部打平为紧凑全宽 */
+#db-nav-group .nav-wrap,
 #wrapper,
 #content,
 #footer,
@@ -71,133 +101,168 @@ html, body {
 .grid-16-8 .aside,
 .grid-12-12,
 .main,
-.extra {
+.extra,
+.article,
+.aside,
+.topic-content,
+.topic-doc,
+.topic-richtext,
+#comments,
+.comment-item,
+.reply-doc,
+.group-cards,
+.group-list,
+.doumail-list,
+.account-wrap,
+.settings-wrap {
   width: 100% !important;
   min-width: 0 !important;
   max-width: 100% !important;
   float: none !important;
   margin-left: 0 !important;
   margin-right: 0 !important;
-  padding-left: 10px !important;
-  padding-right: 10px !important;
   box-sizing: border-box !important;
 }
 
-#db-global-nav .bd,
-#db-nav-group .nav-wrap {
-  padding-left: 8px !important;
-  padding-right: 8px !important;
+#wrapper {
+  padding: 6px 10px 12px !important;
 }
-
-#db-nav-group .nav-search {
-  float: none !important;
-  width: 100% !important;
-  margin: 6px 0 !important;
-  position: static !important;
+#content {
+  padding: 0 !important;
 }
-
-#db-nav-group .nav-search .inp {
-  width: calc(100% - 46px) !important;
-  max-width: 100% !important;
-}
-
-#db-nav-group .nav-search input[type="text"],
-#db-nav-group .nav-search input {
-  width: 100% !important;
-  font-size: 15px !important;
-}
-
-#db-nav-group .nav-items ul {
-  display: flex !important;
-  flex-wrap: wrap !important;
-  gap: 8px 12px !important;
-}
-
-/* 主帖标题与正文 */
-h1 {
-  font-size: 20px !important;
-  line-height: 1.45 !important;
+#content > h1 {
+  font-size: 18px !important;
+  line-height: 1.4 !important;
+  margin: 4px 0 10px !important;
+  padding: 0 !important;
   word-break: break-word !important;
 }
 
-.topic-doc,
-.topic-content,
-.topic-richtext {
-  width: 100% !important;
-  max-width: 100% !important;
-  margin-left: 0 !important;
-  padding-left: 0 !important;
-  font-size: 15.5px !important;
-  line-height: 1.7 !important;
+/* ── 核心紧凑优化：消除主楼 & 回帖的左头像 60px 大缩进，让文字占满 100% 屏幕宽 ── */
+.topic-content .user-face,
+#comments .comment-item .user-face {
+  float: none !important;
+  width: auto !important;
+  height: auto !important;
+  margin: 0 8px 4px 0 !important;
+  display: inline-block !important;
+  vertical-align: middle !important;
+}
+.topic-content .user-face img,
+#comments .comment-item .user-face img {
+  width: 24px !important;
+  height: 24px !important;
+  border-radius: 50% !important;
+  vertical-align: middle !important;
+}
+
+.topic-doc {
+  margin: 0 !important;
+  padding: 0 !important;
+}
+.topic-doc h3 {
+  display: inline !important;
+  background: transparent !important;
+  padding: 0 !important;
+  font-size: 13px !important;
+  line-height: 1.4 !important;
+  height: auto !important;
+}
+.topic-doc .topic-richtext {
+  margin-top: 10px !important;
+  font-size: 15px !important;
+  line-height: 1.65 !important;
+  color: #1f2328 !important;
   word-break: break-word !important;
   overflow-wrap: anywhere !important;
 }
 
-/* 图片与附件绝不撑出横向滚动条 */
-#content img,
-.topic-richtext img,
-.reply-content img,
-.topic-figure img {
-  max-width: 100% !important;
-  height: auto !important;
+/* 主帖底部点赞 / 收藏 / 转发操作栏紧凑排列 */
+.topic-opt,
+.action-react,
+.sns-bar {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 8px 12px !important;
+  margin: 10px 0 !important;
+  padding: 8px 0 !important;
 }
 
-/* 评论区每层布局改成适合窄屏的流式排布 */
+/* ── 评论区：每层头像+昵称合成一行紧凑头，正文占满全宽 ── */
 #comments {
-  width: 100% !important;
+  margin-top: 6px !important;
 }
 #comments .comment-item {
-  display: flex !important;
-  gap: 10px !important;
-  padding: 12px 0 !important;
+  display: block !important;
+  padding: 10px 0 !important;
   border-bottom: 1px solid #eef0f2 !important;
 }
-#comments .comment-item .user-face {
-  float: none !important;
-  flex: 0 0 36px !important;
-  width: 36px !important;
-  margin: 0 !important;
-}
-#comments .comment-item .user-face img {
-  width: 36px !important;
-  height: 36px !important;
-  border-radius: 50% !important;
-}
 #comments .comment-item .reply-doc {
-  float: none !important;
-  flex: 1 1 auto !important;
-  min-width: 0 !important;
-  width: auto !important;
+  padding: 0 !important;
+}
+#comments .comment-item .bg-img-green {
+  display: inline-block !important;
+  background: transparent !important;
+  padding: 0 !important;
+  margin-bottom: 4px !important;
+  vertical-align: middle !important;
+}
+#comments .comment-item .bg-img-green h4 {
+  font-size: 13px !important;
   margin: 0 !important;
+  display: inline !important;
 }
 #comments .reply-content {
-  font-size: 15px !important;
-  line-height: 1.65 !important;
+  margin: 4px 0 6px !important;
+  font-size: 14.5px !important;
+  line-height: 1.6 !important;
+  color: #1f2328 !important;
   word-break: break-word !important;
   overflow-wrap: anywhere !important;
 }
 #comments .reply-quote {
-  margin: 6px 0 !important;
+  margin: 4px 0 6px !important;
   padding: 6px 10px !important;
-  font-size: 13.5px !important;
+  font-size: 13px !important;
+  background: #f6f8f6 !important;
+  border-left: 3px solid #cfe0cf !important;
+  border-radius: 4px !important;
 }
-#comments .operation_div,
-.topic-opt,
-.action-react {
+#comments .operation_div {
   display: flex !important;
   flex-wrap: wrap !important;
-  gap: 8px 14px !important;
-  align-items: center !important;
-}
-#comments .operation_div a,
-.topic-opt a,
-.fav-add,
-.like-btn {
-  padding: 4px 6px !important;
-  font-size: 13px !important;
+  justify-content: flex-end !important;
+  gap: 12px !important;
+  font-size: 12.5px !important;
 }
 
-/* 小组帖子列表表格 (.olt)：改成卡片式两行，不把标题挤成一列一个字 */
+/* 图片 / 视频 / 代码 / 内联宽元素全部受屏宽约束，绝不横溢 */
+#content img,
+.topic-richtext img,
+.reply-content img,
+.topic-figure img,
+pre,
+code,
+table {
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}
+#content img,
+.topic-richtext img,
+.reply-content img,
+.topic-figure img {
+  height: auto !important;
+}
+pre {
+  white-space: pre-wrap !important;
+  word-break: break-word !important;
+}
+[style*="width"] {
+  max-width: 100% !important;
+}
+
+/* ── 小组帖子列表 (.olt)：紧凑双行卡片 ── */
 table.olt,
 table.olt tbody {
   display: block !important;
@@ -210,32 +275,58 @@ table.olt tr {
   display: flex !important;
   flex-wrap: wrap !important;
   align-items: baseline !important;
-  gap: 4px 10px !important;
-  padding: 10px 4px !important;
-  border-bottom: 1px solid #eceef0 !important;
+  gap: 2px 10px !important;
+  padding: 8px 2px !important;
+  border-bottom: 1px solid #eef0f2 !important;
 }
 table.olt td {
   display: inline-block !important;
   width: auto !important;
   padding: 0 !important;
   border: none !important;
-  font-size: 12.5px !important;
-  color: #666 !important;
+  font-size: 12px !important;
+  color: #6b7770 !important;
 }
 table.olt td.title {
   display: block !important;
   width: 100% !important;
   flex: 0 0 100% !important;
-  font-size: 15px !important;
-  line-height: 1.5 !important;
-  margin-bottom: 4px !important;
+  font-size: 14.5px !important;
+  line-height: 1.45 !important;
+  margin-bottom: 2px !important;
 }
 table.olt td.title a {
   color: #1f2328 !important;
   font-weight: 500 !important;
 }
 
-/* 评论框、发帖框、豆邮回复框与豆瓣设置表单 */
+/* 我的小组网格 / 探索卡片：改两列或流式换行 */
+.group-list ul,
+.group-cards {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)) !important;
+  gap: 10px !important;
+}
+.group-list li,
+.group-cards .group-card {
+  width: auto !important;
+  float: none !important;
+  margin: 0 !important;
+}
+
+/* ── 小组信息头 & 侧边栏（保留加入/发新帖按钮，顺排到下方） ── */
+.group-board,
+#group-info {
+  padding: 8px !important;
+  margin-bottom: 8px !important;
+}
+.grid-16-8 .aside {
+  margin-top: 14px !important;
+  padding-top: 10px !important;
+  border-top: 1px dashed #e2e6e2 !important;
+}
+
+/* ── 表单与按钮：防 iOS/Android 自动缩放 + 好点 ── */
 textarea,
 input[type="text"],
 input[type="password"],
@@ -243,7 +334,7 @@ input[type="email"],
 select {
   max-width: 100% !important;
   box-sizing: border-box !important;
-  font-size: 16px !important;
+  font-size: 15.5px !important;
 }
 textarea {
   width: 100% !important;
@@ -252,39 +343,66 @@ textarea {
 input[type="submit"],
 .bn-flat input,
 .btn-submit {
-  min-height: 38px !important;
-  padding: 6px 16px !important;
+  min-height: 36px !important;
+  padding: 5px 14px !important;
   font-size: 14px !important;
 }
 
-/* 小组侧边栏（含申请加入/发帖/组规）折到主内容下方，不隐藏 */
-.grid-16-8 .aside {
-  margin-top: 18px !important;
-  padding-top: 12px !important;
-  border-top: 1px dashed #e2e6e2 !important;
-}
-
-/* 私信列表 / 设置页表格 */
+/* ── 豆邮私信 & 豆瓣设置表格 ── */
 .doumail-list li,
 .doumail-bd,
-.account-form {
+table.doumail-list {
   width: 100% !important;
-  max-width: 100% !important;
-  box-sizing: border-box !important;
+  display: block !important;
+}
+table.doumail-list tr {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 4px 10px !important;
+  padding: 8px 2px !important;
+  border-bottom: 1px solid #eef0f2 !important;
+}
+table.doumail-list td {
+  width: auto !important;
+  padding: 0 !important;
+  border: none !important;
 }
 
-/* 翻页器允许换行并放大触控区 */
+/* 豆瓣账号设置页面的两栏表格改上下堆叠 */
+table.infobox,
+.account-form table,
+#content table {
+  width: 100% !important;
+}
+#content form table tr {
+  display: flex !important;
+  flex-direction: column !important;
+  padding: 6px 0 !important;
+}
+#content form table td,
+#content form table th {
+  width: 100% !important;
+  text-align: left !important;
+  padding: 2px 0 !important;
+}
+
+/* 翻页器换行且好点 */
 .paginator {
   display: flex !important;
   flex-wrap: wrap !important;
   justify-content: center !important;
-  gap: 6px !important;
-  padding: 12px 0 !important;
+  gap: 5px !important;
+  padding: 10px 0 !important;
 }
 .paginator a,
 .paginator span.thispage {
-  padding: 6px 10px !important;
-  font-size: 14px !important;
+  padding: 5px 9px !important;
+  font-size: 13.5px !important;
+}
+
+/* App 模式下让 AI 悬浮按钮更紧凑，不挡下方最后一条回复 */
+#douban-ai-analyzer-host {
+  --da-btn-compact: 1;
 }
 `;
 
@@ -296,12 +414,13 @@ function injectCleanStyle(): void {
   (document.head || document.documentElement).appendChild(style);
 }
 
-/** 开关手机单栏自适应排版（支持顶栏按钮实时热切换，无需刷新） */
+/** 开关手机单栏自适应排版（accounts 登录域永远保持官方移动版） */
 export function setResponsiveMode(enabled: boolean): void {
   const existingMeta = document.getElementById(VIEWPORT_META_ID);
   const existingStyle = document.getElementById(RESPONSIVE_STYLE_ID);
 
-  if (enabled) {
+  const shouldApply = enabled && !isAccountsLoginHost();
+  if (shouldApply) {
     if (!existingMeta && document.head) {
       const meta = document.createElement('meta');
       meta.id = VIEWPORT_META_ID;
@@ -346,14 +465,16 @@ function hideAppBanners(root: ParentNode = document): void {
 }
 
 export function installDoubanCleaner(): void {
-  injectCleanStyle();
-  hideAppBanners(document);
+  // 登录域保持原生移动端面貌，只拦截跳端不改其排版
+  if (!isAccountsLoginHost()) {
+    injectCleanStyle();
+    hideAppBanners(document);
+  }
 
   const bridge = (window as unknown as { __DA_ANDROID__?: { getResponsiveMode?: () => boolean } }).__DA_ANDROID__;
   const initialResponsive = bridge?.getResponsiveMode ? bridge.getResponsiveMode() : true;
   setResponsiveMode(initialResponsive);
 
-  // 暴露给原生 MainActivity 顶栏按钮调用，毫秒级热切换
   (window as unknown as { __daSetResponsive?: (on: boolean) => void }).__daSetResponsive = setResponsiveMode;
 
   document.addEventListener(
@@ -371,6 +492,8 @@ export function installDoubanCleaner(): void {
     },
     true,
   );
+
+  if (isAccountsLoginHost()) return;
 
   const Observer = window.MutationObserver ?? (globalThis as { MutationObserver?: typeof MutationObserver }).MutationObserver;
   if (!Observer) return;

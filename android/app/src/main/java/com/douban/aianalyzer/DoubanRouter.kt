@@ -82,6 +82,11 @@ object DoubanRouter {
             path.startsWith("/misc/sorry")
     }
 
+    fun isAccountsHost(url: String): Boolean {
+        val host = Uri.parse(url).host?.lowercase() ?: return false
+        return host == "accounts.douban.com"
+    }
+
     fun isDoubanHost(url: String): Boolean {
         val host = Uri.parse(url).host?.lowercase() ?: return false
         return host == "douban.com" || host.endsWith(".douban.com")

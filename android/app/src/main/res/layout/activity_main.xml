@@ -7,23 +7,25 @@
     android:fitsSystemWindows="true"
     android:orientation="vertical">
 
-    <!-- 顶部轻工具栏：后退、标题 / 临时外部页快捷回小组、触屏/桌面切换、刷新 -->
+    <!-- 紧凑顶栏（38dp）：最大限度把屏幕让给帖子阅读 -->
     <LinearLayout
         android:id="@+id/top_bar"
         android:layout_width="match_parent"
-        android:layout_height="44dp"
+        android:layout_height="38dp"
         android:background="@color/bg_bar"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="6dp"
-        android:paddingEnd="8dp">
+        android:paddingStart="4dp"
+        android:paddingEnd="6dp">
 
         <ImageButton
             android:id="@+id/btn_back"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="返回"
+            android:padding="6dp"
+            android:scaleType="fitCenter"
             android:src="@drawable/ic_back"
             app:tint="@color/text_primary" />
 
@@ -34,55 +36,59 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:paddingHorizontal="6dp"
+            android:paddingHorizontal="4dp"
             android:text="@string/tab_group"
             android:textColor="@color/text_primary"
-            android:textSize="15sp"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/btn_back_group"
             android:layout_width="wrap_content"
-            android:layout_height="28dp"
-            android:layout_marginEnd="6dp"
+            android:layout_height="24dp"
+            android:layout_marginEnd="4dp"
             android:background="@color/temp_pill_bg"
             android:gravity="center"
-            android:paddingHorizontal="10dp"
+            android:paddingHorizontal="8dp"
             android:text="@string/back_to_group"
             android:textColor="@color/temp_pill_fg"
-            android:textSize="12sp"
+            android:textSize="11.5sp"
             android:textStyle="bold"
             android:visibility="gone" />
 
         <ImageButton
             android:id="@+id/btn_search"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
             android:layout_marginEnd="2dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="搜索小组或帖子"
+            android:padding="6dp"
+            android:scaleType="fitCenter"
             android:src="@drawable/ic_search"
             app:tint="@color/douban_green_dark" />
 
         <TextView
             android:id="@+id/btn_ua_mode"
             android:layout_width="wrap_content"
-            android:layout_height="28dp"
-            android:layout_marginEnd="4dp"
+            android:layout_height="24dp"
+            android:layout_marginEnd="2dp"
             android:background="?attr/selectableItemBackground"
             android:gravity="center"
-            android:paddingHorizontal="8dp"
+            android:paddingHorizontal="6dp"
             android:text="@string/mode_responsive"
             android:textColor="@color/douban_green_dark"
-            android:textSize="12sp"
+            android:textSize="11.5sp"
             android:textStyle="bold" />
 
         <ImageButton
             android:id="@+id/btn_refresh"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="刷新"
+            android:padding="6dp"
+            android:scaleType="fitCenter"
             android:src="@drawable/ic_refresh"
             app:tint="@color/text_muted" />
     </LinearLayout>
@@ -92,7 +98,7 @@
         android:layout_height="1dp"
         android:background="@color/line_border" />
 
-    <!-- 中间主区域：主 WebView 与内置 AI 设置 WebView 切换，保留双方状态 -->
+    <!-- 中间主区域 -->
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -131,12 +137,19 @@
         android:layout_height="1dp"
         android:background="@color/line_border" />
 
+    <!-- 紧凑底栏（52dp，去掉 Material3 默认 80dp 虚胖留白） -->
     <com.google.android.material.bottomnavigation.BottomNavigationView
         android:id="@+id/bottom_nav"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="52dp"
         android:background="@color/bg_bar"
+        app:itemActiveIndicatorStyle="@null"
+        app:itemIconSize="20dp"
         app:itemIconTint="@color/douban_green_dark"
+        app:itemPaddingBottom="5dp"
+        app:itemPaddingTop="6dp"
+        app:itemTextAppearanceActive="@style/NavText"
+        app:itemTextAppearanceInactive="@style/NavText"
         app:itemTextColor="@color/text_primary"
         app:labelVisibilityMode="labeled"
         app:menu="@menu/bottom_nav_menu" />
