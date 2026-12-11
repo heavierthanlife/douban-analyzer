@@ -28,6 +28,9 @@ export interface ParsedTopicPost {
   replyAction: string;
   hasCaptcha: boolean;
   canReply: boolean;
+  /** 页面本身已经带出验证码图时（未登录/风控），直接把图放进 App 内弹窗 */
+  captchaImage: string;
+  captchaId: string;
 }
 
 export interface ParsedTopicComment {
@@ -52,7 +55,24 @@ export interface ParsedTopicPage {
   comments: ParsedTopicComment[];
   currentPage: number;
   totalPages: number;
+  /** 本页第一层楼的 start 偏移（0 / 100 / 200 …），缓存与上下翻页都靠它对齐 */
+  pageStart: number;
+  /** 每页层数（豆瓣小组楼默认 100） */
+  pageSize: number;
   nextPageUrl: string | null;
+  prevPageUrl: string | null;
+}
+
+/** 回复表单选择器：桌面版各时期类名不同，统一在一处收口 */
+export const REPLY_FORM_SELECTOR =
+  'form[name="comment_form"], #comment-form, #reply_form, form[action*="add_comment"], .comment-form form';
+
+function readStartParam(url: string): number {
+  try {
+    return Math.max(0, Number.parseInt(new URL(url, 'https://www.douban.com/').searchParams.get('start') ?? '0', 10) || 0);
+  } catch {
+    return 0;
+  }
 }
 
 function cleanText(s: string | null | undefined): string {
@@ -236,6 +256,52 @@ export function parseCommentsFromDoc(
   return out;
 }
 
+export interface TopicPagination {
+  currentPage: number;
+  totalPages: number;
+  pageStart: number;
+  pageSize: number;
+  nextPageUrl: string | null;
+  prevPageUrl: string | null;
+}
+
+/**
+ * 只读分页信息：首屏解析与「上下翻页」时抓回来的每页 HTML 都用同一套逻辑，
+ * 免得页码/每页层数在两处算出不同结果。
+ */
+export function readTopicPagination(doc: Document, currentUrl: string): TopicPagination {
+  let start = 0;
+  try {
+    start = Math.max(0, Number.parseInt(new URL(currentUrl).searchParams.get('start') ?? '0', 10) || 0);
+  } catch {
+    start = 0;
+  }
+
+  const pag = doc.querySelector('.paginator');
+  const currentPage = Math.max(1, Number.parseInt(cleanText(pag?.querySelector('.thispage')?.textContent), 10) || 1);
+  let totalPages = currentPage;
+  const attrTotal = Number.parseInt(pag?.querySelector('.thispage')?.getAttribute('data-total-page') ?? '', 10);
+  if (attrTotal > totalPages) totalPages = attrTotal;
+  if (pag) {
+    for (const a of Array.from(pag.querySelectorAll('a'))) {
+      const n = Number.parseInt(cleanText(a.textContent), 10);
+      if (Number.isFinite(n) && n > totalPages) totalPages = n;
+    }
+  }
+  const nextHref = pag?.querySelector<HTMLAnchorElement>('.next a[href]')?.getAttribute('href');
+  const nextPageUrl = nextHref ? new URL(nextHref, currentUrl).toString() : null;
+  const prevHref = pag?.querySelector<HTMLAnchorElement>('.prev a[href]')?.getAttribute('href');
+  const prevPageUrl = prevHref ? new URL(prevHref, currentUrl).toString() : null;
+
+  // 每页层数：优先用后页/前页链接的 start 差推断，推不出来就按豆瓣默认 100 层
+  let pageSize = 0;
+  if (nextPageUrl) pageSize = readStartParam(nextPageUrl) - start;
+  if (pageSize <= 0 && prevPageUrl) pageSize = start - readStartParam(prevPageUrl);
+  if (pageSize <= 0) pageSize = 100;
+
+  return { currentPage, totalPages, pageStart: start, pageSize, nextPageUrl, prevPageUrl };
+}
+
 export function parseTopicFromDoc(doc: Document, currentUrl: string): ParsedTopicPage | null {
   const topicMatch = currentUrl.match(/\/group\/topic\/(\d+)/);
   const topicId = topicMatch?.[1] ?? '';
@@ -282,7 +348,7 @@ export function parseTopicFromDoc(doc: Document, currentUrl: string): ParsedTopi
     }
   }
 
-  const replyForm = doc.querySelector<HTMLFormElement>('form[name="comment_form"], #reply_form, .comment-form form');
+  const replyForm = doc.querySelector<HTMLFormElement>(REPLY_FORM_SELECTOR);
   const ckInput =
     replyForm?.querySelector<HTMLInputElement>('input[name="ck"]') ??
     doc.querySelector<HTMLInputElement>('input[name="ck"]');
@@ -290,7 +356,13 @@ export function parseTopicFromDoc(doc: Document, currentUrl: string): ParsedTopi
   const replyAction = replyForm?.getAttribute('action')
     ? new URL(replyForm.getAttribute('action')!, currentUrl).toString()
     : `https://www.douban.com/group/topic/${topicId}/add_comment`;
-  const hasCaptcha = Boolean(doc.querySelector('#captcha_image, img[src*="captcha"], .captcha_block'));
+  const captchaImg = doc.querySelector<HTMLImageElement>('#captcha_image, img[name="captcha_image"], .captcha_block img');
+  const captchaIdInput = doc.querySelector<HTMLInputElement>('input[name="captcha-id"]');
+  const captchaImage = captchaImg
+    ? new URL(captchaImg.getAttribute('src') ?? '', currentUrl).toString()
+    : '';
+  const captchaId = captchaIdInput?.value ?? '';
+  const hasCaptcha = Boolean(captchaImage || doc.querySelector('#captcha_image, img[src*="captcha"], .captcha_block'));
   const canReply = Boolean(replyForm);
 
   let start = 0;
@@ -301,20 +373,9 @@ export function parseTopicFromDoc(doc: Document, currentUrl: string): ParsedTopi
   }
 
   const comments = parseCommentsFromDoc(doc, start, authorId, authorName, currentUrl);
-
-  const pag = doc.querySelector('.paginator');
-  const currentPage = Math.max(1, Number.parseInt(cleanText(pag?.querySelector('.thispage')?.textContent), 10) || 1);
-  let totalPages = currentPage;
-  const attrTotal = Number.parseInt(pag?.querySelector('.thispage')?.getAttribute('data-total-page') ?? '', 10);
-  if (attrTotal > totalPages) totalPages = attrTotal;
-  if (pag) {
-    for (const a of Array.from(pag.querySelectorAll('a'))) {
-      const n = Number.parseInt(cleanText(a.textContent), 10);
-      if (Number.isFinite(n) && n > totalPages) totalPages = n;
-    }
-  }
-  const nextHref = pag?.querySelector<HTMLAnchorElement>('.next a[href]')?.getAttribute('href');
-  const nextPageUrl = nextHref ? new URL(nextHref, currentUrl).toString() : null;
+  const pagination = readTopicPagination(doc, currentUrl);
+  const { currentPage, totalPages, nextPageUrl, prevPageUrl } = pagination;
+  const normalizedPageSize = pagination.pageSize;
 
   return {
     post: {
@@ -338,10 +399,15 @@ export function parseTopicFromDoc(doc: Document, currentUrl: string): ParsedTopi
       replyAction,
       hasCaptcha,
       canReply,
+      captchaImage,
+      captchaId,
     },
     comments,
     currentPage,
     totalPages,
+    pageStart: start,
+    pageSize: normalizedPageSize,
     nextPageUrl,
+    prevPageUrl,
   };
 }

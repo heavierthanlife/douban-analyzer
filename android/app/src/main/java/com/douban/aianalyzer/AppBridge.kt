@@ -66,6 +66,15 @@ class BridgeHost(
     @Volatile var mainOverlayOpen: Boolean = false
     @Volatile var detailOverlayOpen: Boolean = false
     @Volatile var utilityOverlayOpen: Boolean = false
+
+    /**
+     * 该层的下拉手势是否由 JS 接管。
+     * 接管时宿主必须关掉 SwipeRefreshLayout 的下拉刷新，否则父布局会抢走触摸，
+     * 页首继续往上滑就变成「刷新整页」而不是「加载上一页」。
+     */
+    @Volatile var mainPullGesture: Boolean = false
+    @Volatile var detailPullGesture: Boolean = false
+    @Volatile var utilityPullGesture: Boolean = false
     @Volatile var currentUserAgent: String =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
@@ -74,6 +83,14 @@ class BridgeHost(
             "detail" -> detailOverlayOpen = open
             "utility" -> utilityOverlayOpen = open
             else -> mainOverlayOpen = open
+        }
+    }
+
+    fun setPullGesture(role: String, on: Boolean) {
+        when (role) {
+            "detail" -> detailPullGesture = on
+            "utility" -> utilityPullGesture = on
+            else -> mainPullGesture = on
         }
     }
 
@@ -459,6 +476,9 @@ class JsBridgeEndpoint(
 
     @JavascriptInterface
     fun setOverlayOpen(open: Boolean) = host.setOverlayOpen(role, open)
+
+    @JavascriptInterface
+    fun setPullGesture(on: Boolean) = host.setPullGesture(role, on)
 
     @JavascriptInterface
     fun markEngineReady() = host.markEngineReady()

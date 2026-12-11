@@ -189,7 +189,7 @@ export function openLightbox(images: string[], startIndex = 0): void {
 
   shadow.appendChild(backdrop);
   document.body.appendChild(host);
-  setNativeOverlayLock('lightbox', true);
+  setNativeOverlayLock('lightbox', true, closeLightbox);
   sync();
 }
 

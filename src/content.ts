@@ -1,4 +1,5 @@
 import { mountPanel, type PanelHandle } from './ui/panel/mount.js';
+import { installBackHandler } from './app/overlay-lock.js';
 import { currentGroupId, currentGroupName, extractTopicPostDate, matchGroupSlug } from './ui/panel/group-scan.js';
 import { sendMsg } from './ui/panel/task-client.js';
 
@@ -58,6 +59,9 @@ function ensureMounted(): void {
 }
 
 ensureMounted();
+
+// 原生返回键的第一站：先关掉顶层浮层（回复抽屉 / 灯箱 / 抽屉 / 引用卡片），没有可关的才让网页回退
+installBackHandler();
 
 // 供 App 准原生界面上的「🤖 AI 总结 / 批量分析」按钮直接拉起面板
 (window as unknown as { __daOpenPanel?: (tab?: 'panel' | 'history' | 'batch' | 'lexicon') => void }).__daOpenPanel = (

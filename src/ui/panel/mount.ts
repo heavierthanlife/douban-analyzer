@@ -720,7 +720,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
 
   function open(): void {
     panel?.classList.add('open');
-    setNativeOverlayLock('panel', true);
+    setNativeOverlayLock('panel', true, minimize);
     if (mobile && triggerBtn) {
       triggerBtn.style.bottom = `${mobileButtonInset(viewportSize())}px`;
     }
@@ -1406,7 +1406,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
     closeCitation();
     root.insertAdjacentHTML('beforeend', renderCitationCard(ref, opts.url));
     positionCiteCard();
-    setNativeOverlayLock('cite', true);
+    setNativeOverlayLock('cite', true, closeCitation);
   }
 
   async function viewLast(): Promise<void> {

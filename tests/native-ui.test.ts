@@ -523,3 +523,223 @@ describe('我的小组目录（频率排序 + 默认音综置顶 + 手动多组�
     expect(cards.join(',')).toContain('已加入小组30');
   });
 });
+
+describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', () => {
+  const talksPage = (start: number, page: number, total: number, ids: string[], extra = ''): string => `<!doctype html><html><body>
+    <div id="content">
+      <h1>分页测试楼</h1>
+      <div class="topic-content">
+        <div class="topic-doc">
+          <h3><span class="from">来自: <a href="/people/op1/">楼主</a></span><span class="create-time">2026-12-11 10:00:00</span></h3>
+          <div class="topic-richtext"><p>主楼</p></div>
+        </div>
+      </div>
+      <ul id="comments">
+        ${ids
+          .map(
+            (cid, i) => `<li class="comment-item" data-cid="${cid}">
+            <div class="user-face"><a href="/people/u${i}/"></a></div>
+            <div class="reply-doc">
+              <div class="bg-img-green"><h4><a href="/people/u${i}/">用户${start + i + 1}</a><span class="pubtime">2026-12-11 11:00</span></h4></div>
+              <p class="reply-content">第 ${start + i + 1} 层内容</p>
+            </div>
+          </li>`,
+          )
+          .join('')}
+      </ul>
+      <div class="paginator">
+        ${start > 0 ? `<span class="prev"><a href="?start=${Math.max(0, start - 100)}">前页</a></span>` : ''}
+        <span class="thispage" data-total-page="${total}">${page}</span>
+        ${start + 100 < total * 100 ? `<span class="next"><a href="?start=${start + 100}">后页</a></span>` : ''}
+      </div>
+      ${extra}
+    </div>
+  </body></html>`;
+
+  const replyForm = (withFile: boolean): string => `
+      <form name="comment_form" action="/group/topic/777/add_comment">
+        <input type="hidden" name="ck" value="ck_777">
+        <textarea name="rv_comment"></textarea>
+        ${withFile ? '<input type="file" name="file" />' : ''}
+        <input type="submit" name="submit_btn" value="发送" />
+      </form>`;
+
+  function bootTopic(html: string, url: string): { dom: JSDOM; shadow: ShadowRoot } {
+    const dom = new JSDOM(html, { url });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+    const storage = new Map<string, unknown>();
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      storage: {
+        local: {
+          get: async (keys: string[]) => Object.fromEntries(keys.filter((k) => storage.has(k)).map((k) => [k, storage.get(k)])),
+          set: async (items: Record<string, unknown>) => {
+            for (const [k, v] of Object.entries(items)) storage.set(k, v);
+          },
+        },
+      },
+    };
+    installNativeViews();
+    const shadow = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
+    return { dom, shadow };
+  }
+
+  it('第 2 页打开时，点「加载第 1 页」会把上一页拼到最前面，楼层连成一条线', async () => {
+    const page2 = talksPage(100, 2, 3, ['p2a', 'p2b'], replyForm(true));
+    const page1 = talksPage(0, 1, 3, ['p1a', 'p1b', 'p1c'], replyForm(true));
+
+    const fetched: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      fetched.push(String(input));
+      return new Response(page1, { status: 200 });
+    }) as typeof fetch;
+
+    const { shadow } = bootTopic(page2, 'https://www.douban.com/group/topic/777/?start=100');
+
+    // 第 2 页自己的 2 层
+    expect(shadow.querySelectorAll('.nu-comment')).toHaveLength(2);
+    expect(shadow.querySelectorAll('.nu-floor-num')[0]?.textContent).toBe('#101');
+
+    const prevBtn = shadow.querySelector<HTMLElement>('[data-act="load-prev"]');
+    expect(prevBtn?.textContent).toContain('第 1 页');
+    prevBtn!.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(fetched[0]).not.toContain('start=100');
+    const floors = Array.from(shadow.querySelectorAll('.nu-floor-num')).map((el) => el.textContent);
+    expect(floors).toEqual(['#1', '#2', '#3', '#101', '#102']);
+    // 已经不是第 1 页了，往上加载按钮要收起来
+    expect(shadow.querySelector('[data-act="load-prev"]')).toBeNull();
+  });
+
+  it('页首继续上滑（下拉手势）等于「进上一页」，不是刷新整页', async () => {
+    const page2 = talksPage(100, 2, 2, ['p2a'], replyForm(true));
+    const page1 = talksPage(0, 1, 2, ['p1a'], replyForm(true));
+
+    const fetched: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      fetched.push(String(input));
+      return new Response(page1, { status: 200 });
+    }) as typeof fetch;
+
+    const { dom, shadow } = bootTopic(page2, 'https://www.douban.com/group/topic/777/?start=100');
+    expect(shadow.querySelectorAll('.nu-comment')).toHaveLength(1);
+
+    const touch = (type: string, clientY: number): Event => {
+      const ev = new dom.window.Event(type, { cancelable: true, bubbles: true }) as Event & { touches: unknown[] };
+      Object.defineProperty(ev, 'touches', {
+        value: type === 'touchend' ? [] : [{ clientX: 0, clientY }],
+      });
+      return ev;
+    };
+
+    dom.window.dispatchEvent(touch('touchstart', 100));
+    dom.window.dispatchEvent(touch('touchmove', 140));
+    dom.window.dispatchEvent(touch('touchmove', 200));
+    // 拉满时提示条要亮出来
+    expect(shadow.querySelector('.nu-pull-hint')?.classList.contains('ready')).toBe(true);
+    dom.window.dispatchEvent(touch('touchend', 200));
+    await new Promise((r) => setTimeout(r, 20));
+
+    // 第 1 页就是不带宽度的地址（没有 start 参数），不能再去请求 start=100
+    expect(fetched[0]).not.toContain('start=100');
+    expect(shadow.querySelectorAll('.nu-comment')).toHaveLength(2);
+  });
+
+  it('回帖抽屉内直接传图 + 输验证码：不再需要切原网页', async () => {
+    const withCaptcha = talksPage(
+      0,
+      1,
+      1,
+      ['c1'],
+      `${replyForm(true)}
+       <div class="captcha_block">
+         <img id="captcha_image" src="https://www.douban.com/misc/captcha?id=abc&size=s" />
+         <input type="hidden" name="captcha-id" value="cap-1" />
+       </div>`,
+    );
+    // 第一次发送：豆瓣要求验证码（返回新的 captcha-id）
+    const captchaHtml = `<html><body><img id="captcha_image" src="/misc/captcha?id=xyz" /><input type="hidden" name="captcha-id" value="cap-2" /></body></html>`;
+    // 第二次发送：成功（回到帖子页）
+    const okHtml = talksPage(0, 1, 1, ['c1', 'c2'], replyForm(true));
+
+    const posts: Array<{ url: string; body: BodyInit | null | undefined }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? 'GET').toUpperCase() === 'POST') {
+        posts.push({ url: String(input), body: init?.body });
+        return new Response(posts.length === 1 ? captchaHtml : okHtml, { status: 200 });
+      }
+      return new Response(okHtml, { status: 200 });
+    }) as typeof fetch;
+
+    const { dom, shadow } = bootTopic(withCaptcha, 'https://www.douban.com/group/topic/777/');
+
+    shadow.querySelector<HTMLElement>('[data-act="open-reply"]')!.click();
+    const sheet = shadow.querySelector('.nu-reply-sheet');
+    expect(sheet).toBeTruthy();
+    // 页面本身带验证码 → 抽屉里直接把图摆出来，不需要再切原网页
+    expect(shadow.querySelector('.nu-captcha-img')?.getAttribute('src')).toContain('captcha');
+    expect(shadow.querySelector('[data-r="pick"]')?.textContent).toContain('添加图片');
+
+    // 选一张图
+    const fileInput = shadow.querySelector<HTMLInputElement>('input[data-role="file"]')!;
+    const file = new File(['fake-png'], 'shot.png', { type: 'image/png' });
+    Object.defineProperty(fileInput, 'files', { value: [file], configurable: true });
+    fileInput.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    expect(shadow.querySelector('.nu-attach-chip')?.textContent).toContain('shot.png');
+
+    // 填文字后发送
+    shadow.querySelector<HTMLTextAreaElement>('.nu-reply-textarea')!.value = '这楼说得对';
+    shadow.querySelector<HTMLInputElement>('.nu-captcha-input')!.value = 'ab12';
+    shadow.querySelector<HTMLElement>('[data-r="send"]')!.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(posts).toHaveLength(1);
+    expect(posts[0]?.url).toContain('/group/topic/777/add_comment');
+    const fd = posts[0]?.body as FormData;
+    expect(fd).toBeInstanceOf(FormData);
+    expect(fd.get('rv_comment')).toBe('这楼说得对');
+    expect(fd.get('ck')).toBe('ck_777');
+    expect(fd.get('captcha-id')).toBe('cap-1');
+    expect(fd.get('captcha-solution')).toBe('ab12');
+    expect(fd.get('file')).toBeInstanceOf(File);
+
+    // 服务端要求换新验证码 → 抽屉仍在，换成新的 captcha-id 再发
+    expect(shadow.querySelector('.nu-reply-error')?.textContent).toContain('验证码');
+    shadow.querySelector<HTMLInputElement>('.nu-captcha-input')!.value = 'zz99';
+    shadow.querySelector<HTMLElement>('[data-r="send"]')!.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(posts).toHaveLength(2);
+    expect((posts[1]?.body as FormData).get('captcha-id')).toBe('cap-2');
+    expect((posts[1]?.body as FormData).get('captcha-solution')).toBe('zz99');
+    // 成功后抽屉关闭（改为就地刷新，不再整页重载）
+    expect(shadow.querySelector('.nu-reply-sheet')).toBeNull();
+  });
+
+  it('整座楼都缓存过之后，重进楼层仍在、可上下无缝滚动', async () => {
+    const page1 = talksPage(0, 1, 2, ['a1', 'a2'], replyForm(true));
+    const page2 = talksPage(100, 2, 2, ['b1'], replyForm(true));
+
+    // 先在「第 1 页」把下一页也抓下来，形成完整缓存
+    globalThis.fetch = (async () => new Response(page2, { status: 200 })) as typeof fetch;
+    const { dom, shadow } = bootTopic(page1, 'https://www.douban.com/group/topic/777/');
+    shadow.querySelector<HTMLElement>('[data-act="load-more"]')!.click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(shadow.querySelectorAll('.nu-comment')).toHaveLength(3);
+    const doneTexts = Array.from(shadow.querySelectorAll('.nu-page-edge.done')).map((el) => el.textContent ?? '');
+    expect(doneTexts.join('|')).toContain('已缓存全部 2 页');
+
+    // 卸载再重新进楼（这次真实页面只解析出第 1 页）→ 缓存里的第 2 页直接铺回来
+    dom.window.document.getElementById('da-native-root')!.remove();
+    globalThis.fetch = (async () => new Response(page1, { status: 200 })) as typeof fetch;
+    installNativeViews();
+    const again = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
+    expect(again.querySelectorAll('.nu-comment')).toHaveLength(3);
+    const againDone = Array.from(again.querySelectorAll('.nu-page-edge.done')).map((el) => el.textContent ?? '');
+    expect(againDone.join('|')).toContain('已缓存全部 2 页');
+    // 楼层顺序仍然是 1、2、101，没有因为读缓存而乱序
+    const floors = Array.from(again.querySelectorAll('.nu-floor-num')).map((el) => el.textContent);
+    expect(floors).toEqual(['#1', '#2', '#101']);
+  });
+});

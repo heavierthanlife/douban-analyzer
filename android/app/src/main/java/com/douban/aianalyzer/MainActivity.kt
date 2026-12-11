@@ -72,6 +72,17 @@ class MainActivity : AppCompatActivity() {
     private var lastWebTabId: Int = R.id.nav_group
     private var lastUtilityKind: String = ""
 
+    /** 帖子详情层的入口页与它下面原来那一层：返回时精确回到原来那一页，而不是一律回小组 */
+    private var detailEntryUrl = ""
+    private var detailEntryCleared = false
+    private var detailOriginLayer = "main"
+
+    /** 私信/设置层切 Tab 时清一次历史，避免「返回」在几个 Tab 之间来回弹 */
+    private var pendingUtilityHistoryClear = false
+
+    /** 根页连按两次返回才退出 */
+    private var lastBackPressedAt = 0L
+
     private var mobileUserAgent = ""
     /** 桌面 Chrome UA：www.douban.com 在 Mobile UA 下会隐藏回帖、豆邮 404、账号设置页引导下载 App */
     private val desktopUserAgent =
@@ -326,10 +337,7 @@ class MainActivity : AppCompatActivity() {
                 val full = DoubanRouter.toFullDoubanUrl(url)
                 // 在底层列表页或私信里点进具体帖子时，压入上层 detailWebView，保留底层列表滚动位置！
                 if (layer != "detail" && DoubanRouter.isTopicUrl(full)) {
-                    if (layer == "utility") {
-                        bottomNav.selectedItemId = R.id.nav_group
-                        showGroupTab()
-                    }
+                    // 不开新 Tab、不切换底栏：返回时原样回到点进来时那一页
                     openDetailPage(full)
                     return true
                 }
@@ -375,6 +383,7 @@ class MainActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, url, favicon)
                 bridgeHost.setOverlayOpen(layer, false)
+                bridgeHost.setPullGesture(layer, false)
                 if (url == "about:blank") return
                 if (DoubanRouter.isDoubanFeedHome(url)) {
                     view.stopLoading()
@@ -414,6 +423,21 @@ class MainActivity : AppCompatActivity() {
                 swipe.isRefreshing = false
                 if (url == "about:blank") return
                 CookieManager.getInstance().flush()
+
+                // 详情层的入口页清一次历史：返回键于是在入口页上直接整层退出，
+                // 而不是先回退到一个 blank 页、再按一次才关掉（原来那份「回退两次」就是这里漏的）
+                if (layer == "detail" && !detailEntryCleared && samePage(url, detailEntryUrl)) {
+                    detailEntryCleared = true
+                    view.post {
+                        if (samePage(view.url ?: "", detailEntryUrl)) view.clearHistory()
+                    }
+                }
+                // 私信/设置切 Tab 后清一次历史，避免「返回」在两个 Tab 之间来回弹
+                if (layer == "utility" && pendingUtilityHistoryClear) {
+                    pendingUtilityHistoryClear = false
+                    view.post { view.clearHistory() }
+                }
+
                 if (isActiveLayer(layer)) {
                     updateTopBarForUrl(url, view.title)
                 }
@@ -515,7 +539,9 @@ class MainActivity : AppCompatActivity() {
         mainWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "main"), "__DA_ANDROID__")
         mainWebView.webViewClient = buildDoubanWebClient(layer = "main", swipe = swipeRefresh)
         mainWebView.webChromeClient = buildDoubanChromeClient(layer = "main")
-        swipeRefresh.setOnChildScrollUpCallback { _, _ -> bridgeHost.mainOverlayOpen || mainWebView.scrollY > 0 }
+        swipeRefresh.setOnChildScrollUpCallback { _, _ ->
+            bridgeHost.mainPullGesture || bridgeHost.mainOverlayOpen || mainWebView.scrollY > 0
+        }
         swipeRefresh.setColorSchemeColors(ContextCompat.getColor(this, R.color.douban_green))
         swipeRefresh.setOnRefreshListener { mainWebView.reload() }
 
@@ -525,7 +551,9 @@ class MainActivity : AppCompatActivity() {
         detailWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "detail"), "__DA_ANDROID__")
         detailWebView.webViewClient = buildDoubanWebClient(layer = "detail", swipe = swipeDetail)
         detailWebView.webChromeClient = buildDoubanChromeClient(layer = "detail")
-        swipeDetail.setOnChildScrollUpCallback { _, _ -> bridgeHost.detailOverlayOpen || detailWebView.scrollY > 0 }
+        swipeDetail.setOnChildScrollUpCallback { _, _ ->
+            bridgeHost.detailPullGesture || bridgeHost.detailOverlayOpen || detailWebView.scrollY > 0
+        }
         swipeDetail.setColorSchemeColors(ContextCompat.getColor(this, R.color.douban_green))
         swipeDetail.setOnRefreshListener { detailWebView.reload() }
 
@@ -535,12 +563,18 @@ class MainActivity : AppCompatActivity() {
         utilityWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "utility"), "__DA_ANDROID__")
         utilityWebView.webViewClient = buildDoubanWebClient(layer = "utility", swipe = swipeUtility)
         utilityWebView.webChromeClient = buildDoubanChromeClient(layer = "utility")
-        swipeUtility.setOnChildScrollUpCallback { _, _ -> bridgeHost.utilityOverlayOpen || utilityWebView.scrollY > 0 }
+        swipeUtility.setOnChildScrollUpCallback { _, _ ->
+            bridgeHost.utilityPullGesture || bridgeHost.utilityOverlayOpen || utilityWebView.scrollY > 0
+        }
         swipeUtility.setColorSchemeColors(ContextCompat.getColor(this, R.color.douban_green))
         swipeUtility.setOnRefreshListener { utilityWebView.reload() }
     }
 
     private fun openDetailPage(url: String) {
+        // 记住「底下原来是哪一层」：从私信点进楼，返回就该回到私信，而不是被拽回小组
+        detailOriginLayer = if (swipeUtility.visibility == View.VISIBLE) "utility" else "main"
+        detailEntryUrl = url
+        detailEntryCleared = false
         optionsWebView.visibility = View.INVISIBLE
         swipeUtility.visibility = View.GONE
         swipeDetail.visibility = View.VISIBLE
@@ -553,15 +587,34 @@ class MainActivity : AppCompatActivity() {
         updateTopBarForUrl(url, "加载中…")
     }
 
+    /** 详情页是不是「还在入口那一页上」（是的话返回键应该整层退出，而不是回退到一个空白页） */
+    private fun samePage(a: String, b: String): Boolean {
+        if (a.isEmpty() || b.isEmpty()) return false
+        fun norm(u: String): String = u.trim().removeSuffix("/").substringBefore('#').replace("?start=0&", "?").replace("?start=0", "")
+        return norm(a) == norm(b)
+    }
+
     private fun closeDetailPage() {
         if (swipeDetail.visibility != View.VISIBLE) return
         bridgeHost.setOverlayOpen("detail", false)
+        bridgeHost.setPullGesture("detail", false)
         swipeDetail.visibility = View.GONE
         progressBar.visibility = View.GONE
         detailWebView.stopLoading()
         detailWebView.loadUrl("about:blank")
         detailWebView.clearHistory()
-        updateTopBarForUrl(mainWebView.url ?: "", mainWebView.title)
+        detailEntryUrl = ""
+        detailEntryCleared = false
+        // 回到原来那一层：私信就在私信，小组就在小组，页面与滚动位置都不动
+        if (detailOriginLayer == "utility") {
+            val kind = lastUtilityKind.ifBlank { "doumail" }
+            showUtilityTab(kind, if (kind == "account") DoubanRouter.ACCOUNT_URL else DoubanRouter.DOUMAIL_HOME)
+        } else {
+            showGroupTab()
+        }
+        detailOriginLayer = "main"
+        val activeView = if (swipeUtility.visibility == View.VISIBLE) utilityWebView else mainWebView
+        updateTopBarForUrl(activeView.url ?: "", activeView.title)
     }
 
     private fun launchFileChooser(
@@ -588,7 +641,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnBackGroup.setOnClickListener {
-            closeDetailPage()
+            if (swipeDetail.visibility == View.VISIBLE) {
+                closeDetailPage()
+                return@setOnClickListener
+            }
             bottomNav.selectedItemId = R.id.nav_group
             showGroupTab()
             loadDoubanUrl(mainWebView, DoubanRouter.GROUP_HOME)
@@ -626,6 +682,8 @@ class MainActivity : AppCompatActivity() {
             when (item.itemId) {
                 R.id.nav_group -> {
                     lastWebTabId = R.id.nav_group
+                    // 点底栏就是「我要看列表」：先退出上层详情，再回小组
+                    if (swipeDetail.visibility == View.VISIBLE) closeDetailPage()
                     showGroupTab()
                     val cur = mainWebView.url ?: ""
                     if (cur.isBlank() || cur == "about:blank") {
@@ -635,11 +693,13 @@ class MainActivity : AppCompatActivity() {
                 }
                 R.id.nav_doumail -> {
                     lastWebTabId = R.id.nav_doumail
+                    if (swipeDetail.visibility == View.VISIBLE) closeDetailPage()
                     showUtilityTab("doumail", DoubanRouter.DOUMAIL_HOME)
                     true
                 }
                 R.id.nav_account -> {
                     lastWebTabId = R.id.nav_account
+                    if (swipeDetail.visibility == View.VISIBLE) closeDetailPage()
                     showUtilityTab("account", DoubanRouter.ACCOUNT_URL)
                     true
                 }
@@ -702,6 +762,7 @@ class MainActivity : AppCompatActivity() {
             (kind == "account" && !cur.contains("/accounts") && !cur.contains("/passport"))
         lastUtilityKind = kind
         if (needLoad) {
+            pendingUtilityHistoryClear = true
             loadDoubanUrl(utilityWebView, defaultUrl)
             updateTopBarForUrl(defaultUrl, null)
         } else {
@@ -815,17 +876,47 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** 当前活跃层是否还有 JS 浮层等着被关（回复抽屉 / 灯箱 / AI 面板 / 翻页栅格） */
+    private fun activeLayerHasJsOverlay(): Boolean {
+        if (optionsWebView.visibility == View.VISIBLE) return false
+        return when {
+            swipeUtility.visibility == View.VISIBLE -> bridgeHost.utilityOverlayOpen
+            swipeDetail.visibility == View.VISIBLE -> bridgeHost.detailOverlayOpen
+            else -> bridgeHost.mainOverlayOpen
+        }
+    }
+
+    private fun activeLayerView(): WebView = when {
+        optionsWebView.visibility == View.VISIBLE -> optionsWebView
+        swipeUtility.visibility == View.VISIBLE -> utilityWebView
+        swipeDetail.visibility == View.VISIBLE -> detailWebView
+        else -> mainWebView
+    }
+
+    private fun isGroupHomeUrl(url: String): Boolean {
+        val path = Uri.parse(url).path?.lowercase() ?: return false
+        return path == "/group/mine" || path == "/group/mine/" ||
+            (path.startsWith("/group/people/") && path.endsWith("/joins")) ||
+            path == "/group" || path == "/group/"
+    }
+
+    /**
+     * 返回键的优先级（对齐原版豆瓣 App 与安卓直觉）：
+     *
+     *  1. AI 设置 Tab → 回上一个网页 Tab
+     *  2. 任何开着的浮层（回复抽屉 / 灯箱 / AI 面板 / 翻页栅格）→ 只关浮层，页面不动
+     *  3. 帖子详情层 → 层内有历史就回退，已经在入口页就整层退出到原来那一层
+     *  4. 私信 / 豆瓣设置层 → 有历史就回退，没有就回小组
+     *  5. 小组层 → 有历史就回退，没有就先回小组首页
+     *  6. 真正到底了 → 连按两次才退出（第一次给了「再按一次退出」提示）
+     */
     private fun handleStepBack(): Boolean {
         if (optionsWebView.visibility == View.VISIBLE) {
             bottomNav.selectedItemId = lastWebTabId
             return true
         }
-        if (swipeUtility.visibility == View.VISIBLE) {
-            if (utilityWebView.canGoBack()) {
-                utilityWebView.goBack()
-            } else {
-                bottomNav.selectedItemId = R.id.nav_group
-            }
+        if (activeLayerHasJsOverlay()) {
+            activeLayerView().evaluateJavascript("window.__daBack?.();", null)
             return true
         }
         if (swipeDetail.visibility == View.VISIBLE) {
@@ -836,8 +927,27 @@ class MainActivity : AppCompatActivity() {
             }
             return true
         }
+        if (swipeUtility.visibility == View.VISIBLE) {
+            if (utilityWebView.canGoBack()) {
+                utilityWebView.goBack()
+            } else {
+                bottomNav.selectedItemId = R.id.nav_group
+            }
+            return true
+        }
+        val cur = mainWebView.url ?: ""
         if (mainWebView.canGoBack()) {
             mainWebView.goBack()
+            return true
+        }
+        if (cur.isNotBlank() && cur != "about:blank" && !isGroupHomeUrl(cur)) {
+            loadDoubanUrl(mainWebView, DoubanRouter.GROUP_HOME)
+            return true
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastBackPressedAt > 2000L) {
+            lastBackPressedAt = now
+            Toast.makeText(this, getString(R.string.back_again_to_exit), Toast.LENGTH_SHORT).show()
             return true
         }
         return false
