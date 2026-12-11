@@ -34,12 +34,21 @@ export function findSeedPreset(
   return allSeedPresets(config).find((p) => p.id === presetId);
 }
 
-/** 这个组绑定了哪套预设；没绑定返回 undefined（=不自动灌） */
+/** 识别「我离不开音综」小组名称（自动灌入内置音综预设，其余小组保持按需载入/手动复制） */
+export function isYinzongGroupName(groupName?: string): boolean {
+  return /我离不开音综/.test((groupName ?? '').trim());
+}
+
+/** 这个组绑定了哪套预设；没显式绑定时仅「我离不开音综」自动匹配内置音综预设 */
 export function seedPresetForGroup(
   config: Pick<ConfigV2, 'seedPresets' | 'groupSeedBindings'>,
   groupId: string,
+  groupName?: string,
 ): SeedPreset | undefined {
-  return findSeedPreset(config, config.groupSeedBindings?.[groupId]);
+  const explicitId = config.groupSeedBindings?.[groupId];
+  if (explicitId) return findSeedPreset(config, explicitId);
+  if (isYinzongGroupName(groupName)) return findSeedPreset(config, BUILTIN_SEED_PRESET_ID);
+  return undefined;
 }
 
 /**

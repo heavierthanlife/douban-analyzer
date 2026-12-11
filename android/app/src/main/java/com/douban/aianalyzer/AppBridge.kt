@@ -62,8 +62,15 @@ class BridgeHost(
     @Volatile var isResponsiveMode: Boolean = true
     @Volatile var isNativeUiMode: Boolean = true
     @Volatile var isDarkMode: Boolean = false
+    @Volatile var mainOverlayOpen: Boolean = false
+    @Volatile var detailOverlayOpen: Boolean = false
     @Volatile var currentUserAgent: String =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+    fun setOverlayOpen(role: String, open: Boolean) {
+        if (role == "detail") detailOverlayOpen = open
+        else mainOverlayOpen = open
+    }
 
     private fun webViewFor(role: String): WebView? = when (role) {
         "engine" -> engineWebView
@@ -443,6 +450,9 @@ class JsBridgeEndpoint(
 
     @JavascriptInterface
     fun setDarkMode(dark: Boolean) = host.applyDarkModeFromJs(dark)
+
+    @JavascriptInterface
+    fun setOverlayOpen(open: Boolean) = host.setOverlayOpen(role, open)
 
     @JavascriptInterface
     fun markEngineReady() = host.markEngineReady()

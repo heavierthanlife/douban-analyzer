@@ -233,6 +233,7 @@
 .da-body {
   padding: 12px 14px 16px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   flex: 1;
 }
 
@@ -477,6 +478,7 @@
 .da-drawer-body {
   padding: 14px 16px 20px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .da-lex-toolbar {
   display: flex;
@@ -1230,12 +1232,12 @@
   font-size: 12px;
 }
 
-/* 引用原文弹层：盖在面板上，关掉就回到原来的结果位置 */
+/* 引用原文弹层：盖在面板与历史抽屉之上，关掉就回到原来的结果位置 */
 .da-cite-backdrop {
   /* 只负责"点外面关闭"的遮罩；卡片自己的位置由 JS 按主面板算 */
   position: fixed;
   inset: 0;
-  z-index: 40;
+  z-index: 2147483005;
   background: transparent;   /* 默认不压暗：弹层贴在面板外侧，遮住阅读不合适 */
   animation: da-fade-in 0.12s ease;
 }
@@ -1271,6 +1273,7 @@
   white-space: pre-wrap;
   word-break: break-word;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .da-cite-foot {
   display: flex;
@@ -1465,15 +1468,154 @@
   -webkit-overflow-scrolling: touch;
 }
 
-/* 抽屉里的次要按钮也放大到可点区域 */
+/* 抽屉里的次要按钮：兼顾点按手感和排布紧凑 */
 .da-root.mobile .da-mini {
-  min-height: 40px;
-  padding: 6px 12px;
-  font-size: 13px;
+  min-height: 36px;
+  padding: 5px 11px;
+  font-size: 12.5px;
+}
+.da-root.mobile .da-batch-quick {
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.da-root.mobile .da-batch-quick .da-mini,
+.da-root.mobile .da-batch-kw .da-mini,
+.da-root.mobile .da-lex-toolbar .da-mini {
+  min-height: 28px;
+  padding: 4px 9px;
+  font-size: 12px;
+  border-radius: 14px;
+}
+.da-root.mobile .da-batch-list {
+  max-height: 50vh;
+  overscroll-behavior: contain;
+}
+.da-root.mobile .da-history-list {
+  max-height: none;
+}
+.da-root.mobile .da-lex-candidates {
+  max-height: 45vh;
+  overscroll-behavior: contain;
+}
+.da-root.mobile .da-drawer {
+  max-height: 92vh;
+}
+.da-root.mobile .da-drawer-toolbar {
+  gap: 5px;
+}
+.da-root.mobile .da-drawer-toolbar .da-input,
+.da-root.mobile .da-lex-toolbar .da-input {
+  flex: 1 1 100%;
+  min-width: 0;
+  font-size: 15px;
+  min-height: 36px;
+}
+.da-root.mobile .da-history-actions .da-mini {
+  min-height: 30px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.da-root.mobile .da-lex-row {
+  flex-wrap: wrap;
+}
+.da-root.mobile .da-lex-actions {
+  width: 100%;
+  justify-content: flex-end;
+}
+.da-root.mobile .da-manual-row {
+  flex-wrap: wrap;
+}
+.da-root.mobile .da-manual-row .da-input {
+  width: 100%;
+  min-width: 0;
 }
 .da-root.mobile .da-action {
-  min-height: 44px;
-  padding: 8px 16px;
+  min-height: 40px;
+  padding: 7px 14px;
+}
+
+/* 方案 A：结果页抬头 Meta 极简 1 行折叠条（默认收起） */
+.da-meta-fold {
+  margin: 2px 0 10px;
+  border: none;
+  background: transparent;
+}
+.da-meta-fold > .da-fold-summary {
+  padding: 3px 2px;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--da-muted);
+}
+.da-meta-fold > .da-fold-body {
+  padding: 8px 10px;
+  margin-top: 4px;
+  border: 1px solid var(--da-border);
+  border-radius: 8px;
+  background: var(--da-card);
+}
+
+/* 组内汇总富文本卡片排版（保留导出 Markdown 源码，阅读更美观） */
+.da-digest-rich {
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--da-fg);
+}
+.da-digest-rich h3 {
+  margin: 12px 0 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--da-accent);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.da-digest-rich h4 {
+  margin: 10px 0 6px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--da-fg);
+}
+.da-digest-rich blockquote {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--da-accent);
+  border-radius: 6px;
+  background: var(--da-card);
+  color: var(--da-fg-2);
+  font-size: 12.5px;
+}
+.da-digest-rich ul,
+.da-digest-rich ol {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.da-digest-rich li {
+  background: var(--da-card);
+  border: 1px solid var(--da-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  word-break: break-word;
+}
+.da-digest-rich .da-md-sub {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--da-fg-2);
+  line-height: 1.5;
+}
+.da-digest-rich hr {
+  border: none;
+  border-top: 1px solid var(--da-border);
+  margin: 12px 0 8px;
+}
+.da-digest-rich p {
+  margin: 6px 0;
+  font-size: 12.5px;
+  color: var(--da-muted);
 }
 
 /* 复选框在小屏上本身很小，给它一圈命中区 */

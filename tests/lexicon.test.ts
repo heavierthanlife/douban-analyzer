@@ -569,5 +569,48 @@ describe('内置预设必须"装好就有"（用户反馈：敲定的 50 多条�
     const noStamp = { ...sealed, seededAt: undefined };
     expect(isUnusedSeedDictionary(noStamp as never, SEED_ENTRIES)).toBe(false);
   });
+
+  it('只探测到「我离不开音综」才自动匹配内置预设，其他组保持空表', async () => {
+    const { isYinzongGroupName, seedPresetForGroup } = await import('../src/lexicon/presets.js');
+    expect(isYinzongGroupName('我离不开音综')).toBe(true);
+    expect(isYinzongGroupName('豆瓣 · 我离不开音综小组')).toBe(true);
+    expect(isYinzongGroupName('娱乐吃瓜组')).toBe(false);
+
+    const cfg = { seedPresets: [], groupSeedBindings: {} };
+    expect(seedPresetForGroup(cfg, '728481', '我离不开音综')?.id).toBe('builtin-yinzong');
+    expect(seedPresetForGroup(cfg, '999999', '娱乐吃瓜组')).toBeUndefined();
+  });
+
+  it('跨组复制（合并 / 覆盖）与快照回滚工作正常', async () => {
+    const {
+      addManualEntry,
+      copyLexiconEntries,
+      emptyLexicon,
+      memoryLexiconSnapshotStore,
+    } = await import('../src/lexicon/store.js');
+    let src = emptyLexicon('g1', '我离不开音综');
+    src = addManualEntry(src, '周深', ['🐟', '卡布']);
+    src = addManualEntry(src, '张杰', ['土土']);
+
+    let dst = emptyLexicon('g2', '另一组');
+    dst = addManualEntry(dst, '已有艺人', ['yy']);
+
+    const snaps = memoryLexiconSnapshotStore();
+    await snaps.push('g2', dst, '复制前');
+    const merged = copyLexiconEntries(dst, src, 'merge');
+    expect(merged.added).toBe(2);
+    expect(merged.lexicon.entries.map((e) => e.canonical)).toEqual(['已有艺人', '周深', '张杰']);
+
+    // 覆盖替换后再回滚到最初只有 1 条的状态
+    await snaps.push('g2', merged.lexicon, '覆盖前');
+    const replaced = copyLexiconEntries(merged.lexicon, src, 'replace');
+    expect(replaced.lexicon.entries.map((e) => e.canonical)).toEqual(['周深', '张杰']);
+
+    const allSnaps = await snaps.list('g2');
+    expect(allSnaps).toHaveLength(2);
+    const earliest = allSnaps[1]!;
+    expect(earliest.count).toBe(1);
+    expect(earliest.entries.map((e) => e.canonical)).toEqual(['已有艺人']);
+  });
 });
 

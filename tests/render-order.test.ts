@@ -150,7 +150,8 @@ describe('结果排版：先看结论，代号对照放最后', () => {
 
   it('代号对照默认折叠，点开才看（太长、看几次就重复）', () => {
     const html = renderBody({ status: 'result', payload: payload() });
-    const fold = html.slice(html.indexOf('<details'), html.indexOf('</details>') + 10);
+    const start = html.indexOf('data-role="alias-fold"');
+    const fold = html.slice(start, html.indexOf('</details>', start) + 10);
     expect(fold).toContain('代号对照（1）');
     expect(fold).toContain('点开查看');
     // 没有 open 属性 = 默认收起
@@ -172,6 +173,13 @@ describe('结果页显示「本次使用」哪个端点', () => {
   it('老记录没有 provider 字段时不会多出一个空 chip', () => {
     const html = renderBody({ status: 'result', payload: payload() });
     expect(html).not.toContain('da-chip-provider');
+  });
+
+  it('方案 A：抬头 Meta 默认收进极简折叠条（da-meta-fold），首屏不占两排标签', () => {
+    const html = renderBody({ status: 'result', payload: payload() });
+    expect(html).toContain('class="da-fold da-meta-fold"');
+    expect(html).not.toContain('class="da-fold da-meta-fold" open');
+    expect(html).toContain('data-role="meta-fold"');
   });
 });
 

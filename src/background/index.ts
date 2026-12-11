@@ -5,6 +5,8 @@ import { testConnection } from '../providers/connection-test.js';
 import { IdbHistoryStore } from './history.js';
 import {
   chromeLexiconStore,
+  chromeLexiconSnapshotStore,
+  copyLexiconEntries,
   emptyLexicon,
   isUnusedSeedDictionary,
   type LexiconStore,
@@ -13,6 +15,7 @@ import {
 import {
   BUILTIN_SEED_PRESET_ID,
   findSeedPreset,
+  isYinzongGroupName,
   presetEntriesFromLexicon,
   seedPresetForGroup,
 } from '../lexicon/presets.js';
@@ -86,6 +89,7 @@ const history = new IdbHistoryStore();
 const editUndo = new Map<string, { entry: HistoryEntry; at: number }>();
 const storage: StorageLike = chromeStorage();
 const lexiconStore: LexiconStore = chromeLexiconStore(storage);
+const snapshotStore = chromeLexiconSnapshotStore(storage);
 const tasks = new TaskRegistry({ storage });
 const logDeps: LogDeps = { storage };
 let batchConfig: ConfigV2 | null = null;
@@ -679,7 +683,12 @@ export interface AnalyzeTopicInput {
 async function analyzeTopic(input: AnalyzeTopicInput): Promise<RunnerResult> {
   // 分析一开始就把配置拍死：中途在设置页切供应商/模型，不会影响这一轮，
   // 下一次分析才生效（用户明确要求的行为）。
-  const config = input.config ?? (await loadConfig(storage));
+  const rawConfig = input.config ?? (await loadConfig(storage));
+  const presetUrl = resolvePreset(rawConfig).baseUrl;
+  const config: ConfigV2 =
+    input.batchId && presetUrl.includes('api-maas.teleai.com.cn') && rawConfig.analysis.mapConcurrency > 1
+      ? { ...rawConfig, analysis: { ...rawConfig.analysis, mapConcurrency: 1 } }
+      : rawConfig;
   const started = Date.now();
   void appendLog(logDeps, {
     level: 'info',
@@ -1017,6 +1026,15 @@ type Message =
   | { type: 'lexicon:extract'; groupId: string; groupName: string }
   | { type: 'lexicon:forget'; groupId: string }
   | { type: 'lexicon:applySeed'; groupId: string; groupName: string; presetId?: string }
+  | {
+      type: 'lexicon:copyFromGroup';
+      sourceGroupId: string;
+      targetGroupId: string;
+      targetGroupName?: string;
+      mode?: 'merge' | 'replace';
+    }
+  | { type: 'lexicon:snapshots'; groupId: string }
+  | { type: 'lexicon:rollback'; groupId: string; snapshotId?: string }
   | {
       type: 'lexicon:propose';
       groupId: string;
@@ -1524,16 +1542,16 @@ async function handleMessage(msg: Message): Promise<unknown> {
     case 'lexicon:get': {
       const existing = await lexiconStore.get(msg.groupId);
       const config = await loadConfig(storage);
-      // 只有绑定了预设的小组才自动灌；没绑定（比如乐子组）就保持空表。
-      // 每套预设是独立的，🐟 在音综预设里是周深，在乐子组自己的预设里可以是虞书欣。
-      const preset = seedPresetForGroup(config, msg.groupId);
-      let lexicon = existing ?? emptyLexicon(msg.groupId, msg.groupName || '');
+      const resolvedName = msg.groupName || existing?.groupName || '';
+      // 显式绑定了预设、或群名为「我离不开音综」时才自动灌入；其它小组保持空表按需手动载入/复制。
+      const preset = seedPresetForGroup(config, msg.groupId, resolvedName);
+      let lexicon = existing ?? emptyLexicon(msg.groupId, resolvedName);
       let seededNow = false;
       if (preset && !lexicon.seededAt) {
         const seeded = applySeed(lexicon, preset.entries);
         lexicon = {
           ...seeded.lexicon,
-          groupName: msg.groupName || lexicon.groupName,
+          groupName: resolvedName || lexicon.groupName,
           seededAt: Date.now(),
           seededPreset: preset.id,
         };
@@ -1566,6 +1584,30 @@ async function handleMessage(msg: Message): Promise<unknown> {
         pending: {},
         updatedAt: Date.now(),
       };
+      if (msg.type === 'lexicon:exportText') {
+        return { ok: true, text: exportText(current) };
+      }
+      const snapReason = (() => {
+        switch (msg.type) {
+          case 'lexicon:add':
+            return `新增「${msg.canonical}」前`;
+          case 'lexicon:confirm':
+            return `确认「${msg.canonical}」前`;
+          case 'lexicon:delete':
+            return `删除「${msg.canonical}」前`;
+          case 'lexicon:archive':
+            return `${msg.archived ? '归档' : '恢复'}「${msg.canonical}」前`;
+          case 'lexicon:setAliases':
+            return `修改「${msg.canonical}」叫法前`;
+          case 'lexicon:rename':
+            return `改名「${msg.from}」前`;
+          case 'lexicon:merge':
+            return `合并「${msg.merge}」→「${msg.keep}」前`;
+          case 'lexicon:importText':
+            return '批量导入词典前';
+        }
+      })();
+      await snapshotStore.push(msg.groupId, current, snapReason);
       let next = current;
       switch (msg.type) {
         case 'lexicon:add':
@@ -1602,8 +1644,6 @@ async function handleMessage(msg: Message): Promise<unknown> {
           await lexiconStore.save(next);
           return { ok: true, lexicon: next, added: result.added };
         }
-        case 'lexicon:exportText':
-          return { ok: true, text: exportText(current) };
       }
       // 词条已经建了，对应的候选词就没必要继续攒着
       next = prunePending(next);
@@ -1614,7 +1654,7 @@ async function handleMessage(msg: Message): Promise<unknown> {
       const config = await loadConfig(storage);
       const preset =
         findSeedPreset(config, msg.presetId) ??
-        seedPresetForGroup(config, msg.groupId) ??
+        seedPresetForGroup(config, msg.groupId, msg.groupName) ??
         findSeedPreset(config, BUILTIN_SEED_PRESET_ID);
       if (!preset) return { ok: false, error: '找不到要载入的预设' };
       const current = (await lexiconStore.get(msg.groupId)) ?? {
@@ -1624,6 +1664,7 @@ async function handleMessage(msg: Message): Promise<unknown> {
         pending: {},
         updatedAt: Date.now(),
       };
+      await snapshotStore.push(msg.groupId, current, `载入「${preset.name}」前`);
       const result = applySeed(current, preset.entries);
       const lexicon = {
         ...result.lexicon,
@@ -1633,6 +1674,53 @@ async function handleMessage(msg: Message): Promise<unknown> {
       };
       await lexiconStore.save(lexicon);
       return { ok: true, lexicon, added: result.added, skipped: result.skipped };
+    }
+    case 'lexicon:copyFromGroup': {
+      const source = await lexiconStore.get(msg.sourceGroupId);
+      if (!source || source.entries.filter((e) => !e.archived).length === 0) {
+        return { ok: false, error: '来源小组的词典是空的' };
+      }
+      const current = (await lexiconStore.get(msg.targetGroupId)) ?? {
+        groupId: msg.targetGroupId,
+        groupName: msg.targetGroupName ?? '',
+        entries: [],
+        pending: {},
+        updatedAt: Date.now(),
+      };
+      const mode = msg.mode === 'replace' ? 'replace' : 'merge';
+      await snapshotStore.push(
+        msg.targetGroupId,
+        current,
+        `${mode === 'replace' ? '覆盖' : '合并'}复制自「${source.groupName || source.groupId}」前`,
+      );
+      const result = copyLexiconEntries(
+        { ...current, groupName: msg.targetGroupName || current.groupName },
+        source,
+        mode,
+      );
+      await lexiconStore.save(result.lexicon);
+      return { ok: true, lexicon: result.lexicon, added: result.added, skipped: result.skipped };
+    }
+    case 'lexicon:snapshots': {
+      const list = await snapshotStore.list(msg.groupId);
+      return {
+        ok: true,
+        snapshots: list.map(({ id, at, reason, count }) => ({ id, at, reason, count })),
+      };
+    }
+    case 'lexicon:rollback': {
+      const snap = await snapshotStore.get(msg.groupId, msg.snapshotId);
+      if (!snap) return { ok: false, error: '没有可回滚的历史快照' };
+      const current = (await lexiconStore.get(msg.groupId)) ?? emptyLexicon(msg.groupId, '');
+      await snapshotStore.push(msg.groupId, current, `回滚到「${snap.reason}」前`);
+      const restored = {
+        ...current,
+        entries: snap.entries.map((e) => ({ ...e, aliases: [...e.aliases] })),
+        seededAt: current.seededAt ?? Date.now(),
+        updatedAt: Date.now(),
+      };
+      await lexiconStore.save(restored);
+      return { ok: true, lexicon: restored, restoredFrom: { id: snap.id, reason: snap.reason, count: snap.count } };
     }
     case 'lexicon:propose': {
       const candidates = (Array.isArray(msg.candidates) ? msg.candidates : []).filter(
@@ -1749,7 +1837,22 @@ async function handleMessage(msg: Message): Promise<unknown> {
       return { ok: true, preset: updated, config: next, count: entries.length, groupName };
     }
     case 'lexicon:forget': {
-      await lexiconStore.remove(msg.groupId);
+      const existing = await lexiconStore.get(msg.groupId);
+      if (existing) {
+        await snapshotStore.push(msg.groupId, existing, '清空本组词典前');
+      }
+      if (existing && isYinzongGroupName(existing.groupName)) {
+        await lexiconStore.save({
+          ...existing,
+          entries: [],
+          pending: {},
+          seededAt: existing.seededAt ?? Date.now(),
+          seededPreset: undefined,
+          updatedAt: Date.now(),
+        });
+      } else {
+        await lexiconStore.remove(msg.groupId);
+      }
       // 删除整套词表时顺手解除绑定，否则下次进这个组又会自己长回来
       const config = await loadConfig(storage);
       if (config.groupSeedBindings[msg.groupId]) {

@@ -331,6 +331,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                bridgeHost.setOverlayOpen(if (isDetailLayer) "detail" else "main", false)
                 if (url == "about:blank") return
                 if (DoubanRouter.isDoubanFeedHome(url)) {
                     view.stopLoading()
@@ -459,7 +460,7 @@ class MainActivity : AppCompatActivity() {
         mainWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "main"), "__DA_ANDROID__")
         mainWebView.webViewClient = buildDoubanWebClient(isDetailLayer = false, swipe = swipeRefresh)
         mainWebView.webChromeClient = buildDoubanChromeClient(isDetailLayer = false)
-        swipeRefresh.setOnChildScrollUpCallback { _, _ -> mainWebView.scrollY > 0 }
+        swipeRefresh.setOnChildScrollUpCallback { _, _ -> bridgeHost.mainOverlayOpen || mainWebView.scrollY > 0 }
         swipeRefresh.setColorSchemeColors(ContextCompat.getColor(this, R.color.douban_green))
         swipeRefresh.setOnRefreshListener { mainWebView.reload() }
 
@@ -469,7 +470,7 @@ class MainActivity : AppCompatActivity() {
         detailWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "detail"), "__DA_ANDROID__")
         detailWebView.webViewClient = buildDoubanWebClient(isDetailLayer = true, swipe = swipeDetail)
         detailWebView.webChromeClient = buildDoubanChromeClient(isDetailLayer = true)
-        swipeDetail.setOnChildScrollUpCallback { _, _ -> detailWebView.scrollY > 0 }
+        swipeDetail.setOnChildScrollUpCallback { _, _ -> bridgeHost.detailOverlayOpen || detailWebView.scrollY > 0 }
         swipeDetail.setColorSchemeColors(ContextCompat.getColor(this, R.color.douban_green))
         swipeDetail.setOnRefreshListener { detailWebView.reload() }
     }
@@ -488,6 +489,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun closeDetailPage() {
         if (swipeDetail.visibility != View.VISIBLE) return
+        bridgeHost.setOverlayOpen("detail", false)
         swipeDetail.visibility = View.GONE
         progressBar.visibility = View.GONE
         detailWebView.stopLoading()

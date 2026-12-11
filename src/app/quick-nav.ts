@@ -8,6 +8,8 @@
  * 绝不和右下角的 🤖 AI 分析 / 🎵 批量分析按钮重合。
  */
 
+import { setNativeOverlayLock } from './overlay-lock.js';
+
 export interface PaginatorInfo {
   currentPage: number;
   totalPages: number;
@@ -205,9 +207,10 @@ const NAV_CSS = `
 }
 .qn-grid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
   gap: 8px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 2px 0;
 }
 .qn-cell {
@@ -298,6 +301,7 @@ function openPagePicker(shadow: ShadowRoot, info: PaginatorInfo): void {
   if (aiHost) aiHost.style.visibility = 'hidden';
 
   const closePicker = (): void => {
+    setNativeOverlayLock('qnav', false);
     backdrop.remove();
     if (aiHost) aiHost.style.visibility = prevAiVis;
   };
@@ -361,4 +365,5 @@ function openPagePicker(shadow: ShadowRoot, info: PaginatorInfo): void {
     if (ev.target === backdrop) closePicker();
   });
   shadow.appendChild(backdrop);
+  setNativeOverlayLock('qnav', true);
 }

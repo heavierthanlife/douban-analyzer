@@ -4,6 +4,8 @@
  *  - 支持左右滑动切换 + 顶部页码 + 双击放大/还原 + 一键保存原图到手机相册
  */
 
+import { setNativeOverlayLock } from '../overlay-lock.js';
+
 const LIGHTBOX_HOST_ID = 'da-lightbox-host';
 
 const LB_CSS = `
@@ -46,6 +48,7 @@ const LB_CSS = `
   align-items: center;
   justify-content: center;
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 8px;
   position: relative;
 }
@@ -162,10 +165,15 @@ export function openLightbox(images: string[], startIndex = 0): void {
     }
   });
 
+  const closeLightbox = (): void => {
+    setNativeOverlayLock('lightbox', false);
+    host.remove();
+  };
+
   backdrop.addEventListener('click', (ev) => {
     const act = (ev.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset['act'];
     if (act === 'close' || ev.target === stage) {
-      host.remove();
+      closeLightbox();
       return;
     }
     if (act === 'prev' && index > 0) {
@@ -181,6 +189,7 @@ export function openLightbox(images: string[], startIndex = 0): void {
 
   shadow.appendChild(backdrop);
   document.body.appendChild(host);
+  setNativeOverlayLock('lightbox', true);
   sync();
 }
 

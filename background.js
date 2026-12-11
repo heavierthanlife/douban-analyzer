@@ -1787,6 +1787,85 @@ function applySeed(l, entries) {
   }
   return { lexicon: { ...lexicon, updatedAt: Date.now() }, added, skipped };
 }
+function copyLexiconEntries(target, source, mode = "merge") {
+  const active = source.entries.filter((e) => !e.archived);
+  if (mode === "replace") {
+    const t = now();
+    const cloned = active.map((e) => ({
+      ...e,
+      aliases: [...e.aliases],
+      usedIn: 0,
+      updatedAt: t
+    }));
+    return {
+      lexicon: {
+        ...target,
+        entries: cloned,
+        seededAt: target.seededAt ?? t,
+        updatedAt: t
+      },
+      added: cloned.length,
+      skipped: 0
+    };
+  }
+  const seeds = active.filter((e) => e.status === "confirmed").map((e) => ({
+    canonical: e.canonical,
+    kind: e.kind,
+    aliases: [...e.aliases],
+    ...e.meaning ? { meaning: e.meaning } : {}
+  }));
+  const res = applySeed(target, seeds);
+  return {
+    ...res,
+    lexicon: {
+      ...res.lexicon,
+      seededAt: target.seededAt ?? now()
+    }
+  };
+}
+var SNAPSHOT_KEY = "lexiconSnapshots";
+var MAX_SNAPSHOTS_PER_GROUP = 8;
+function cloneEntries(entries) {
+  return entries.map((e) => ({ ...e, aliases: [...e.aliases] }));
+}
+function chromeLexiconSnapshotStore(storage2) {
+  const readAll = async () => {
+    const raw = await storage2.get([SNAPSHOT_KEY]);
+    const map = raw[SNAPSHOT_KEY];
+    return map && typeof map === "object" ? map : {};
+  };
+  return {
+    async list(groupId) {
+      const map = await readAll();
+      return Array.isArray(map[groupId]) ? map[groupId] : [];
+    },
+    async push(groupId, lexicon, reason) {
+      const map = await readAll();
+      const prevList = Array.isArray(map[groupId]) ? map[groupId] : [];
+      const entries = cloneEntries(lexicon.entries);
+      const serialized = JSON.stringify(entries);
+      if (prevList[0] && JSON.stringify(prevList[0].entries) === serialized) {
+        return null;
+      }
+      const snap = {
+        id: `snap-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        at: Date.now(),
+        reason,
+        count: entries.filter((e) => !e.archived).length,
+        entries
+      };
+      map[groupId] = [snap, ...prevList].slice(0, MAX_SNAPSHOTS_PER_GROUP);
+      await storage2.set({ [SNAPSHOT_KEY]: map });
+      return snap;
+    },
+    async get(groupId, snapshotId) {
+      const list = await this.list(groupId);
+      if (list.length === 0) return null;
+      if (!snapshotId) return list[0] ?? null;
+      return list.find((s) => s.id === snapshotId) ?? null;
+    }
+  };
+}
 
 // src/lexicon/seed-cn.ts
 var SEED_ENTRIES = [
@@ -1864,8 +1943,14 @@ function findSeedPreset(config, presetId) {
   if (!presetId) return void 0;
   return allSeedPresets(config).find((p) => p.id === presetId);
 }
-function seedPresetForGroup(config, groupId) {
-  return findSeedPreset(config, config.groupSeedBindings?.[groupId]);
+function isYinzongGroupName(groupName) {
+  return /我离不开音综/.test((groupName ?? "").trim());
+}
+function seedPresetForGroup(config, groupId, groupName) {
+  const explicitId = config.groupSeedBindings?.[groupId];
+  if (explicitId) return findSeedPreset(config, explicitId);
+  if (isYinzongGroupName(groupName)) return findSeedPreset(config, BUILTIN_SEED_PRESET_ID);
+  return void 0;
 }
 function presetEntriesFromLexicon(lex) {
   return (lex?.entries ?? []).filter((e) => e.status === "confirmed" && !e.archived).map((e) => ({
@@ -5263,7 +5348,7 @@ async function analyzeOne(opts) {
     lexiconLoader: async (groupId, groupName) => {
       if (!groupId) return null;
       const current = await lexiconStore2.get(groupId) ?? emptyLexicon(groupId, groupName || "");
-      const preset3 = seedPresetForGroup(config, groupId);
+      const preset3 = seedPresetForGroup(config, groupId, groupName || current.groupName);
       if (preset3 && !current.seededAt) {
         const seeded = applySeed(current, preset3.entries);
         const next = {
@@ -6779,6 +6864,7 @@ var history = new IdbHistoryStore();
 var editUndo = /* @__PURE__ */ new Map();
 var storage = chromeStorage();
 var lexiconStore = chromeLexiconStore(storage);
+var snapshotStore = chromeLexiconSnapshotStore(storage);
 var tasks = new TaskRegistry({ storage });
 var logDeps = { storage };
 var batchConfig = null;
@@ -7257,7 +7343,9 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 async function analyzeTopic(input) {
-  const config = input.config ?? await loadConfig(storage);
+  const rawConfig = input.config ?? await loadConfig(storage);
+  const presetUrl = resolvePreset(rawConfig).baseUrl;
+  const config = input.batchId && presetUrl.includes("api-maas.teleai.com.cn") && rawConfig.analysis.mapConcurrency > 1 ? { ...rawConfig, analysis: { ...rawConfig.analysis, mapConcurrency: 1 } } : rawConfig;
   const started = Date.now();
   void appendLog(logDeps, {
     level: "info",
@@ -7908,14 +7996,15 @@ async function handleMessage(msg) {
     case "lexicon:get": {
       const existing = await lexiconStore.get(msg.groupId);
       const config = await loadConfig(storage);
-      const preset2 = seedPresetForGroup(config, msg.groupId);
-      let lexicon = existing ?? emptyLexicon(msg.groupId, msg.groupName || "");
+      const resolvedName = msg.groupName || existing?.groupName || "";
+      const preset2 = seedPresetForGroup(config, msg.groupId, resolvedName);
+      let lexicon = existing ?? emptyLexicon(msg.groupId, resolvedName);
       let seededNow = false;
       if (preset2 && !lexicon.seededAt) {
         const seeded = applySeed(lexicon, preset2.entries);
         lexicon = {
           ...seeded.lexicon,
-          groupName: msg.groupName || lexicon.groupName,
+          groupName: resolvedName || lexicon.groupName,
           seededAt: Date.now(),
           seededPreset: preset2.id
         };
@@ -7948,6 +8037,30 @@ async function handleMessage(msg) {
         pending: {},
         updatedAt: Date.now()
       };
+      if (msg.type === "lexicon:exportText") {
+        return { ok: true, text: exportText(current) };
+      }
+      const snapReason = (() => {
+        switch (msg.type) {
+          case "lexicon:add":
+            return `\u65B0\u589E\u300C${msg.canonical}\u300D\u524D`;
+          case "lexicon:confirm":
+            return `\u786E\u8BA4\u300C${msg.canonical}\u300D\u524D`;
+          case "lexicon:delete":
+            return `\u5220\u9664\u300C${msg.canonical}\u300D\u524D`;
+          case "lexicon:archive":
+            return `${msg.archived ? "\u5F52\u6863" : "\u6062\u590D"}\u300C${msg.canonical}\u300D\u524D`;
+          case "lexicon:setAliases":
+            return `\u4FEE\u6539\u300C${msg.canonical}\u300D\u53EB\u6CD5\u524D`;
+          case "lexicon:rename":
+            return `\u6539\u540D\u300C${msg.from}\u300D\u524D`;
+          case "lexicon:merge":
+            return `\u5408\u5E76\u300C${msg.merge}\u300D\u2192\u300C${msg.keep}\u300D\u524D`;
+          case "lexicon:importText":
+            return "\u6279\u91CF\u5BFC\u5165\u8BCD\u5178\u524D";
+        }
+      })();
+      await snapshotStore.push(msg.groupId, current, snapReason);
       let next = current;
       switch (msg.type) {
         case "lexicon:add":
@@ -7984,8 +8097,6 @@ async function handleMessage(msg) {
           await lexiconStore.save(next);
           return { ok: true, lexicon: next, added: result.added };
         }
-        case "lexicon:exportText":
-          return { ok: true, text: exportText(current) };
       }
       next = prunePending(next);
       await lexiconStore.save(next);
@@ -7993,7 +8104,7 @@ async function handleMessage(msg) {
     }
     case "lexicon:applySeed": {
       const config = await loadConfig(storage);
-      const preset2 = findSeedPreset(config, msg.presetId) ?? seedPresetForGroup(config, msg.groupId) ?? findSeedPreset(config, BUILTIN_SEED_PRESET_ID);
+      const preset2 = findSeedPreset(config, msg.presetId) ?? seedPresetForGroup(config, msg.groupId, msg.groupName) ?? findSeedPreset(config, BUILTIN_SEED_PRESET_ID);
       if (!preset2) return { ok: false, error: "\u627E\u4E0D\u5230\u8981\u8F7D\u5165\u7684\u9884\u8BBE" };
       const current = await lexiconStore.get(msg.groupId) ?? {
         groupId: msg.groupId,
@@ -8002,6 +8113,7 @@ async function handleMessage(msg) {
         pending: {},
         updatedAt: Date.now()
       };
+      await snapshotStore.push(msg.groupId, current, `\u8F7D\u5165\u300C${preset2.name}\u300D\u524D`);
       const result = applySeed(current, preset2.entries);
       const lexicon = {
         ...result.lexicon,
@@ -8011,6 +8123,53 @@ async function handleMessage(msg) {
       };
       await lexiconStore.save(lexicon);
       return { ok: true, lexicon, added: result.added, skipped: result.skipped };
+    }
+    case "lexicon:copyFromGroup": {
+      const source = await lexiconStore.get(msg.sourceGroupId);
+      if (!source || source.entries.filter((e) => !e.archived).length === 0) {
+        return { ok: false, error: "\u6765\u6E90\u5C0F\u7EC4\u7684\u8BCD\u5178\u662F\u7A7A\u7684" };
+      }
+      const current = await lexiconStore.get(msg.targetGroupId) ?? {
+        groupId: msg.targetGroupId,
+        groupName: msg.targetGroupName ?? "",
+        entries: [],
+        pending: {},
+        updatedAt: Date.now()
+      };
+      const mode = msg.mode === "replace" ? "replace" : "merge";
+      await snapshotStore.push(
+        msg.targetGroupId,
+        current,
+        `${mode === "replace" ? "\u8986\u76D6" : "\u5408\u5E76"}\u590D\u5236\u81EA\u300C${source.groupName || source.groupId}\u300D\u524D`
+      );
+      const result = copyLexiconEntries(
+        { ...current, groupName: msg.targetGroupName || current.groupName },
+        source,
+        mode
+      );
+      await lexiconStore.save(result.lexicon);
+      return { ok: true, lexicon: result.lexicon, added: result.added, skipped: result.skipped };
+    }
+    case "lexicon:snapshots": {
+      const list = await snapshotStore.list(msg.groupId);
+      return {
+        ok: true,
+        snapshots: list.map(({ id, at, reason, count }) => ({ id, at, reason, count }))
+      };
+    }
+    case "lexicon:rollback": {
+      const snap = await snapshotStore.get(msg.groupId, msg.snapshotId);
+      if (!snap) return { ok: false, error: "\u6CA1\u6709\u53EF\u56DE\u6EDA\u7684\u5386\u53F2\u5FEB\u7167" };
+      const current = await lexiconStore.get(msg.groupId) ?? emptyLexicon(msg.groupId, "");
+      await snapshotStore.push(msg.groupId, current, `\u56DE\u6EDA\u5230\u300C${snap.reason}\u300D\u524D`);
+      const restored = {
+        ...current,
+        entries: snap.entries.map((e) => ({ ...e, aliases: [...e.aliases] })),
+        seededAt: current.seededAt ?? Date.now(),
+        updatedAt: Date.now()
+      };
+      await lexiconStore.save(restored);
+      return { ok: true, lexicon: restored, restoredFrom: { id: snap.id, reason: snap.reason, count: snap.count } };
     }
     case "lexicon:propose": {
       const candidates = (Array.isArray(msg.candidates) ? msg.candidates : []).filter(
@@ -8124,7 +8283,22 @@ async function handleMessage(msg) {
       return { ok: true, preset: updated, config: next, count: entries.length, groupName };
     }
     case "lexicon:forget": {
-      await lexiconStore.remove(msg.groupId);
+      const existing = await lexiconStore.get(msg.groupId);
+      if (existing) {
+        await snapshotStore.push(msg.groupId, existing, "\u6E05\u7A7A\u672C\u7EC4\u8BCD\u5178\u524D");
+      }
+      if (existing && isYinzongGroupName(existing.groupName)) {
+        await lexiconStore.save({
+          ...existing,
+          entries: [],
+          pending: {},
+          seededAt: existing.seededAt ?? Date.now(),
+          seededPreset: void 0,
+          updatedAt: Date.now()
+        });
+      } else {
+        await lexiconStore.remove(msg.groupId);
+      }
       const config = await loadConfig(storage);
       if (config.groupSeedBindings[msg.groupId]) {
         const bindings = { ...config.groupSeedBindings };

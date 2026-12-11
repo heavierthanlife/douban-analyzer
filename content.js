@@ -236,6 +236,7 @@
 .da-body {
   padding: 12px 14px 16px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   flex: 1;
 }
 
@@ -480,6 +481,7 @@
 .da-drawer-body {
   padding: 14px 16px 20px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .da-lex-toolbar {
   display: flex;
@@ -1233,12 +1235,12 @@
   font-size: 12px;
 }
 
-/* \u5F15\u7528\u539F\u6587\u5F39\u5C42\uFF1A\u76D6\u5728\u9762\u677F\u4E0A\uFF0C\u5173\u6389\u5C31\u56DE\u5230\u539F\u6765\u7684\u7ED3\u679C\u4F4D\u7F6E */
+/* \u5F15\u7528\u539F\u6587\u5F39\u5C42\uFF1A\u76D6\u5728\u9762\u677F\u4E0E\u5386\u53F2\u62BD\u5C49\u4E4B\u4E0A\uFF0C\u5173\u6389\u5C31\u56DE\u5230\u539F\u6765\u7684\u7ED3\u679C\u4F4D\u7F6E */
 .da-cite-backdrop {
   /* \u53EA\u8D1F\u8D23"\u70B9\u5916\u9762\u5173\u95ED"\u7684\u906E\u7F69\uFF1B\u5361\u7247\u81EA\u5DF1\u7684\u4F4D\u7F6E\u7531 JS \u6309\u4E3B\u9762\u677F\u7B97 */
   position: fixed;
   inset: 0;
-  z-index: 40;
+  z-index: 2147483005;
   background: transparent;   /* \u9ED8\u8BA4\u4E0D\u538B\u6697\uFF1A\u5F39\u5C42\u8D34\u5728\u9762\u677F\u5916\u4FA7\uFF0C\u906E\u4F4F\u9605\u8BFB\u4E0D\u5408\u9002 */
   animation: da-fade-in 0.12s ease;
 }
@@ -1274,6 +1276,7 @@
   white-space: pre-wrap;
   word-break: break-word;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .da-cite-foot {
   display: flex;
@@ -1468,15 +1471,154 @@
   -webkit-overflow-scrolling: touch;
 }
 
-/* \u62BD\u5C49\u91CC\u7684\u6B21\u8981\u6309\u94AE\u4E5F\u653E\u5927\u5230\u53EF\u70B9\u533A\u57DF */
+/* \u62BD\u5C49\u91CC\u7684\u6B21\u8981\u6309\u94AE\uFF1A\u517C\u987E\u70B9\u6309\u624B\u611F\u548C\u6392\u5E03\u7D27\u51D1 */
 .da-root.mobile .da-mini {
-  min-height: 40px;
-  padding: 6px 12px;
-  font-size: 13px;
+  min-height: 36px;
+  padding: 5px 11px;
+  font-size: 12.5px;
+}
+.da-root.mobile .da-batch-quick {
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.da-root.mobile .da-batch-quick .da-mini,
+.da-root.mobile .da-batch-kw .da-mini,
+.da-root.mobile .da-lex-toolbar .da-mini {
+  min-height: 28px;
+  padding: 4px 9px;
+  font-size: 12px;
+  border-radius: 14px;
+}
+.da-root.mobile .da-batch-list {
+  max-height: 50vh;
+  overscroll-behavior: contain;
+}
+.da-root.mobile .da-history-list {
+  max-height: none;
+}
+.da-root.mobile .da-lex-candidates {
+  max-height: 45vh;
+  overscroll-behavior: contain;
+}
+.da-root.mobile .da-drawer {
+  max-height: 92vh;
+}
+.da-root.mobile .da-drawer-toolbar {
+  gap: 5px;
+}
+.da-root.mobile .da-drawer-toolbar .da-input,
+.da-root.mobile .da-lex-toolbar .da-input {
+  flex: 1 1 100%;
+  min-width: 0;
+  font-size: 15px;
+  min-height: 36px;
+}
+.da-root.mobile .da-history-actions .da-mini {
+  min-height: 30px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.da-root.mobile .da-lex-row {
+  flex-wrap: wrap;
+}
+.da-root.mobile .da-lex-actions {
+  width: 100%;
+  justify-content: flex-end;
+}
+.da-root.mobile .da-manual-row {
+  flex-wrap: wrap;
+}
+.da-root.mobile .da-manual-row .da-input {
+  width: 100%;
+  min-width: 0;
 }
 .da-root.mobile .da-action {
-  min-height: 44px;
-  padding: 8px 16px;
+  min-height: 40px;
+  padding: 7px 14px;
+}
+
+/* \u65B9\u6848 A\uFF1A\u7ED3\u679C\u9875\u62AC\u5934 Meta \u6781\u7B80 1 \u884C\u6298\u53E0\u6761\uFF08\u9ED8\u8BA4\u6536\u8D77\uFF09 */
+.da-meta-fold {
+  margin: 2px 0 10px;
+  border: none;
+  background: transparent;
+}
+.da-meta-fold > .da-fold-summary {
+  padding: 3px 2px;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--da-muted);
+}
+.da-meta-fold > .da-fold-body {
+  padding: 8px 10px;
+  margin-top: 4px;
+  border: 1px solid var(--da-border);
+  border-radius: 8px;
+  background: var(--da-card);
+}
+
+/* \u7EC4\u5185\u6C47\u603B\u5BCC\u6587\u672C\u5361\u7247\u6392\u7248\uFF08\u4FDD\u7559\u5BFC\u51FA Markdown \u6E90\u7801\uFF0C\u9605\u8BFB\u66F4\u7F8E\u89C2\uFF09 */
+.da-digest-rich {
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--da-fg);
+}
+.da-digest-rich h3 {
+  margin: 12px 0 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--da-accent);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.da-digest-rich h4 {
+  margin: 10px 0 6px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--da-fg);
+}
+.da-digest-rich blockquote {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--da-accent);
+  border-radius: 6px;
+  background: var(--da-card);
+  color: var(--da-fg-2);
+  font-size: 12.5px;
+}
+.da-digest-rich ul,
+.da-digest-rich ol {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.da-digest-rich li {
+  background: var(--da-card);
+  border: 1px solid var(--da-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  word-break: break-word;
+}
+.da-digest-rich .da-md-sub {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--da-fg-2);
+  line-height: 1.5;
+}
+.da-digest-rich hr {
+  border: none;
+  border-top: 1px solid var(--da-border);
+  margin: 12px 0 8px;
+}
+.da-digest-rich p {
+  margin: 6px 0;
+  font-size: 12.5px;
+  color: var(--da-muted);
 }
 
 /* \u590D\u9009\u6846\u5728\u5C0F\u5C4F\u4E0A\u672C\u8EAB\u5F88\u5C0F\uFF0C\u7ED9\u5B83\u4E00\u5708\u547D\u4E2D\u533A */
@@ -1531,6 +1673,19 @@
   }
   function escapeHtml(s) {
     return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
+  // src/app/overlay-lock.ts
+  var LOCK_SET_KEY = "__daOverlayLocks";
+  function setNativeOverlayLock(key, open) {
+    const win = window;
+    const locks = win[LOCK_SET_KEY] ?? (win[LOCK_SET_KEY] = /* @__PURE__ */ new Set());
+    if (open) locks.add(key);
+    else locks.delete(key);
+    try {
+      win.__DA_ANDROID__?.setOverlayOpen?.(locks.size > 0);
+    } catch {
+    }
   }
 
   // src/analysis/aliases.ts
@@ -2081,10 +2236,12 @@
     <div class="da-drawer-body" data-role="body"></div>
   </section>`;
     (deps.container ?? deps.shadow).appendChild(backdrop);
+    setNativeOverlayLock("lexicon", true);
     const body = backdrop.querySelector('[data-role="body"]');
     const sub = backdrop.querySelector('[data-role="sub"]');
     const pendingEl = backdrop.querySelector('[data-role="pending"]');
     function close() {
+      setNativeOverlayLock("lexicon", false);
       backdrop.remove();
       deps.shadow.removeEventListener("keydown", onKey, true);
     }
@@ -2120,7 +2277,8 @@
       try {
         const res = await send({
           type: "lexicon:get",
-          groupId
+          groupId,
+          ...groupName ? { groupName } : {}
         });
         state.lexicon = res.lexicon;
         state.seedPreset = res.seedPreset ?? null;
@@ -2538,6 +2696,54 @@
         ${state.actionError ? `<div class="da-error">${escapeHtml(state.actionError)}</div>` : ""}
       </div>`;
       }
+      if (state.mode.kind === "copy-group") {
+        const m = state.mode;
+        const options = m.sources.map(
+          (g) => `<option value="${escapeHtml(g.groupId)}">${escapeHtml(
+            g.groupName || g.groupId
+          )}\uFF08${g.confirmed} \u6761\uFF09</option>`
+        ).join("");
+        return `<div class="da-lex-form">
+        <div class="da-lex-form-title">\u4ECE\u5176\u5B83\u5C0F\u7EC4\u590D\u5236\u8BCD\u5178</div>
+        <p class="da-muted" style="font-size:12px;margin:0 0 8px">
+          \u6BCF\u4E2A\u5C0F\u7EC4\u7684\u8BCD\u5178\u5404\u81EA\u72EC\u7ACB\uFF1B\u590D\u5236\u524D\u4F1A\u81EA\u52A8\u7ED9\u672C\u7EC4\u7559\u5FEB\u7167\uFF0C\u6539\u574F\u968F\u65F6\u53EF\u56DE\u6EDA\u3002
+        </p>
+        ${m.sources.length === 0 ? '<div class="da-muted">\u5176\u5B83\u5C0F\u7EC4\u8FD8\u6CA1\u6709\u53EF\u590D\u5236\u7684\u5DF2\u786E\u8BA4\u8BCD\u5178\u3002</div><div class="da-actions"><button class="da-action ghost" data-act="cancel">\u8FD4\u56DE</button></div>' : `<select class="da-input" data-role="copy-source">${options}</select>
+               <div class="da-actions" style="margin-top:8px">
+                 <button class="da-action" data-act="do-copy" data-mode="merge">\u5408\u5E76\u52A0\u5165\uFF08\u4FDD\u7559\u73B0\u6709\uFF09</button>
+                 <button class="da-action ghost" data-act="do-copy" data-mode="replace">\u8986\u76D6\u66FF\u6362\u672C\u7EC4</button>
+                 <button class="da-action ghost" data-act="cancel">\u53D6\u6D88</button>
+               </div>`}
+      </div>`;
+      }
+      if (state.mode.kind === "rollback") {
+        const m = state.mode;
+        const fmtAt = (ts) => {
+          const d = new Date(ts);
+          const pad3 = (n) => String(n).padStart(2, "0");
+          return `${pad3(d.getMonth() + 1)}-${pad3(d.getDate())} ${pad3(d.getHours())}:${pad3(d.getMinutes())}`;
+        };
+        return `<div class="da-lex-form">
+        <div class="da-lex-form-title">\u21A9\uFE0F \u8BCD\u5178\u5FEB\u7167\u56DE\u6EDA</div>
+        <p class="da-muted" style="font-size:12px;margin:0 0 8px">
+          \u6BCF\u6B21\u589E\u5220\u6539\u3001\u5BFC\u5165\u3001\u590D\u5236\u6216\u6E05\u8868\u524D\u90FD\u4F1A\u81EA\u52A8\u7559\u4E00\u4EFD\u5FEB\u7167\uFF08\u6700\u591A 8 \u4EFD\uFF09\u3002\u56DE\u6EDA\u672C\u8EAB\u4E5F\u4F1A\u5148\u7559\u5F53\u524D\u5FEB\u7167\uFF0C\u4E0D\u6015\u8BEF\u70B9\u3002
+        </p>
+        ${m.snapshots.length === 0 ? '<div class="da-muted">\u8FD8\u6CA1\u6709\u5386\u53F2\u5FEB\u7167\uFF08\u4EE5\u540E\u6539\u52A8\u524D\u4F1A\u81EA\u52A8\u4FDD\u5B58\uFF09\u3002</div>' : `<div class="da-lex-candidates">
+                ${m.snapshots.map(
+          (s) => `<div class="da-manual-row" style="align-items:center;justify-content:space-between;gap:8px">
+                      <div style="min-width:0">
+                        <div style="font-size:13px;font-weight:600">${escapeHtml(s.reason)}</div>
+                        <div class="da-muted" style="font-size:11.5px">${fmtAt(s.at)} \xB7 ${s.count} \u6761</div>
+                      </div>
+                      <button class="da-mini primary" data-act="do-rollback" data-snap="${escapeHtml(s.id)}">\u6062\u590D</button>
+                    </div>`
+        ).join("")}
+              </div>`}
+        <div class="da-actions" style="margin-top:8px">
+          <button class="da-action ghost" data-act="cancel">\u8FD4\u56DE</button>
+        </div>
+      </div>`;
+      }
       const pendingCount = Object.keys(lexicon?.pending ?? {}).length;
       const matched = filter ? entries.filter(
         (e) => e.canonical.includes(filter) || e.aliases.some((a) => a.includes(filter))
@@ -2551,6 +2757,8 @@
         <button class="da-mini primary" data-act="open-add">\uFF0B \u6DFB\u52A0</button>
         <button class="da-mini" data-act="open-import">\u5BFC\u5165</button>
         <button class="da-mini" data-act="open-export">\u5BFC\u51FA</button>
+        <button class="da-mini" data-act="open-copy">\u{1F4CB} \u590D\u5236\u522B\u7EC4</button>
+        <button class="da-mini" data-act="open-rollback">\u21A9\uFE0F \u56DE\u6EDA</button>
         <button class="da-mini" data-act="extract">\u4ECE\u5386\u53F2\u8865\u9F50</button>
         <button class="da-mini" data-act="open-harvest">\u5BFC\u51FA\u8BED\u6599</button>
         ${pendingCount > 0 ? `<button class="da-mini" data-act="open-pending">\u5019\u9009\u8BCD\uFF08${pendingCount}\uFF09</button>` : ""}
@@ -3027,6 +3235,58 @@
           });
           break;
         }
+        case "open-copy": {
+          void send({ type: "lexicon:list" }).then((res) => {
+            const sources = (res.groups ?? []).filter(
+              (g) => g.groupId !== groupId && g.confirmed > 0
+            );
+            state.mode = { kind: "copy-group", sources };
+            paint();
+          }).catch((err) => deps.toast(err instanceof Error ? err.message : String(err)));
+          break;
+        }
+        case "do-copy": {
+          const sourceGroupId = body?.querySelector('[data-role="copy-source"]')?.value ?? "";
+          const mode = target.dataset["mode"] === "replace" ? "replace" : "merge";
+          if (!sourceGroupId) {
+            deps.toast("\u5148\u9009\u62E9\u6765\u6E90\u5C0F\u7EC4");
+            break;
+          }
+          void send({
+            type: "lexicon:copyFromGroup",
+            sourceGroupId,
+            targetGroupId: groupId,
+            targetGroupName: groupName,
+            mode
+          }).then((res) => {
+            state.lexicon = res.lexicon;
+            state.mode = { kind: "list" };
+            deps.toast(
+              mode === "replace" ? `\u5DF2\u8986\u76D6\u590D\u5236 ${res.added} \u6761` : `\u5DF2\u5408\u5E76\u52A0\u5165 ${res.added} \u6761${res.skipped ? `\uFF08\u8DF3\u8FC7 ${res.skipped} \u6761\u51B2\u7A81\uFF09` : ""}`
+            );
+            paint();
+          }).catch((err) => deps.toast(err instanceof Error ? err.message : String(err)));
+          break;
+        }
+        case "open-rollback": {
+          void send({ type: "lexicon:snapshots", groupId }).then((res) => {
+            state.mode = { kind: "rollback", snapshots: res.snapshots ?? [] };
+            paint();
+          }).catch((err) => deps.toast(err instanceof Error ? err.message : String(err)));
+          break;
+        }
+        case "do-rollback": {
+          const snapshotId = target.dataset["snap"] ?? "";
+          void send({ type: "lexicon:rollback", groupId, snapshotId }).then((res) => {
+            state.lexicon = res.lexicon;
+            state.mode = { kind: "list" };
+            deps.toast(
+              `\u5DF2\u56DE\u6EDA\u5230\u300C${res.restoredFrom?.reason ?? "\u5FEB\u7167"}\u300D\uFF08${res.restoredFrom?.count ?? 0} \u6761\uFF09`
+            );
+            paint();
+          }).catch((err) => deps.toast(err instanceof Error ? err.message : String(err)));
+          break;
+        }
       }
     });
     backdrop.addEventListener("input", (ev) => {
@@ -3332,6 +3592,7 @@
     <div class="da-drawer-body" data-role="body"></div>
   </section>`;
     (deps.container ?? deps.shadow).appendChild(backdrop);
+    setNativeOverlayLock("history", true);
     const body = backdrop.querySelector('[data-role="body"]');
     const sub = backdrop.querySelector('[data-role="sub"]');
     const titleEl = backdrop.querySelector('[data-role="title"]');
@@ -3345,6 +3606,7 @@
     let pendingDelete = "";
     let pendingTimer = null;
     function close() {
+      setNativeOverlayLock("history", false);
       backdrop.remove();
       deps.shadow.removeEventListener("keydown", onKey, true);
     }
@@ -4828,6 +5090,26 @@
     });
     return {
       refresh,
+      sync: async () => {
+        try {
+          const res = await sendMsg({ type: "batch:state" });
+          const snap = res.batch;
+          if (snap && (snap.phase === "running" || snap.phase === "paused")) {
+            view = { kind: "progress", snap };
+            render();
+            return;
+          }
+          if (snap && (snap.phase === "done" || snap.phase === "stopped") && (view.kind === "progress" || view.kind === "loading")) {
+            view = { kind: "summary", snap };
+            render();
+            return;
+          }
+        } catch {
+        }
+        if (view.kind === "loading" || view.kind === "error") {
+          await refresh();
+        }
+      },
       apply: (snap) => {
         if (snap.phase === "running" || snap.phase === "paused") {
           view = { kind: "progress", snap };
@@ -5055,17 +5337,28 @@
     const postDate = p.postDate ? `<span class="da-chip">\u{1F4C5} \u5E16\u5B50 ${escapeHtml(p.postDate.slice(0, 10))}</span>` : "";
     const declared = p.stats.declaredTotal || p.stats.topicCommentsCount;
     const rawNote = declared > p.stats.total ? ` \xB7 \u63A5\u53E3\u58F0\u660E ${declared} \u5C42\uFF08\u542B\u5DF2\u5220/\u4E0D\u53EF\u89C1\uFF09` : "";
+    const summaryParts = [
+      modeLabel,
+      `${p.stats.total}\u5C42`,
+      p.incremental.isIncremental ? `\u589E\u91CF+${p.incremental.added}` : "",
+      fmtTime(p.analyzedAt).replace(/^\d{4}-/, "")
+    ].filter(Boolean);
     return `
     <div class="da-headline">${escapeHtml(stripLongIds(p.result.headline) || "\uFF08\u65E0\u7ED3\u8BBA\uFF09")}</div>
-    <div class="da-chips">
-      <span class="da-chip">${modeLabel}</span>
-      ${providerChip}
-      ${inc}
-      ${postDate}
-      <span class="da-chip">${escapeHtml(fmtTime(p.analyzedAt))}</span>
-    </div>
-    ${chips(p.stats)}
-    ${heatBar(p.stats)}
+    <details class="da-fold da-meta-fold" data-role="meta-fold">
+      <summary class="da-fold-summary">${escapeHtml(summaryParts.join(" \xB7 "))}</summary>
+      <div class="da-fold-body">
+        <div class="da-chips">
+          <span class="da-chip">${modeLabel}</span>
+          ${providerChip}
+          ${inc}
+          ${postDate}
+          <span class="da-chip">${escapeHtml(fmtTime(p.analyzedAt))}</span>
+        </div>
+        ${chips(p.stats)}
+        ${heatBar(p.stats)}
+      </div>
+    </details>
     ${savedFollowupsBlock}
     ${hiddenTopicsBlock}
     ${topics}
@@ -5392,6 +5685,86 @@
     return ok;
   }
 
+  // src/shared/markdown-render.ts
+  function inlineFormat(text, opts) {
+    let out = escapeHtml(text);
+    out = out.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+    out = out.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+    out = out.replace(/(^|[\s(（])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+    if (opts.floorLink) {
+      out = out.replace(/(?:#|第\s*)(\d{1,6})(?:\s*(?:楼|层))?/g, (whole, digits) => {
+        const floor = Number(digits);
+        if (!Number.isFinite(floor) || !opts.floorLink(floor)) return whole;
+        return `<button class="da-cite" data-action="cite" data-floor="${floor}">${whole.trim()}</button>`;
+      });
+    }
+    return out;
+  }
+  function renderFollowupMarkdown(markdown, opts = {}) {
+    const lines = String(markdown ?? "").replace(/\r/g, "").split("\n");
+    const html = [];
+    let list = null;
+    const flushList = () => {
+      if (!list) return;
+      html.push(
+        `<${list.type}>${list.items.map((i) => `<li>${i}</li>`).join("")}</${list.type}>`
+      );
+      list = null;
+    };
+    for (const raw of lines) {
+      const line = raw.trimEnd();
+      if (!line.trim()) {
+        flushList();
+        continue;
+      }
+      const heading = /^(#{1,4})\s+(.*)$/.exec(line);
+      if (heading) {
+        flushList();
+        const level = heading[1].length <= 2 ? 3 : 4;
+        html.push(`<h${level}>${inlineFormat(heading[2].trim(), opts)}</h${level}>`);
+        continue;
+      }
+      if (/^-{3,}$/.test(line.trim())) {
+        flushList();
+        html.push("<hr />");
+        continue;
+      }
+      const bq = /^>\s?(.*)$/.exec(line);
+      if (bq) {
+        flushList();
+        html.push(`<blockquote>${inlineFormat(bq[1].trim(), opts)}</blockquote>`);
+        continue;
+      }
+      const ul = /^\s*[-*+]\s+(.*)$/.exec(line);
+      if (ul) {
+        if (!list || list.type !== "ul") {
+          flushList();
+          list = { type: "ul", items: [] };
+        }
+        list.items.push(inlineFormat(ul[1].trim(), opts));
+        continue;
+      }
+      const ol = /^\s*\d+[.)]\s+(.*)$/.exec(line);
+      if (ol) {
+        if (!list || list.type !== "ol") {
+          flushList();
+          list = { type: "ol", items: [] };
+        }
+        list.items.push(inlineFormat(ol[1].trim(), opts));
+        continue;
+      }
+      if (list && list.items.length > 0 && /^\s{2,}\S/.test(raw)) {
+        const idx = list.items.length - 1;
+        list.items[idx] = `${list.items[idx]}<div class="da-md-sub">${inlineFormat(line.trim(), opts)}</div>`;
+        continue;
+      }
+      flushList();
+      html.push(`<p>${inlineFormat(line.trim(), opts)}</p>`);
+    }
+    flushList();
+    return html.join("");
+  }
+
   // src/ui/panel/digest-drawer.ts
   function openDigestDrawer(deps) {
     const backdrop = document.createElement("div");
@@ -5425,6 +5798,7 @@
     const daysSel = backdrop.querySelector('[data-role="days"]');
     let markdown = "";
     const close = () => {
+      setNativeOverlayLock("digest", false);
       backdrop.remove();
     };
     async function load() {
@@ -5441,7 +5815,9 @@
         });
         if (res.ok === false) throw new Error(res.error ?? "\u751F\u6210\u5931\u8D25");
         markdown = res.markdown ?? "";
-        if (body) body.innerHTML = `<pre class="da-digest-md" data-role="md">${escapeHtml(markdown)}</pre>`;
+        if (body) {
+          body.innerHTML = `<div class="da-digest-rich" data-role="md">${renderFollowupMarkdown(markdown)}</div>`;
+        }
         if (sub) {
           const gap = res.missing && res.missing > 0 ? ` \xB7 \u26A0\uFE0F \u8FD8\u6709 ${res.missing} \u5E16\u6CA1\u5206\u6790` : "";
           sub.textContent = `\u8986\u76D6 ${res.posts ?? 0} \u4E2A\u5E16\u5B50 \xB7 ${res.floors ?? 0} \u5C42 \xB7 \u53EA\u6C47\u603B\u5DF2\u6709\u5206\u6790\u7ED3\u679C\uFF0C\u4E0D\u8C03\u7528\u6A21\u578B${gap}`;
@@ -5480,6 +5856,7 @@
     });
     daysSel?.addEventListener("change", () => void load());
     deps.container.appendChild(backdrop);
+    setNativeOverlayLock("digest", true);
     void load();
     return { close };
   }
@@ -5577,70 +5954,6 @@
       28
     );
     return { width, height: y + pad3, blocks };
-  }
-
-  // src/shared/markdown-render.ts
-  function inlineFormat(text, opts) {
-    let out = escapeHtml(text);
-    out = out.replace(/`([^`\n]+)`/g, "<code>$1</code>");
-    out = out.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
-    out = out.replace(/(^|[\s(（])\*([^*\n]+)\*/g, "$1<em>$2</em>");
-    if (opts.floorLink) {
-      out = out.replace(/(?:#|第\s*)(\d{1,6})(?:\s*(?:楼|层))?/g, (whole, digits) => {
-        const floor = Number(digits);
-        if (!Number.isFinite(floor) || !opts.floorLink(floor)) return whole;
-        return `<button class="da-cite" data-action="cite" data-floor="${floor}">${whole.trim()}</button>`;
-      });
-    }
-    return out;
-  }
-  function renderFollowupMarkdown(markdown, opts = {}) {
-    const lines = String(markdown ?? "").replace(/\r/g, "").split("\n");
-    const html = [];
-    let list = null;
-    const flushList = () => {
-      if (!list) return;
-      html.push(
-        `<${list.type}>${list.items.map((i) => `<li>${i}</li>`).join("")}</${list.type}>`
-      );
-      list = null;
-    };
-    for (const raw of lines) {
-      const line = raw.trimEnd();
-      if (!line.trim()) {
-        flushList();
-        continue;
-      }
-      const heading = /^(#{1,4})\s+(.*)$/.exec(line);
-      if (heading) {
-        flushList();
-        const level = heading[1].length <= 2 ? 3 : 4;
-        html.push(`<h${level}>${inlineFormat(heading[2].trim(), opts)}</h${level}>`);
-        continue;
-      }
-      const ul = /^\s*[-*+]\s+(.*)$/.exec(line);
-      if (ul) {
-        if (!list || list.type !== "ul") {
-          flushList();
-          list = { type: "ul", items: [] };
-        }
-        list.items.push(inlineFormat(ul[1].trim(), opts));
-        continue;
-      }
-      const ol = /^\s*\d+[.)]\s+(.*)$/.exec(line);
-      if (ol) {
-        if (!list || list.type !== "ol") {
-          flushList();
-          list = { type: "ol", items: [] };
-        }
-        list.items.push(inlineFormat(ol[1].trim(), opts));
-        continue;
-      }
-      flushList();
-      html.push(`<p>${inlineFormat(line.trim(), opts)}</p>`);
-    }
-    flushList();
-    return html.join("");
   }
 
   // src/ui/panel/share-card-render.ts
@@ -6301,6 +6614,7 @@
     };
     function open() {
       panel?.classList.add("open");
+      setNativeOverlayLock("panel", true);
       if (mobile && triggerBtn) {
         triggerBtn.style.bottom = `${mobileButtonInset(viewportSize())}px`;
       }
@@ -6320,6 +6634,7 @@
     }
     function minimize() {
       panel?.classList.remove("open");
+      setNativeOverlayLock("panel", false);
     }
     function openHistory() {
       openHistoryPanel({
@@ -6362,7 +6677,7 @@
       openLexiconDrawer({
         shadow,
         container: root,
-        groupName: opts.title,
+        groupName: isGroup ? currentGroupName() : opts.title,
         toast: showToast,
         initialMode: mode,
         resolveGroup: async () => {
@@ -6869,6 +7184,7 @@
     }
     function closeCitation() {
       root.querySelector('[data-role="citation-card"]')?.remove();
+      setNativeOverlayLock("cite", false);
     }
     function showCitation(id) {
       const payload = currentPayload;
@@ -6881,6 +7197,7 @@
       closeCitation();
       root.insertAdjacentHTML("beforeend", renderCitationCard(ref, opts.url));
       positionCiteCard();
+      setNativeOverlayLock("cite", true);
     }
     async function viewLast() {
       const payload = await payloadFromHistory(topicId);
@@ -7028,7 +7345,10 @@
         if (isGroup) {
           open();
           openBatch();
-          void batch?.refresh();
+          if (batchStateFromWatcher && (batchStateFromWatcher.phase === "running" || batchStateFromWatcher.phase === "paused")) {
+            batch?.apply(batchStateFromWatcher);
+          }
+          void batch?.sync();
           return;
         }
         if (state.status === "idle") {
@@ -7048,7 +7368,10 @@
         else if (target === "batch") {
           if (isGroup) {
             openBatch();
-            void batch?.refresh();
+            if (batchStateFromWatcher && (batchStateFromWatcher.phase === "running" || batchStateFromWatcher.phase === "paused")) {
+              batch?.apply(batchStateFromWatcher);
+            }
+            void batch?.sync();
           }
         } else if (target === "lexicon") openDrawer("list");
         else if (state.status === "idle" && !isGroup) void peekHistory().then(() => paint());
@@ -7056,6 +7379,8 @@
       toast: (message) => showToast(message),
       destroy: () => {
         disposed = true;
+        setNativeOverlayLock("panel", false);
+        setNativeOverlayLock("cite", false);
         document.removeEventListener("keydown", onKey, true);
         document.removeEventListener("click", onDocClick, true);
         window.removeEventListener("resize", onWindowResize);

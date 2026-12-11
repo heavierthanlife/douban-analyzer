@@ -1,5 +1,7 @@
 import { copyTextToClipboard } from './clipboard.js';
 import { escapeHtml } from '../../shared/text.js';
+import { renderFollowupMarkdown } from '../../shared/markdown-render.js';
+import { setNativeOverlayLock } from '../../app/overlay-lock.js';
 
 /**
  * 组内汇总抽屉：只读历史里的分析结果，不调用模型。
@@ -58,6 +60,7 @@ export function openDigestDrawer(deps: DigestDrawerDeps): { close: () => void } 
   let markdown = '';
 
   const close = (): void => {
+    setNativeOverlayLock('digest', false);
     backdrop.remove();
   };
 
@@ -75,7 +78,9 @@ export function openDigestDrawer(deps: DigestDrawerDeps): { close: () => void } 
       });
       if (res.ok === false) throw new Error(res.error ?? '生成失败');
       markdown = res.markdown ?? '';
-      if (body) body.innerHTML = `<pre class="da-digest-md" data-role="md">${escapeHtml(markdown)}</pre>`;
+      if (body) {
+        body.innerHTML = `<div class="da-digest-rich" data-role="md">${renderFollowupMarkdown(markdown)}</div>`;
+      }
       if (sub) {
         const gap = res.missing && res.missing > 0 ? ` · ⚠️ 还有 ${res.missing} 帖没分析` : '';
         sub.textContent = `覆盖 ${res.posts ?? 0} 个帖子 · ${res.floors ?? 0} 层 · 只汇总已有分析结果，不调用模型${gap}`;
@@ -117,6 +122,7 @@ export function openDigestDrawer(deps: DigestDrawerDeps): { close: () => void } 
   daysSel?.addEventListener('change', () => void load());
 
   deps.container.appendChild(backdrop);
+  setNativeOverlayLock('digest', true);
   void load();
   return { close };
 }

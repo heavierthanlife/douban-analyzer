@@ -60,6 +60,17 @@ export function renderFollowupMarkdown(
       html.push(`<h${level}>${inlineFormat(heading[2]!.trim(), opts)}</h${level}>`);
       continue;
     }
+    if (/^-{3,}$/.test(line.trim())) {
+      flushList();
+      html.push('<hr />');
+      continue;
+    }
+    const bq = /^>\s?(.*)$/.exec(line);
+    if (bq) {
+      flushList();
+      html.push(`<blockquote>${inlineFormat(bq[1]!.trim(), opts)}</blockquote>`);
+      continue;
+    }
     const ul = /^\s*[-*+]\s+(.*)$/.exec(line);
     if (ul) {
       if (!list || list.type !== 'ul') {
@@ -76,6 +87,11 @@ export function renderFollowupMarkdown(
         list = { type: 'ol', items: [] };
       }
       list.items.push(inlineFormat(ol[1]!.trim(), opts));
+      continue;
+    }
+    if (list && list.items.length > 0 && /^\s{2,}\S/.test(raw)) {
+      const idx = list.items.length - 1;
+      list.items[idx] = `${list.items[idx]}<div class="da-md-sub">${inlineFormat(line.trim(), opts)}</div>`;
       continue;
     }
     flushList();

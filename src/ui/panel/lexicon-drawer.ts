@@ -1,5 +1,6 @@
 import type { AliasEntry, AliasGroup, GroupLexicon, PendingTerm } from '../../shared/types.js';
 import { escapeHtml } from '../../shared/text.js';
+import { setNativeOverlayLock } from '../../app/overlay-lock.js';
 import { collectAliasCandidates, type AliasCandidate } from '../../analysis/aliases.js';
 import {
   commentsFromCorpus,
@@ -48,7 +49,15 @@ type Mode =
     }
   | { kind: 'pending'; items: PendingTerm[]; picked: Set<string> }
   | { kind: 'manual'; items: PendingTerm[] }
-  | { kind: 'save-preset'; count: number; name: string };
+  | { kind: 'save-preset'; count: number; name: string }
+  | {
+      kind: 'copy-group';
+      sources: { groupId: string; groupName: string; confirmed: number }[];
+    }
+  | {
+      kind: 'rollback';
+      snapshots: { id: string; at: number; reason: string; count: number }[];
+    };
 
 interface State {
   lexicon: GroupLexicon | null;
@@ -106,12 +115,14 @@ export function openLexiconDrawer(deps: DrawerDeps): { close: () => void } {
     <div class="da-drawer-body" data-role="body"></div>
   </section>`;
   (deps.container ?? deps.shadow).appendChild(backdrop);
+  setNativeOverlayLock('lexicon', true);
 
   const body = backdrop.querySelector<HTMLElement>('[data-role="body"]');
   const sub = backdrop.querySelector<HTMLElement>('[data-role="sub"]');
   const pendingEl = backdrop.querySelector<HTMLElement>('[data-role="pending"]');
 
   function close(): void {
+    setNativeOverlayLock('lexicon', false);
     backdrop.remove();
     deps.shadow.removeEventListener('keydown', onKey as EventListener, true);
   }
@@ -155,6 +166,7 @@ export function openLexiconDrawer(deps: DrawerDeps): { close: () => void } {
       }>({
         type: 'lexicon:get',
         groupId: groupId,
+        ...(groupName ? { groupName } : {}),
       });
       state.lexicon = res.lexicon;
       state.seedPreset = res.seedPreset ?? null;
@@ -656,6 +668,69 @@ export function openLexiconDrawer(deps: DrawerDeps): { close: () => void } {
       </div>`;
     }
 
+    if (state.mode.kind === 'copy-group') {
+      const m = state.mode;
+      const options = m.sources
+        .map(
+          (g) =>
+            `<option value="${escapeHtml(g.groupId)}">${escapeHtml(
+              g.groupName || g.groupId,
+            )}（${g.confirmed} 条）</option>`,
+        )
+        .join('');
+      return `<div class="da-lex-form">
+        <div class="da-lex-form-title">从其它小组复制词典</div>
+        <p class="da-muted" style="font-size:12px;margin:0 0 8px">
+          每个小组的词典各自独立；复制前会自动给本组留快照，改坏随时可回滚。
+        </p>
+        ${
+          m.sources.length === 0
+            ? '<div class="da-muted">其它小组还没有可复制的已确认词典。</div><div class="da-actions"><button class="da-action ghost" data-act="cancel">返回</button></div>'
+            : `<select class="da-input" data-role="copy-source">${options}</select>
+               <div class="da-actions" style="margin-top:8px">
+                 <button class="da-action" data-act="do-copy" data-mode="merge">合并加入（保留现有）</button>
+                 <button class="da-action ghost" data-act="do-copy" data-mode="replace">覆盖替换本组</button>
+                 <button class="da-action ghost" data-act="cancel">取消</button>
+               </div>`
+        }
+      </div>`;
+    }
+
+    if (state.mode.kind === 'rollback') {
+      const m = state.mode;
+      const fmtAt = (ts: number): string => {
+        const d = new Date(ts);
+        const pad = (n: number): string => String(n).padStart(2, '0');
+        return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      };
+      return `<div class="da-lex-form">
+        <div class="da-lex-form-title">↩️ 词典快照回滚</div>
+        <p class="da-muted" style="font-size:12px;margin:0 0 8px">
+          每次增删改、导入、复制或清表前都会自动留一份快照（最多 8 份）。回滚本身也会先留当前快照，不怕误点。
+        </p>
+        ${
+          m.snapshots.length === 0
+            ? '<div class="da-muted">还没有历史快照（以后改动前会自动保存）。</div>'
+            : `<div class="da-lex-candidates">
+                ${m.snapshots
+                  .map(
+                    (s) => `<div class="da-manual-row" style="align-items:center;justify-content:space-between;gap:8px">
+                      <div style="min-width:0">
+                        <div style="font-size:13px;font-weight:600">${escapeHtml(s.reason)}</div>
+                        <div class="da-muted" style="font-size:11.5px">${fmtAt(s.at)} · ${s.count} 条</div>
+                      </div>
+                      <button class="da-mini primary" data-act="do-rollback" data-snap="${escapeHtml(s.id)}">恢复</button>
+                    </div>`,
+                  )
+                  .join('')}
+              </div>`
+        }
+        <div class="da-actions" style="margin-top:8px">
+          <button class="da-action ghost" data-act="cancel">返回</button>
+        </div>
+      </div>`;
+    }
+
     const pendingCount = Object.keys(lexicon?.pending ?? {}).length;
 
     const matched = filter
@@ -675,6 +750,8 @@ export function openLexiconDrawer(deps: DrawerDeps): { close: () => void } {
         <button class="da-mini primary" data-act="open-add">＋ 添加</button>
         <button class="da-mini" data-act="open-import">导入</button>
         <button class="da-mini" data-act="open-export">导出</button>
+        <button class="da-mini" data-act="open-copy">📋 复制别组</button>
+        <button class="da-mini" data-act="open-rollback">↩️ 回滚</button>
         <button class="da-mini" data-act="extract">从历史补齐</button>
         <button class="da-mini" data-act="open-harvest">导出语料</button>
         ${pendingCount > 0 ? `<button class="da-mini" data-act="open-pending">候选词（${pendingCount}）</button>` : ''}
@@ -1183,6 +1260,76 @@ export function openLexiconDrawer(deps: DrawerDeps): { close: () => void } {
           deps.toast(`扫了 ${r.scanned} 个历史帖子，${r.promoted.length} 个词够格待归并`);
           void reload();
         });
+        break;
+      }
+      case 'open-copy': {
+        void send<{
+          groups: { groupId: string; groupName: string; confirmed: number }[];
+        }>({ type: 'lexicon:list' })
+          .then((res) => {
+            const sources = (res.groups ?? []).filter(
+              (g) => g.groupId !== groupId && g.confirmed > 0,
+            );
+            state.mode = { kind: 'copy-group', sources };
+            paint();
+          })
+          .catch((err) => deps.toast(err instanceof Error ? err.message : String(err)));
+        break;
+      }
+      case 'do-copy': {
+        const sourceGroupId =
+          body?.querySelector<HTMLSelectElement>('[data-role="copy-source"]')?.value ?? '';
+        const mode = target.dataset['mode'] === 'replace' ? 'replace' : 'merge';
+        if (!sourceGroupId) {
+          deps.toast('先选择来源小组');
+          break;
+        }
+        void send<{ lexicon: GroupLexicon; added: number; skipped: number }>({
+          type: 'lexicon:copyFromGroup',
+          sourceGroupId,
+          targetGroupId: groupId,
+          targetGroupName: groupName,
+          mode,
+        })
+          .then((res) => {
+            state.lexicon = res.lexicon;
+            state.mode = { kind: 'list' };
+            deps.toast(
+              mode === 'replace'
+                ? `已覆盖复制 ${res.added} 条`
+                : `已合并加入 ${res.added} 条${res.skipped ? `（跳过 ${res.skipped} 条冲突）` : ''}`,
+            );
+            paint();
+          })
+          .catch((err) => deps.toast(err instanceof Error ? err.message : String(err)));
+        break;
+      }
+      case 'open-rollback': {
+        void send<{
+          snapshots: { id: string; at: number; reason: string; count: number }[];
+        }>({ type: 'lexicon:snapshots', groupId })
+          .then((res) => {
+            state.mode = { kind: 'rollback', snapshots: res.snapshots ?? [] };
+            paint();
+          })
+          .catch((err) => deps.toast(err instanceof Error ? err.message : String(err)));
+        break;
+      }
+      case 'do-rollback': {
+        const snapshotId = target.dataset['snap'] ?? '';
+        void send<{
+          lexicon: GroupLexicon;
+          restoredFrom?: { reason: string; count: number };
+        }>({ type: 'lexicon:rollback', groupId, snapshotId })
+          .then((res) => {
+            state.lexicon = res.lexicon;
+            state.mode = { kind: 'list' };
+            deps.toast(
+              `已回滚到「${res.restoredFrom?.reason ?? '快照'}」（${res.restoredFrom?.count ?? 0} 条）`,
+            );
+            paint();
+          })
+          .catch((err) => deps.toast(err instanceof Error ? err.message : String(err)));
         break;
       }
     }
