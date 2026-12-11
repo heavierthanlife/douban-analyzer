@@ -163,3 +163,56 @@ describe('发图：交给网页自己的上传器，并且只在确认挂上后�
     expect(r2.reason).toContain('不支持');
   });
 });
+
+describe('发图：file 输入被藏起来时先点「图片」按钮再上传', () => {
+  it('点开触发器后出现的 file 输入同样能用来上传', async () => {
+    const dom = boot(`<!doctype html><html><body>
+      <div id="wrapper">
+        <form name="comment_form" action="/group/topic/9/add_comment">
+          <input type="hidden" name="ck" value="k" />
+          <textarea name="rv_comment"></textarea>
+          <a class="add-photo">添加图片</a>
+        </form>
+      </div>
+    </body></html>`);
+    class FakeDataTransfer {
+      private list: File[] = [];
+      readonly items = {
+        add: (file: File) => {
+          this.list.push(file);
+        },
+      };
+      get files(): File[] {
+        return this.list;
+      }
+    }
+    (dom.window as unknown as { DataTransfer: unknown }).DataTransfer = FakeDataTransfer;
+
+    const doc = dom.window.document;
+    // 点「添加图片」才会插入隐藏 file 输入，并把图片 id 回写到表单
+    doc.querySelector('.add-photo')!.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      const form = doc.querySelector('form')!;
+      const input = doc.createElement('input');
+      input.type = 'file';
+      input.name = 'file';
+      let stored: unknown = [];
+      Object.defineProperty(input, 'files', { configurable: true, get: () => stored, set: (v) => (stored = v) });
+      input.addEventListener('change', () => {
+        setTimeout(() => {
+          const hidden = doc.createElement('input');
+          hidden.type = 'hidden';
+          hidden.name = 'photo_id';
+          hidden.value = '12345';
+          form.appendChild(hidden);
+        }, 30);
+      });
+      form.appendChild(input);
+    });
+
+    const result = await handFileToPageUploader([new File(['x'], 'b.png', { type: 'image/png' })], doc, 1500);
+    expect(result.attached).toBe(true);
+    expect(result.fieldNames).toContain('photo_id');
+  });
+});
+

@@ -42,6 +42,25 @@ function findUploader(doc: Document, form: HTMLFormElement | null): HTMLInputEle
   return all[0] ?? null;
 }
 
+/**
+ * 有的页面版本把 file 输入藏起来，要先点「图片 / 上传」才会创建出来。
+ * 这里找那个触发器（文字、title、class 都认），点一下再重新找。
+ */
+function findUploadTrigger(doc: Document): HTMLElement | null {
+  const scope = doc.querySelector('#wrapper') ?? doc;
+  for (const el of Array.from(scope.querySelectorAll<HTMLElement>('a, button, span, div, label, i'))) {
+    if (el.closest('#douban-ai-analyzer-host, #da-native-root, #da-quick-nav-host')) continue;
+    const text = `${el.textContent ?? ''} ${el.getAttribute('title') ?? ''} ${el.className}`.trim();
+    if (text.length > 60) continue;
+    if (/图片|照片|上传|photo|upload|image/i.test(text) && el.querySelector('a, button') === null) return el;
+  }
+  return null;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
 /** 读表单里的「图片字段」：值看起来像 URL / 数字 id 的都算 */
 function readImageFields(form: HTMLFormElement | null): Array<[string, string]> {
   if (!form) return [];
@@ -78,7 +97,16 @@ export async function handFileToPageUploader(
   if (files.length === 0) return { attached: false, fieldNames: [], reason: '没有选中图片', form: null };
 
   const form = findReplyForm(doc);
-  const uploader = findUploader(doc, form);
+  let uploader = findUploader(doc, form);
+  if (!uploader) {
+    // 先把「图片」按钮点开，很多版本这时才把 file 输入插进来
+    const trigger = findUploadTrigger(doc);
+    if (trigger) {
+      trigger.click();
+      await sleep(280);
+      uploader = findUploader(doc, form);
+    }
+  }
   if (!uploader) {
     return { attached: false, fieldNames: [], reason: '这个页面没有图片上传入口', form };
   }

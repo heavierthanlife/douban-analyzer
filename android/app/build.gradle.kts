@@ -11,7 +11,7 @@ android {
         applicationId = "com.douban.aianalyzer"
         minSdk = 24
         targetSdk = 35
-        versionCode = 116
+        versionCode = 117
         versionName = "0.1-beta"
     }
 

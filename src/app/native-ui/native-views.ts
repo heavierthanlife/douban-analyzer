@@ -12,10 +12,12 @@ import { attachPullToPrev } from '../pull-pager.js';
 import {
   clearActionLog,
   collectTopic,
+  fetchUserDoulists,
   likeTopic,
   readActionLog,
   readTopicActionState,
   voteComment,
+  type DoulistEntry,
 } from './douban-actions.js';
 import { watchForPageDialog } from './page-dialog.js';
 import { handFileToPageUploader } from './reply-image.js';
@@ -985,6 +987,41 @@ const NATIVE_UI_CSS = `
   color: var(--nu-accent-fg);
   font-variant-numeric: tabular-nums;
 }
+.nu-doulist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.nu-doulist-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--nu-border);
+  background: transparent;
+  color: var(--nu-fg);
+  font: 500 13px/1.3 system-ui, sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+.nu-doulist-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nu-doulist-tag {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: var(--nu-accent-soft);
+  color: var(--nu-accent-fg);
+  font: 600 10.5px/1.5 system-ui, sans-serif;
+}
 .nu-action-log {
   margin-top: 6px;
   max-height: 150px;
@@ -1831,6 +1868,61 @@ function renderTopicShell(
     });
   };
 
+  /**
+   * 收藏夹选择器。
+   *
+   * 豆瓣的收藏接口实测要求 `doulist_id`（不带就返回 `can't collect to doulist`），
+   * 所以收藏第一次必须让用户选一个豆列；选过之后记住，下次默认它。
+   */
+  const DOULIST_KEY = 'da_fav_doulist_v1';
+  const pickDoulist = (list: DoulistEntry[], remembered: string): Promise<string | null> =>
+    new Promise((resolve) => {
+      shadow.querySelector('.nu-reply-backdrop[data-role="doulist"]')?.remove();
+      const backdrop = document.createElement('div');
+      backdrop.className = 'nu-sheet-backdrop';
+      backdrop.dataset['role'] = 'doulist';
+      let settled = false;
+      const done = (value: string | null): void => {
+        if (settled) return;
+        settled = true;
+        setNativeOverlayLock('sheet', false);
+        backdrop.remove();
+        resolve(value);
+      };
+      backdrop.innerHTML = `
+        <div class="nu-sheet">
+          <div class="nu-sheet-head">
+            <span>收藏到哪个收藏夹</span>
+            <button class="nu-act-btn" data-dlist="cancel">取消</button>
+          </div>
+          <div class="nu-sheet-body">
+            <div class="nu-doulist-list">
+              ${list
+                .map(
+                  (d) => `<button class="nu-doulist-row" data-dlist="pick" data-id="${escapeHtml(d.id)}">
+                    <span class="nu-doulist-name">${escapeHtml(d.name)}</span>
+                    ${d.id === remembered ? '<span class="nu-doulist-tag">上次用</span>' : ''}
+                  </button>`,
+                )
+                .join('')}
+            </div>
+            <p class="nu-sheet-hint">选过一次会记住；想换收藏夹，取消收藏后再点收藏即可。</p>
+          </div>
+        </div>`;
+      backdrop.addEventListener('click', (ev) => {
+        const el = ev.target as HTMLElement;
+        if (el === backdrop) {
+          done(null);
+          return;
+        }
+        const act = el.closest<HTMLElement>('[data-dlist]')?.dataset['dlist'];
+        if (act === 'cancel') done(null);
+        else if (act === 'pick') done(el.closest<HTMLElement>('[data-id]')?.dataset['id'] ?? null);
+      });
+      shadow.appendChild(backdrop);
+      setNativeOverlayLock('sheet', true, () => done(null));
+    });
+
   const openPageSheet = (): void => {
     const loadedPages = new Set(sortedStarts().map((s) => Math.floor(s / pageSize) + 1));
     const current = visiblePageNo();
@@ -1928,7 +2020,7 @@ function renderTopicShell(
           paint();
         };
         // 1) 接口优先（评论 id 只留数字），成功后有回读校验
-        void voteComment(cid, post.ck, nextLiked).then(async (res) => {
+        void voteComment(post.topicId, cid, post.ck, nextLiked).then(async (res) => {
           if (res.ok) {
             applyVote(nextLiked, res.voteCount);
             return;
@@ -1938,7 +2030,7 @@ function renderTopicShell(
           if (origBtn) {
             realClick(origBtn);
             await new Promise((r) => window.setTimeout(r, 420));
-            const verify = await voteComment(cid, post.ck, nextLiked);
+            const verify = await voteComment(post.topicId, cid, post.ck, nextLiked);
             if (verify.ok) {
               applyVote(nextLiked, verify.voteCount);
               return;
@@ -2000,55 +2092,76 @@ function renderTopicShell(
           const btn = wrap.querySelector<HTMLElement>('[data-act="fav-post"]');
           if (btn) btn.textContent = post.isCollected ? '⭐ 已藏' : '☆ 收藏';
         };
-        const control = findCollectControl();
-        if (control) {
-          // 点原页面：豆瓣会自己弹「选收藏夹」或者直接收藏完成
-          realClick(control);
-          void (async () => {
-            const dialog = await watchForPageDialog(1200);
+        const applyCollected = (collected: boolean, note = ''): void => {
+          post.isCollected = collected;
+          syncFavButton();
+          if (note) showMiniToast(shadow, note);
+        };
+
+        void (async () => {
+          // 取消收藏：直接走 /uncollect
+          if (!nextCollected) {
+            const res = await collectTopic(post.topicId, post.ck, false);
+            if (res.ok) {
+              applyCollected(res.state?.isCollected ?? false, res.reason);
+              return;
+            }
+            showMiniToast(shadow, `取消收藏没成功：${res.reason}`);
+            return;
+          }
+
+          // 收藏：接口要求 doulist_id，先问「收藏到哪」
+          const remembered = (() => {
+            try {
+              return window.localStorage.getItem(DOULIST_KEY) ?? '';
+            } catch {
+              return '';
+            }
+          })();
+          const doulists = await fetchUserDoulists();
+          if (doulists.length > 0) {
+            const picked = await pickDoulist(doulists, remembered);
+            if (!picked) return;
+            try {
+              window.localStorage.setItem(DOULIST_KEY, picked);
+            } catch {
+              /* ignore */
+            }
+            const res = await collectTopic(post.topicId, post.ck, true, picked);
+            if (res.ok) {
+              applyCollected(true, res.reason);
+              return;
+            }
+            showMiniToast(shadow, `收藏没成功：${res.reason}`);
+            return;
+          }
+
+          // 拿不到豆列列表：先点原页面（可能弹它自己的收藏夹窗）
+          const control = findCollectControl();
+          if (control) {
+            realClick(control);
+            const dialog = await watchForPageDialog(2200);
             if (dialog) {
               showMiniToast(shadow, '请在弹窗里选择收藏夹');
-              // 弹窗里操作完，页面会写回真值；轮询几次把按钮同步过来
-              for (let i = 0; i < 10; i += 1) {
+              for (let i = 0; i < 12; i += 1) {
                 await new Promise((r) => window.setTimeout(r, 1000));
                 if (!document.body.contains(dialog)) {
                   const s = await readTopicActionState(post.topicId);
-                  if (s && s.isCollected !== post.isCollected) {
-                    post.isCollected = s.isCollected;
-                    syncFavButton();
-                  }
-                  break;
+                  if (s && s.isCollected !== post.isCollected) applyCollected(s.isCollected);
+                  return;
                 }
               }
               return;
             }
-            const state = await readTopicActionState(post.topicId);
-            if (state && state.isCollected === nextCollected) {
-              post.isCollected = nextCollected;
-              syncFavButton();
-              return;
-            }
-            const res = await collectTopic(post.topicId, post.ck, nextCollected);
-            if (res.ok) {
-              post.isCollected = res.state?.isCollected ?? nextCollected;
-              syncFavButton();
-              if (res.reason) showMiniToast(shadow, res.reason);
-              return;
-            }
-            showMiniToast(shadow, `收藏没成功：${res.reason}`);
-          })().catch((err: unknown) => {
-            showMiniToast(shadow, `收藏出错：${err instanceof Error ? err.message : String(err)}`);
-          });
-          break;
-        }
-        void collectTopic(post.topicId, post.ck, nextCollected).then((res) => {
+          }
+          const res = await collectTopic(post.topicId, post.ck, true, remembered);
           if (res.ok) {
-            post.isCollected = res.state?.isCollected ?? nextCollected;
-            syncFavButton();
-            if (res.reason) showMiniToast(shadow, res.reason);
+            applyCollected(true, res.reason);
             return;
           }
           showMiniToast(shadow, `收藏没成功：${res.reason}`);
+        })().catch((err: unknown) => {
+          showMiniToast(shadow, `收藏出错：${err instanceof Error ? err.message : String(err)}`);
         });
         break;
       }
