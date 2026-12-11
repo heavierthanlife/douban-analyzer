@@ -72,7 +72,7 @@
             android:background="?attr/selectableItemBackground"
             android:gravity="center"
             android:paddingHorizontal="8dp"
-            android:text="@string/mode_mobile"
+            android:text="@string/mode_responsive"
             android:textColor="@color/douban_green_dark"
             android:textSize="12sp"
             android:textStyle="bold" />

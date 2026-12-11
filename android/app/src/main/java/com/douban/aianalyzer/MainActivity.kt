@@ -53,8 +53,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var assetLoader: WebViewAssetLoader
     private var contentAppJs: String = ""
 
-    private var isDesktopMode = false
-    private var mobileUserAgent = ""
+    /** 默认开启「手机单栏自适应」；关闭时呈现电脑原版缩放视图 */
+    private var isResponsiveMode = true
+
+    /** 恒定桌面 Chrome UA：豆瓣在 Mobile UA 下会隐藏帖子回帖、豆邮 404、账号设置页引导下载 App */
     private val desktopUserAgent =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
@@ -77,7 +79,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         val uiPrefs = getSharedPreferences("da_ui_prefs", MODE_PRIVATE)
-        isDesktopMode = uiPrefs.getBoolean("desktop_mode", false)
+        isResponsiveMode = uiPrefs.getBoolean("responsive_mode", true)
 
         contentAppJs = assets.open("web/content-app.js").bufferedReader().use { it.readText() }
         assetLoader = WebViewAssetLoader.Builder()
@@ -91,12 +93,11 @@ class MainActivity : AppCompatActivity() {
         setupBackHandler()
         maybeAskNotificationPermission()
 
-        // 先启动后台 Engine，再加载初始页面
         engineWebView.loadUrl(DoubanRouter.ENGINE_URL)
         optionsWebView.loadUrl(DoubanRouter.OPTIONS_URL)
 
         val sharedUrl = extractIntentUrl(intent)
-        mainWebView.loadUrl(sharedUrl ?: DoubanRouter.groupHome(isDesktopMode))
+        mainWebView.loadUrl(sharedUrl ?: DoubanRouter.GROUP_HOME)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -123,7 +124,9 @@ class MainActivity : AppCompatActivity() {
         if (intent == null) return null
         if (intent.action == Intent.ACTION_VIEW) {
             val data = intent.dataString
-            if (!data.isNullOrBlank() && DoubanRouter.isDoubanHost(data)) return data
+            if (!data.isNullOrBlank() && DoubanRouter.isDoubanHost(data)) {
+                return DoubanRouter.toFullDoubanUrl(data)
+            }
         }
         if (intent.action == Intent.ACTION_SEND) {
             return DoubanRouter.extractSharedDoubanUrl(intent.getStringExtra(Intent.EXTRA_TEXT))
@@ -152,6 +155,7 @@ class MainActivity : AppCompatActivity() {
             bottomNav.selectedItemId = R.id.nav_ai
             showOptionsTab(hash)
         }
+        bridgeHost.isResponsiveMode = isResponsiveMode
         bridgeHost.mainWebView = mainWebView
         bridgeHost.optionsWebView = optionsWebView
         bridgeHost.engineWebView = engineWebView
@@ -200,17 +204,15 @@ class MainActivity : AppCompatActivity() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url.toString()
                 if (url.startsWith("https://appassets.androidplatform.net/")) return false
-                // 设置页里的外部官网链接（如 DeepSeek 官网去拿 Key）交给系统浏览器打开
                 openExternal(url)
                 return true
             }
         }
         optionsWebView.webChromeClient = createFileChooserChromeClient()
 
-        // 3. Main（豆瓣页面）
+        // 3. Main（豆瓣完整桌面后端 + 手机单栏自适应重排）
         configureBaseSettings(mainWebView)
-        mobileUserAgent = mainWebView.settings.userAgentString
-        applyUserAgent()
+        mainWebView.settings.userAgentString = desktopUserAgent
         mainWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "main"), "__DA_ANDROID__")
 
         mainWebView.webViewClient = object : WebViewClient() {
@@ -220,13 +222,17 @@ class MainActivity : AppCompatActivity() {
                     return true
                 }
                 if (DoubanRouter.isDoubanFeedHome(url)) {
-                    view.loadUrl(DoubanRouter.groupHome(isDesktopMode))
+                    view.loadUrl(DoubanRouter.GROUP_HOME)
+                    return true
+                }
+                val full = DoubanRouter.toFullDoubanUrl(url)
+                if (full != url) {
+                    view.loadUrl(full)
                     return true
                 }
                 if (DoubanRouter.isDoubanHost(url)) {
                     return false
                 }
-                // 外站链接交由系统浏览器打开，不污染主 WebView
                 openExternal(url)
                 return true
             }
@@ -235,7 +241,13 @@ class MainActivity : AppCompatActivity() {
                 super.onPageStarted(view, url, favicon)
                 if (DoubanRouter.isDoubanFeedHome(url)) {
                     view.stopLoading()
-                    view.loadUrl(DoubanRouter.groupHome(isDesktopMode))
+                    view.loadUrl(DoubanRouter.GROUP_HOME)
+                    return
+                }
+                val full = DoubanRouter.toFullDoubanUrl(url)
+                if (full != url) {
+                    view.stopLoading()
+                    view.loadUrl(full)
                     return
                 }
                 updateTopBarForUrl(url, view.title)
@@ -274,7 +286,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // 只在网页滚到最顶部时允许下拉刷新，防止向上回滚页面或拖动 AI 面板时误触刷新
         swipeRefresh.setOnChildScrollUpCallback { _, _ -> mainWebView.scrollY > 0 }
         swipeRefresh.setColorSchemeColors(ContextCompat.getColor(this, R.color.douban_green))
         swipeRefresh.setOnRefreshListener { mainWebView.reload() }
@@ -309,7 +320,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupNavigation(uiPrefs: android.content.SharedPreferences) {
-        updateUaButtonLabel()
+        updateLayoutModeLabel()
 
         btnBack.setOnClickListener {
             if (optionsWebView.visibility == View.VISIBLE) {
@@ -322,7 +333,7 @@ class MainActivity : AppCompatActivity() {
         btnBackGroup.setOnClickListener {
             bottomNav.selectedItemId = R.id.nav_group
             showWebTab()
-            mainWebView.loadUrl(DoubanRouter.groupHome(isDesktopMode))
+            mainWebView.loadUrl(DoubanRouter.GROUP_HOME)
         }
 
         btnSearch.setOnClickListener {
@@ -330,15 +341,15 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnUaMode.setOnClickListener {
-            isDesktopMode = !isDesktopMode
-            uiPrefs.edit().putBoolean("desktop_mode", isDesktopMode).apply()
-            applyUserAgent()
-            updateUaButtonLabel()
-            val cur = mainWebView.url ?: DoubanRouter.groupHome(isDesktopMode)
-            mainWebView.loadUrl(DoubanRouter.toggleHostForMode(cur, isDesktopMode))
+            isResponsiveMode = !isResponsiveMode
+            uiPrefs.edit().putBoolean("responsive_mode", isResponsiveMode).apply()
+            bridgeHost.isResponsiveMode = isResponsiveMode
+            updateLayoutModeLabel()
+            mainWebView.evaluateJavascript("window.__daSetResponsive?.($isResponsiveMode);", null)
+            mainWebView.reload()
             Toast.makeText(
                 this,
-                if (isDesktopMode) "已切到桌面版（功能最全）" else "已切到触屏版（适合竖屏）",
+                if (isResponsiveMode) "已切回手机单栏自适应" else "已切到电脑原版排版（可双指缩放）",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -356,19 +367,17 @@ class MainActivity : AppCompatActivity() {
                 R.id.nav_group -> {
                     val wasOnOptions = optionsWebView.visibility == View.VISIBLE
                     showWebTab()
-                    // 从别的非小组板块回来，或本来就在小组里再点一次 Tab：才回到小组首页；
-                    // 若是从“AI 设置”切回来看刚才的帖子，不动 URL，保留阅读现场！
                     val cur = mainWebView.url ?: ""
                     if (!wasOnOptions && !cur.contains("/group")) {
-                        mainWebView.loadUrl(DoubanRouter.groupHome(isDesktopMode))
+                        mainWebView.loadUrl(DoubanRouter.GROUP_HOME)
                     } else if (wasOnOptions && cur.isBlank()) {
-                        mainWebView.loadUrl(DoubanRouter.groupHome(isDesktopMode))
+                        mainWebView.loadUrl(DoubanRouter.GROUP_HOME)
                     }
                     true
                 }
                 R.id.nav_doumail -> {
                     showWebTab()
-                    mainWebView.loadUrl(DoubanRouter.doumailHome(isDesktopMode))
+                    mainWebView.loadUrl(DoubanRouter.DOUMAIL_HOME)
                     true
                 }
                 R.id.nav_account -> {
@@ -429,7 +438,7 @@ class MainActivity : AppCompatActivity() {
             }
             dialog.dismiss()
             showWebTab()
-            mainWebView.loadUrl(DoubanRouter.groupSearchUrl(q, searchTopics, isDesktopMode))
+            mainWebView.loadUrl(DoubanRouter.groupSearchUrl(q, searchTopics))
         }
 
         val dialog = AlertDialog.Builder(this)
@@ -457,12 +466,8 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
-    private fun applyUserAgent() {
-        mainWebView.settings.userAgentString = if (isDesktopMode) desktopUserAgent else mobileUserAgent
-    }
-
-    private fun updateUaButtonLabel() {
-        btnUaMode.text = getString(if (isDesktopMode) R.string.mode_desktop else R.string.mode_mobile)
+    private fun updateLayoutModeLabel() {
+        btnUaMode.text = getString(if (isResponsiveMode) R.string.mode_responsive else R.string.mode_desktop)
     }
 
     private fun updateTopBarForUrl(url: String, pageTitle: String?) {
