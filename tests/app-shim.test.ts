@@ -283,4 +283,17 @@ describe('下载拦截与豆瓣网页净化', () => {
     expect(dom.window.document.getElementById('da-app-viewport-meta')).toBeNull();
     expect(dom.window.document.getElementById('da-app-responsive-style')).toBeNull();
   });
+
+  it('登录域 accounts.douban.com 保持官方移动版，不注入桌面自适应 CSS', () => {
+    const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', {
+      url: 'https://accounts.douban.com/passport/login',
+    });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+
+    installDoubanCleaner();
+    expect(dom.window.document.getElementById('da-app-clean-style')).toBeNull();
+    expect(dom.window.document.getElementById('da-app-responsive-style')).toBeNull();
+    expect(dom.window.document.getElementById('da-app-viewport-meta')).toBeNull();
+  });
 });

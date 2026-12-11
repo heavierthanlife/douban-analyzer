@@ -6,4 +6,10 @@
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:navigationBarColor">@color/bg_bar</item>
     </style>
+
+    <!-- 紧凑底栏文字，不让 Material3 默认样式把底栏撑到 80dp 高 -->
+    <style name="NavText" parent="TextAppearance.Material3.LabelSmall">
+        <item name="android:textSize">11sp</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
 </resources>

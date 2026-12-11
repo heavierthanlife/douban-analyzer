@@ -297,7 +297,7 @@ class BridgeHost(
             )
         }
         val n = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_nav_group)
             .setContentTitle(title)
             .setContentText(message)
             .setAutoCancel(true)
