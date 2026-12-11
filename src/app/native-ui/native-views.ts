@@ -19,6 +19,12 @@ import {
   type ParsedTopicPage,
 } from './topic-parser.js';
 import {
+  classifyReadState,
+  loadTopicReads,
+  markTopicRead,
+  type TopicReadState,
+} from './topic-reads.js';
+import {
   CACHE_CAP_OPTIONS,
   cachedPageStarts,
   clearTopicCache,
@@ -552,6 +558,29 @@ const NATIVE_UI_CSS = `
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.nu-read-pill {
+  flex: 0 0 auto;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  font: 600 10.5px/1.5 system-ui, sans-serif;
+  border: 1px solid var(--nu-border);
+  color: var(--nu-muted);
+  white-space: nowrap;
+}
+.nu-read-pill.unread {
+  border-color: var(--nu-accent);
+  color: var(--nu-accent-fg);
+  background: var(--nu-accent-soft);
+}
+.nu-read-pill.updated {
+  border-color: var(--nu-warn);
+  color: var(--nu-warn);
+  background: rgba(217, 119, 6, 0.12);
+}
+.nu-read-pill.read {
+  opacity: 0.7;
 }
 .nu-reply-pill {
   flex: 0 0 auto;
@@ -2015,6 +2044,20 @@ function renderGroupShell(
   let loadingMore = false;
   let introOpen = false;
 
+  let reads: TopicReadState = loadTopicReads();
+
+  /** 加在「N 回复」旁边的小标记：未读 / 已读 / +N 新回复 */
+  const readPill = (topicId: string, replies: number): string => {
+    const state = classifyReadState(reads[topicId], replies);
+    if (state.kind === 'unread') return '<span class="nu-read-pill unread" title="还没看过这楼">未读</span>';
+    if (state.kind === 'updated') {
+      return `<span class="nu-read-pill updated" title="上次看时只有 ${
+        reads[topicId]?.seenReplies ?? 0
+      } 条回复">+${state.fresh} 新</span>`;
+    }
+    return '<span class="nu-read-pill read" title="看过了，没有新回复">已读</span>';
+  };
+
   const paint = (): void => {
     const h = initial.header;
     const darkIcon = wrap.classList.contains('dark') ? '☀️' : '🌙';
@@ -2055,7 +2098,7 @@ function renderGroupShell(
         ${threads
           .map(
             (t) => `
-          <a class="nu-thread-card" href="${escapeHtml(t.url)}">
+          <a class="nu-thread-card" href="${escapeHtml(t.url)}" data-gact="open-thread" data-tid="${escapeHtml(t.topicId)}" data-replies="${t.replies}">
             <div class="nu-thread-title">
               ${t.isTop ? '<span class="nu-tag top">置顶</span>' : ''}
               ${t.isElite ? '<span class="nu-tag elite">精</span>' : ''}
@@ -2064,6 +2107,7 @@ function renderGroupShell(
             <div class="nu-thread-meta">
               <span class="nu-thread-author">${escapeHtml(t.authorName || '组员')}${t.lastReply ? ` · ${escapeHtml(t.lastReply)}` : ''}</span>
               <span class="nu-reply-pill">${t.replies > 0 ? `${t.replies} 回复` : '0 回复'}</span>
+              ${readPill(t.topicId, t.replies)}
             </div>
           </a>`,
           )
@@ -2095,6 +2139,14 @@ function renderGroupShell(
       openAiPanel('lexicon');
     } else if (act === 'orig') {
       switchOriginal();
+    } else if (act === 'open-thread') {
+      // 记「这楼我看到第几条回复了」，回到列表就能显示 已读 / +N 新
+      const tid = actEl.dataset['tid'] ?? '';
+      const replies = Number.parseInt(actEl.dataset['replies'] ?? '0', 10) || 0;
+      if (tid) {
+        reads = markTopicRead(tid, replies, Date.now(), reads);
+      }
+      return;
     } else if (act === 'load-more' && nextPageUrl && !loadingMore) {
       loadingMore = true;
       paint();

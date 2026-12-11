@@ -42,6 +42,54 @@ object DoubanRouter {
         return "https://www.douban.com/group/search?cat=$cat&q=$enc"
     }
 
+    /**
+     * 把「豆瓣 App 专用链接」还原成普通网页地址。
+     *
+     * 覆盖 douban://、doubanapp/dispatch?uri=、dispatch?url= 这几种马甲。
+     * 拆得出来就返回可打开的 https 地址，拆不出来返回 null。
+     */
+    fun resolveAppUrl(raw: String): String? {
+        val href = raw.trim()
+        if (href.isEmpty()) return null
+
+        fun toWww(path: String): String {
+            val p = if (path.startsWith("/")) path else "/$path"
+            return when {
+                p.startsWith("/book") -> "https://book.douban.com$p"
+                p.startsWith("/music") -> "https://music.douban.com$p"
+                p.startsWith("/movie") || p.startsWith("/tv") || p.startsWith("/game") ->
+                    "https://movie.douban.com$p"
+                else -> "https://www.douban.com$p"
+            }
+        }
+
+        if (href.startsWith("douban://", ignoreCase = true)) {
+            var rest = href.substring("douban://".length).trimStart('/')
+            rest = rest.replace(Regex("^(?:www\\.)?douban\\.com/", RegexOption.IGNORE_CASE), "")
+            if (rest.isEmpty()) return null
+            if (rest.startsWith("http://", true) || rest.startsWith("https://", true)) return rest
+            return toWww(rest)
+        }
+
+        if (href.contains("/doubanapp/", ignoreCase = true)) {
+            val uri = Uri.parse(href)
+            val first = uri.getQueryParameter("uri") ?: uri.getQueryParameter("url") ?: uri.getQueryParameter("target")
+            if (first.isNullOrBlank()) return null
+            val decoded = try {
+                java.net.URLDecoder.decode(first, "UTF-8")
+            } catch (_: Exception) {
+                first
+            }
+            return when {
+                decoded.startsWith("http://", true) || decoded.startsWith("https://", true) -> decoded
+                decoded.startsWith("/") -> toWww(decoded)
+                else -> null
+            }
+        }
+
+        return null
+    }
+
     /** 屏蔽下载官方 App 或跳端 scheme */
     fun isBlockedAppRedirect(url: String): Boolean {
         val lower = url.lowercase()

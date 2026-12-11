@@ -249,10 +249,12 @@ describe('下载拦截与豆瓣网页净化', () => {
     expect(atob(h.downloads[0]!.base64)).toBe('{"ok":true}');
   });
 
-  it('净化层拦住 douban:// 跳端点击，但不影响正常小组链接', () => {
+  it('douban:// 链接被改写成可打开的网页地址（不再是点了没反应），拆不出来的才拦掉', () => {
     const dom = new JSDOM(
       `<!doctype html><html><head></head><body>
         <a id="app-link" href="douban://douban.com/group/topic/1">打开豆瓣App</a>
+        <a id="dispatch-link" href="https://www.douban.com/doubanapp/dispatch?uri=%2Fgroup%2Ftopic%2F2">dispatch</a>
+        <a id="broken-link" href="https://www.douban.com/doubanapp/dispatch">拆不出来</a>
         <a id="topic-link" href="/group/topic/123/">正常帖子</a>
       </body></html>`,
       { url: 'https://m.douban.com/group/1/' },
@@ -263,15 +265,26 @@ describe('下载拦截与豆瓣网页净化', () => {
     installDoubanCleaner();
 
     const appLink = dom.window.document.getElementById('app-link') as HTMLAnchorElement;
+    const dispatchLink = dom.window.document.getElementById('dispatch-link') as HTMLAnchorElement;
+    const brokenLink = dom.window.document.getElementById('broken-link') as HTMLAnchorElement;
     const topicLink = dom.window.document.getElementById('topic-link') as HTMLAnchorElement;
+
+    // 安装时就改写好了：点下去会真的打开那一页
+    expect(appLink.getAttribute('href')).toBe('https://www.douban.com/group/topic/1');
+    expect(dispatchLink.getAttribute('href')).toBe('https://www.douban.com/group/topic/2');
 
     const appEv = new dom.window.MouseEvent('click', { bubbles: true, cancelable: true });
     appLink.dispatchEvent(appEv);
-    expect(appEv.defaultPrevented).toBe(true);
+    expect(appEv.defaultPrevented).toBe(false);
 
     const topicEv = new dom.window.MouseEvent('click', { bubbles: true, cancelable: true });
     topicLink.dispatchEvent(topicEv);
     expect(topicEv.defaultPrevented).toBe(false);
+
+    // 参数缺失、还原不出真实地址的，才继续拦住（避免跳到豆瓣首页或错误页）
+    const brokenEv = new dom.window.MouseEvent('click', { bubbles: true, cancelable: true });
+    brokenLink.dispatchEvent(brokenEv);
+    expect(brokenEv.defaultPrevented).toBe(true);
   });
 
   it('自适应排版模式可动态开关 viewport 与单栏 CSS（供顶栏切换用）', () => {

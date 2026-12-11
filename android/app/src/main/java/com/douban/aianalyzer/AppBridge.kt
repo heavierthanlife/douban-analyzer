@@ -38,7 +38,8 @@ class BridgeHost(
     private val context: Context,
     private val onOpenOptions: (hash: String) -> Unit,
     private val onDarkModeChanged: (dark: Boolean) -> Unit,
-    private val onNativeUiChanged: (on: Boolean) -> Unit
+    private val onNativeUiChanged: (on: Boolean) -> Unit,
+    private val onContentReady: (layer: String) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val prefs: SharedPreferences =
@@ -84,6 +85,10 @@ class BridgeHost(
             "utility" -> utilityOverlayOpen = open
             else -> mainOverlayOpen = open
         }
+    }
+
+    fun notifyContentReady(role: String) {
+        mainHandler.post { onContentReady(role) }
     }
 
     fun setPullGesture(role: String, on: Boolean) {
@@ -479,6 +484,10 @@ class JsBridgeEndpoint(
 
     @JavascriptInterface
     fun setPullGesture(on: Boolean) = host.setPullGesture(role, on)
+
+    /** 准原生界面已经挂好了：宿主可以把这层淡入显示（无闪屏） */
+    @JavascriptInterface
+    fun contentReady() = host.notifyContentReady(role)
 
     @JavascriptInterface
     fun markEngineReady() = host.markEngineReady()
