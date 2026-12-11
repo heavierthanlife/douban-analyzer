@@ -122,7 +122,7 @@ export function openDigestDrawer(deps: DigestDrawerDeps): { close: () => void } 
   daysSel?.addEventListener('change', () => void load());
 
   deps.container.appendChild(backdrop);
-  setNativeOverlayLock('digest', true);
+  setNativeOverlayLock('digest', true, close);
   void load();
   return { close };
 }

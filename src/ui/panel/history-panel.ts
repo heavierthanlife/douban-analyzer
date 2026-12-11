@@ -183,7 +183,7 @@ export function openHistoryPanel(deps: HistoryPanelDeps): { close: () => void } 
     <div class="da-drawer-body" data-role="body"></div>
   </section>`;
   (deps.container ?? deps.shadow).appendChild(backdrop);
-  setNativeOverlayLock('history', true);
+  setNativeOverlayLock('history', true, close);
 
   const body = backdrop.querySelector<HTMLElement>('[data-role="body"]');
   const sub = backdrop.querySelector<HTMLElement>('[data-role="sub"]');

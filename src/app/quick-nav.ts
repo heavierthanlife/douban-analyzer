@@ -373,5 +373,5 @@ function openPagePicker(shadow: ShadowRoot, info: PaginatorInfo): void {
     if (ev.target === backdrop) closePicker();
   });
   shadow.appendChild(backdrop);
-  setNativeOverlayLock('qnav', true);
+  setNativeOverlayLock('qnav', true, closePicker);
 }

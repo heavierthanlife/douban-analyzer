@@ -1,6 +1,7 @@
 import { installAppShim } from './shim.js';
 import { installDoubanCleaner } from './douban-clean.js';
 import { installNativeViews } from './native-ui/native-views.js';
+import { installOriginalPullPager } from './original-pull-pager.js';
 
 declare global {
   interface Window {
@@ -23,6 +24,8 @@ async function bootClient(): Promise<void> {
   // 等 shim 与面板宿就绪后再接管准原生视图，确保 AI 入口按钮完美融合不闪烁
   await import('../content.js');
   installNativeViews();
+  // 准原生视图关掉时（原网页模式）也要能「页首继续上滑进上一页」
+  installOriginalPullPager();
 }
 
 void bootClient();

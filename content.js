@@ -1704,15 +1704,51 @@
 
   // src/app/overlay-lock.ts
   var LOCK_SET_KEY = "__daOverlayLocks";
-  function setNativeOverlayLock(key, open) {
-    const win = window;
-    const locks = win[LOCK_SET_KEY] ?? (win[LOCK_SET_KEY] = /* @__PURE__ */ new Set());
-    if (open) locks.add(key);
-    else locks.delete(key);
+  var LOCK_CLOSERS_KEY = "__daOverlayClosers";
+  var BACK_FN_KEY = "__daBack";
+  function stateOf(win) {
+    const keys = win[LOCK_SET_KEY] ?? (win[LOCK_SET_KEY] = /* @__PURE__ */ new Set());
+    const closers = win[LOCK_CLOSERS_KEY] ?? (win[LOCK_CLOSERS_KEY] = /* @__PURE__ */ new Map());
+    return { keys, closers };
+  }
+  function syncBridge(win, keys) {
     try {
-      win.__DA_ANDROID__?.setOverlayOpen?.(locks.size > 0);
+      win.__DA_ANDROID__?.setOverlayOpen?.(keys.size > 0);
     } catch {
     }
+  }
+  function setNativeOverlayLock(key, open, closer) {
+    const win = window;
+    const { keys, closers } = stateOf(win);
+    if (open) {
+      keys.add(key);
+      closers.delete(key);
+      closers.set(key, closer);
+    } else {
+      keys.delete(key);
+      closers.delete(key);
+    }
+    syncBridge(win, keys);
+  }
+  function runBack() {
+    const win = window;
+    const { closers } = stateOf(win);
+    const entries = [...closers.entries()].reverse();
+    for (const [key, closer] of entries) {
+      if (!closer) continue;
+      try {
+        closer();
+      } catch {
+      }
+      setNativeOverlayLock(key, false);
+      return true;
+    }
+    return false;
+  }
+  function installBackHandler() {
+    const win = window;
+    if (win[BACK_FN_KEY]) return;
+    win[BACK_FN_KEY] = () => runBack();
   }
 
   // src/analysis/aliases.ts
@@ -2263,7 +2299,7 @@
     <div class="da-drawer-body" data-role="body"></div>
   </section>`;
     (deps.container ?? deps.shadow).appendChild(backdrop);
-    setNativeOverlayLock("lexicon", true);
+    setNativeOverlayLock("lexicon", true, close);
     const body = backdrop.querySelector('[data-role="body"]');
     const sub = backdrop.querySelector('[data-role="sub"]');
     const pendingEl = backdrop.querySelector('[data-role="pending"]');
@@ -3619,7 +3655,7 @@
     <div class="da-drawer-body" data-role="body"></div>
   </section>`;
     (deps.container ?? deps.shadow).appendChild(backdrop);
-    setNativeOverlayLock("history", true);
+    setNativeOverlayLock("history", true, close);
     const body = backdrop.querySelector('[data-role="body"]');
     const sub = backdrop.querySelector('[data-role="sub"]');
     const titleEl = backdrop.querySelector('[data-role="title"]');
@@ -5884,7 +5920,7 @@
     });
     daysSel?.addEventListener("change", () => void load());
     deps.container.appendChild(backdrop);
-    setNativeOverlayLock("digest", true);
+    setNativeOverlayLock("digest", true, close);
     void load();
     return { close };
   }
@@ -6642,7 +6678,7 @@
     };
     function open() {
       panel?.classList.add("open");
-      setNativeOverlayLock("panel", true);
+      setNativeOverlayLock("panel", true, minimize);
       if (mobile && triggerBtn) {
         triggerBtn.style.bottom = `${mobileButtonInset(viewportSize())}px`;
       }
@@ -7225,7 +7261,7 @@
       closeCitation();
       root.insertAdjacentHTML("beforeend", renderCitationCard(ref, opts.url));
       positionCiteCard();
-      setNativeOverlayLock("cite", true);
+      setNativeOverlayLock("cite", true, closeCitation);
     }
     async function viewLast() {
       const payload = await payloadFromHistory(topicId);
@@ -7465,6 +7501,7 @@
     mountedFor = key;
   }
   ensureMounted();
+  installBackHandler();
   window.__daOpenPanel = (tab = "panel") => {
     ensureMounted();
     handle?.open(tab);
