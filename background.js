@@ -644,6 +644,113 @@ function prepareMessages(messages, preset2) {
   );
 }
 
+// src/providers/sse.ts
+function createBaseSseDeltaParser(extractCompleted, onMeta) {
+  let buffer = "";
+  let done = false;
+  let sawDelta = false;
+  function parseEvent(event) {
+    const dataLines = event.split("\n").filter((line) => line.startsWith("data:"));
+    if (dataLines.length === 0) return null;
+    const data = dataLines.map((line) => line.slice(5).trimStart()).join("\n").trim();
+    if (!data) return null;
+    if (data === "[DONE]") {
+      done = true;
+      return null;
+    }
+    try {
+      const json = JSON.parse(data);
+      if (json.type === "error" || json.type === "response.failed") {
+        const respErr = json.response?.error?.message ?? json.error?.message;
+        if (typeof respErr === "string" && respErr.trim()) {
+          onMeta?.onError?.(respErr.trim());
+        }
+        if (json.type === "response.failed") {
+          onMeta?.onCompleted?.(json.response ?? json);
+          done = true;
+        }
+        return null;
+      }
+      if (json.type === "response.completed" || json.type === "response.done") {
+        const payload = json.response ?? json;
+        onMeta?.onCompleted?.(payload);
+        const fallback = !sawDelta && extractCompleted ? extractCompleted(payload) : "";
+        done = true;
+        return fallback || null;
+      }
+      if (json.type === "response.output_text.delta") {
+        const d = typeof json.delta === "string" ? json.delta : json.delta && typeof json.delta === "object" && typeof json.delta.text === "string" ? json.delta.text : null;
+        if (d) sawDelta = true;
+        return d;
+      }
+      if (json.type === "response.output_text.done") {
+        if (!sawDelta && typeof json.text === "string" && json.text) {
+          sawDelta = true;
+          return json.text;
+        }
+        return null;
+      }
+      const choice = json.choices?.[0];
+      const delta = choice?.delta?.content ?? choice?.text;
+      if (typeof delta === "string") {
+        if (delta) sawDelta = true;
+        return delta;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+  function drain(final) {
+    const out = [];
+    let idx;
+    while ((idx = buffer.indexOf("\n\n")) >= 0) {
+      const event = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      const delta = parseEvent(event);
+      if (delta) out.push(delta);
+      if (done) {
+        buffer = "";
+        return out;
+      }
+    }
+    if (final && buffer.trim()) {
+      const delta = parseEvent(buffer);
+      if (delta) out.push(delta);
+      buffer = "";
+    }
+    return out;
+  }
+  return {
+    push(chunk) {
+      if (done) return [];
+      buffer += chunk.replace(/\r/g, "");
+      return drain(false);
+    },
+    flush() {
+      return done ? [] : drain(true);
+    }
+  };
+}
+function collectSseResult(raw, extractCompleted) {
+  let completedPayload;
+  let errorMessage2;
+  const parser = createBaseSseDeltaParser(extractCompleted, {
+    onCompleted: (p) => {
+      completedPayload = p;
+    },
+    onError: (msg) => {
+      errorMessage2 = msg;
+    }
+  });
+  const chunks = [...parser.push(raw), ...parser.flush()];
+  return {
+    text: chunks.join(""),
+    completedPayload,
+    errorMessage: errorMessage2
+  };
+}
+
 // src/providers/adapters/azure.ts
 var DEFAULT_AZURE_API_VERSION = "2024-10-21";
 function isAzure(preset2) {
@@ -749,8 +856,49 @@ function buildChatRequest(request, fetchImpl) {
     fetchImpl: fetchImpl ?? ((url, init) => fetch(url, init))
   };
 }
-function extractFinishReason(data) {
+function unwrapResponseObject(data) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
   const obj = data;
+  if (obj["choices"] !== void 0 || obj["output_text"] !== void 0 || obj["output"] !== void 0) {
+    return obj;
+  }
+  const nestedResp = obj["response"];
+  if (nestedResp && typeof nestedResp === "object" && !Array.isArray(nestedResp)) {
+    return nestedResp;
+  }
+  const nestedData = obj["data"];
+  if (nestedData && typeof nestedData === "object" && !Array.isArray(nestedData)) {
+    const d = nestedData;
+    if (d["choices"] !== void 0 || d["output_text"] !== void 0 || d["output"] !== void 0) {
+      return d;
+    }
+  }
+  return obj;
+}
+function extractPartText(part) {
+  if (typeof part === "string") return part;
+  if (!part || typeof part !== "object") return "";
+  const p = part;
+  if (typeof p["text"] === "string") return p["text"];
+  if (p["text"] && typeof p["text"] === "object") {
+    const val = p["text"]["value"];
+    if (typeof val === "string") return val;
+  }
+  if (typeof p["output_text"] === "string") return p["output_text"];
+  if (typeof p["value"] === "string") return p["value"];
+  if (typeof p["refusal"] === "string") return p["refusal"];
+  return "";
+}
+function extractIncompleteReason(data) {
+  const obj = unwrapResponseObject(data);
+  if (obj?.["status"] !== "incomplete") return void 0;
+  const details = obj["incomplete_details"];
+  if (!details || typeof details !== "object") return "incomplete";
+  const reason = details["reason"];
+  return typeof reason === "string" ? reason : "incomplete";
+}
+function extractFinishReason(data) {
+  const obj = unwrapResponseObject(data);
   const choices = obj?.["choices"];
   if (Array.isArray(choices) && choices.length > 0) {
     const first = choices[0];
@@ -759,60 +907,89 @@ function extractFinishReason(data) {
   }
   const status = obj?.["status"];
   if (status === "incomplete") {
-    const details = obj?.["incomplete_details"];
-    return details?.["reason"] === "max_output_tokens" ? "length" : "incomplete";
+    return extractIncompleteReason(obj) === "max_output_tokens" ? "length" : "incomplete";
   }
   if (status === "completed") return "stop";
   return void 0;
 }
 function extractText(data) {
-  const obj = data;
-  const choices = obj?.["choices"];
+  const obj = unwrapResponseObject(data);
+  if (!obj) return "";
+  const choices = obj["choices"];
   if (Array.isArray(choices) && choices.length > 0) {
     const first = choices[0];
     const message = first["message"];
     const content = message?.["content"];
     if (typeof content === "string") return content;
     if (Array.isArray(content)) {
-      return content.map((part) => {
-        if (typeof part === "string") return part;
-        const p = part;
-        return typeof p["text"] === "string" ? p["text"] : "";
-      }).join("");
+      return content.map(extractPartText).join("");
     }
     if (typeof first["text"] === "string") return first["text"];
     return "";
   }
-  if (typeof obj?.["output_text"] === "string" && obj["output_text"].length > 0) {
+  if (typeof obj["output_text"] === "string" && obj["output_text"].length > 0) {
     return obj["output_text"];
   }
-  const output = obj?.["output"];
+  const output = obj["output"];
+  if (typeof output === "string") return output;
   if (Array.isArray(output)) {
     const parts = [];
     for (const item of output) {
       if (!item || typeof item !== "object") continue;
       const o = item;
-      if (o["type"] !== "message" && !Array.isArray(o["content"])) continue;
       if (o["type"] === "reasoning") continue;
       const content = o["content"];
       if (typeof content === "string") {
         parts.push(content);
       } else if (Array.isArray(content)) {
         for (const part of content) {
-          if (typeof part === "string") parts.push(part);
-          else if (part && typeof part === "object") {
-            const p = part;
-            if (typeof p["text"] === "string") parts.push(p["text"]);
-          }
+          parts.push(extractPartText(part));
         }
+      } else if (o["type"] === "output_text" || o["type"] === "text" || o["type"] === "message") {
+        parts.push(extractPartText(o));
       }
     }
     return parts.join("");
   }
+  const msg = obj["message"];
+  if (msg && typeof msg === "object") {
+    const c = msg["content"];
+    if (typeof c === "string") return c;
+    if (Array.isArray(c)) return c.map(extractPartText).join("");
+  }
   return "";
 }
+function extractReasoningText(data) {
+  const obj = unwrapResponseObject(data);
+  if (!obj) return void 0;
+  const choices = obj["choices"];
+  if (Array.isArray(choices) && choices.length > 0) {
+    const first = choices[0];
+    const message = first["message"];
+    const r = message?.["reasoning_content"];
+    if (typeof r === "string" && r.trim()) return r;
+  }
+  const output = obj["output"];
+  if (Array.isArray(output)) {
+    const parts = [];
+    for (const item of output) {
+      if (!item || typeof item !== "object") continue;
+      const o = item;
+      if (o["type"] !== "reasoning") continue;
+      if (Array.isArray(o["summary"])) {
+        for (const s of o["summary"]) parts.push(extractPartText(s));
+      }
+      if (Array.isArray(o["content"])) {
+        for (const c of o["content"]) parts.push(extractPartText(c));
+      }
+    }
+    const joined = parts.join("\n").trim();
+    if (joined) return joined;
+  }
+  return void 0;
+}
 function extractUsage(data) {
-  const usage = data?.["usage"];
+  const usage = unwrapResponseObject(data)?.["usage"];
   if (!usage || typeof usage !== "object") return void 0;
   const u = usage;
   const num = (v) => typeof v === "number" ? v : void 0;
@@ -880,108 +1057,154 @@ function isAbortError(err) {
 async function sendChat(request, fetchImpl, opts = {}) {
   const timeoutMs = opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : DEFAULT_LLM_TIMEOUT_MS;
   const deadline = new AbortController();
-  const guarded = { ...request, signal: composeSignal(request.signal, deadline.signal) };
-  const built = buildChatRequest(guarded, fetchImpl);
+  let activeReq = { ...request, signal: composeSignal(request.signal, deadline.signal) };
   const startedAt = Date.now();
   const fail = () => new LlmHttpError(
     0,
     request.signal?.aborted ? "\u5DF2\u53D6\u6D88" : `\u6A21\u578B\u8BF7\u6C42\u8D85\u65F6\uFF08${Math.round(timeoutMs / 1e3)} \u79D2\u5185\u6CA1\u8BFB\u5B8C\u54CD\u5E94\uFF09`,
     ""
   );
-  let resp;
-  let text;
-  try {
-    const out2 = await guardWithDeadline(
-      async () => {
-        const r = await built.fetchImpl(built.url, built.init);
-        const t = await r.text();
-        return { resp: r, text: t };
-      },
-      timeoutMs,
-      () => {
-        try {
-          deadline.abort();
-        } catch {
-        }
-      },
-      fail
-    );
-    resp = out2.resp;
-    text = out2.text;
-  } catch (err) {
-    if (deadline.signal.aborted) throw fail();
-    if (isAbortError(err)) {
-      throw new LlmHttpError(
-        0,
-        request.signal?.aborted ? "\u5DF2\u53D6\u6D88" : "\u8BF7\u6C42\u88AB\u4E2D\u65AD\uFF08\u53EF\u80FD\u662F\u6D4F\u89C8\u5668\u56DE\u6536\u4E86\u540E\u53F0\u3001\u7F51\u7EDC\u65AD\u5F00\u6216\u4F9B\u5E94\u5546\u4E3B\u52A8\u65AD\u5F00\uFF09",
-        ""
-      );
+  const executeOnce = async (req, forceStream = false) => {
+    const built = buildChatRequest(req, fetchImpl);
+    let init = built.init;
+    if (forceStream) {
+      try {
+        const bodyObj = JSON.parse(String(built.init.body ?? "{}"));
+        bodyObj["stream"] = true;
+        init = { ...built.init, body: JSON.stringify(bodyObj) };
+      } catch {
+      }
     }
-    throw err;
-  }
+    try {
+      return await guardWithDeadline(
+        async () => {
+          const r = await built.fetchImpl(built.url, init);
+          const t = await r.text();
+          return { resp: r, text: t };
+        },
+        timeoutMs,
+        () => {
+          try {
+            deadline.abort();
+          } catch {
+          }
+        },
+        fail
+      );
+    } catch (err) {
+      if (deadline.signal.aborted) throw fail();
+      if (isAbortError(err)) {
+        throw new LlmHttpError(
+          0,
+          request.signal?.aborted ? "\u5DF2\u53D6\u6D88" : "\u8BF7\u6C42\u88AB\u4E2D\u65AD\uFF08\u53EF\u80FD\u662F\u6D4F\u89C8\u5668\u56DE\u6536\u4E86\u540E\u53F0\u3001\u7F51\u7EDC\u65AD\u5F00\u6216\u4F9B\u5E94\u5546\u4E3B\u52A8\u65AD\u5F00\uFF09",
+          ""
+        );
+      }
+      throw err;
+    }
+  };
+  const parsePayload = (r, rawText) => {
+    const contentType = (r.headers.get("content-type") || "").toLowerCase();
+    const isSseHeader = contentType.includes("text/event-stream");
+    const looksLikeSse = /^(?:event:|data:|:\s)/m.test(rawText.trimStart());
+    if (isSseHeader) {
+      const sse = collectSseResult(rawText, extractText);
+      if (!sse.text.trim() && sse.errorMessage) {
+        throw new LlmHttpError(200, sse.errorMessage, rawText.slice(0, 200));
+      }
+      return { text: sse.text, data: sse.completedPayload ?? null, fromSse: true };
+    }
+    try {
+      const parsed2 = JSON.parse(rawText);
+      return { text: extractText(parsed2), data: parsed2, fromSse: false };
+    } catch {
+      if (looksLikeSse) {
+        const sse = collectSseResult(rawText, extractText);
+        if (!sse.text.trim() && sse.errorMessage) {
+          throw new LlmHttpError(200, sse.errorMessage, rawText.slice(0, 200));
+        }
+        return { text: sse.text, data: sse.completedPayload ?? null, fromSse: true };
+      }
+      throw new LlmHttpError(200, "\u8FD4\u56DE\u5185\u5BB9\u4E0D\u662F\u5408\u6CD5 JSON", rawText.slice(0, 200));
+    }
+  };
+  let { resp, text } = await executeOnce(activeReq, false);
   let latencyMs = Date.now() - startedAt;
+  let usedStream = false;
   const isResponses = isResponsesEndpoint(request.preset.baseUrl);
   const level = request.thinking === null ? null : request.thinking ?? "off";
   const hadThinkingParams = level !== null && Object.keys(thinkingParams(request.preset, level)).length > 0 || isResponses && (level === "low" || level === "high");
   const badTemp = !resp.ok && (resp.status === 400 || resp.status === 422) && /temperature/i.test(text);
-  const hadExtraParams = hadThinkingParams || Boolean(request.jsonMode) || badTemp;
+  const needsStream = !resp.ok && (resp.status === 400 || resp.status === 422) && /stream/i.test(text);
+  const hadExtraParams = hadThinkingParams || Boolean(request.jsonMode) || badTemp || needsStream;
   if (!resp.ok && (resp.status === 400 || resp.status === 422) && hadExtraParams) {
-    const stripped = buildChatRequest(
-      { ...guarded, thinking: null, jsonMode: false, ...badTemp ? { omitTemperature: true } : {} },
-      fetchImpl
-    );
-    const out2 = await guardWithDeadline(
-      async () => {
-        const r = await stripped.fetchImpl(stripped.url, stripped.init);
-        return { resp: r, text: await r.text() };
-      },
-      timeoutMs,
-      () => {
-        try {
-          deadline.abort();
-        } catch {
-        }
-      },
-      fail
-    );
-    resp = out2.resp;
-    text = out2.text;
+    activeReq = {
+      ...activeReq,
+      thinking: null,
+      jsonMode: false,
+      ...badTemp ? { omitTemperature: true } : {}
+    };
+    usedStream = needsStream;
+    const retried = await executeOnce(activeReq, usedStream);
+    resp = retried.resp;
+    text = retried.text;
     latencyMs = Date.now() - startedAt;
   }
   if (!resp.ok) {
     throw new LlmHttpError(resp.status, describeHttpError(resp.status, text), text);
   }
-  let data;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    throw new LlmHttpError(200, "\u8FD4\u56DE\u5185\u5BB9\u4E0D\u662F\u5408\u6CD5 JSON", text.slice(0, 200));
+  let parsed = parsePayload(resp, text);
+  if (!parsed.text.trim() && isResponses) {
+    const incompleteReason = extractIncompleteReason(parsed.data);
+    if (incompleteReason === "max_output_tokens" && activeReq.maxTokens < 2048) {
+      activeReq = { ...activeReq, maxTokens: Math.max(2048, Math.floor(activeReq.maxTokens * 4)) };
+      const retried = await executeOnce(activeReq, usedStream);
+      latencyMs = Date.now() - startedAt;
+      if (!retried.resp.ok) {
+        throw new LlmHttpError(
+          retried.resp.status,
+          describeHttpError(retried.resp.status, retried.text),
+          retried.text
+        );
+      }
+      resp = retried.resp;
+      text = retried.text;
+      parsed = parsePayload(resp, text);
+    }
+    if (!parsed.text.trim() && extractIncompleteReason(parsed.data) === "max_output_tokens") {
+      throw new LlmHttpError(
+        200,
+        "\u6A21\u578B\u5728\u601D\u8003\u9636\u6BB5\u8017\u5C3D\u4E86\u8F93\u51FA\u989D\u5EA6\uFF08max_output_tokens\uFF09\uFF0C\u672A\u751F\u6210\u6B63\u6587\uFF1B\u8BF7\u8C03\u9AD8\u9884\u7B97\u6863\u4F4D\u6216\u5173\u95ED\u6DF1\u5EA6\u601D\u8003",
+        text.slice(0, 200)
+      );
+    }
+    if (!parsed.text.trim() && !usedStream && !parsed.fromSse) {
+      usedStream = true;
+      const retried = await executeOnce(activeReq, true);
+      latencyMs = Date.now() - startedAt;
+      if (retried.resp.ok) {
+        const streamParsed = parsePayload(retried.resp, retried.text);
+        if (streamParsed.text.trim()) {
+          resp = retried.resp;
+          text = retried.text;
+          parsed = streamParsed;
+        }
+      }
+    }
   }
-  let out = extractText(data);
-  if (!out.trim()) {
-    const obj = data;
-    const choices = obj?.["choices"];
-    const first = Array.isArray(choices) ? choices[0] : void 0;
-    const message = first?.["message"];
-    const reasoning2 = message?.["reasoning_content"];
-    if (typeof reasoning2 === "string" && reasoning2.trim()) out = reasoning2;
+  let out = parsed.text;
+  const reasoning = extractReasoningText(parsed.data);
+  if (!out.trim() && reasoning) {
+    out = reasoning;
   }
   if (!out.trim()) {
     throw new LlmHttpError(200, "\u6A21\u578B\u8FD4\u56DE\u4E86\u7A7A\u5185\u5BB9", text.slice(0, 200));
   }
-  const reasoning = (() => {
-    const obj = data;
-    const choices = obj?.["choices"];
-    const first = Array.isArray(choices) ? choices[0] : void 0;
-    const message = first?.["message"];
-    const r = message?.["reasoning_content"];
-    return typeof r === "string" && r.trim() ? r : void 0;
-  })();
   return {
     text: out,
-    usage: extractUsage(data),
+    usage: extractUsage(parsed.data),
     latencyMs,
-    finishReason: extractFinishReason(data),
+    finishReason: extractFinishReason(parsed.data),
     reasoning
   };
 }
@@ -1089,6 +1312,7 @@ async function testConnection(opts) {
       models: []
     };
   }
+  const isResponses = isResponsesEndpoint(effective.baseUrl);
   try {
     const resp = await sendChat(
       {
@@ -1097,7 +1321,7 @@ async function testConnection(opts) {
         model,
         messages: [{ role: "user", content: "ping" }],
         temperature: 0,
-        maxTokens: 1
+        maxTokens: isResponses ? 1024 : 1
       },
       opts.fetchImpl
     );
@@ -1111,12 +1335,14 @@ async function testConnection(opts) {
     };
   } catch (err) {
     if (err instanceof LlmHttpError) {
+      const snippet = err.detail ? err.detail.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+      const msg = err.status === 200 && snippet && !err.message.includes(snippet) ? `${err.message}\uFF08\u8FD4\u56DE\u7247\u6BB5\uFF1A${snippet}\uFF09` : err.message;
       return {
         ok: false,
         via: "chat",
         status: err.status,
         latencyMs: Date.now() - startedAt,
-        message: err.message,
+        message: msg,
         models: []
       };
     }
@@ -1862,63 +2088,7 @@ function migrateHistoryEntry(entry) {
 
 // src/providers/stream.ts
 function createSseDeltaParser() {
-  let buffer = "";
-  let done = false;
-  function parseEvent(event) {
-    const dataLines = event.split("\n").filter((line) => line.startsWith("data:"));
-    if (dataLines.length === 0) return null;
-    const data = dataLines.map((line) => line.slice(5).trimStart()).join("\n").trim();
-    if (!data) return null;
-    if (data === "[DONE]") {
-      done = true;
-      return null;
-    }
-    try {
-      const json = JSON.parse(data);
-      if (json.type === "response.completed" || json.type === "response.done") {
-        done = true;
-        return null;
-      }
-      if (json.type === "response.output_text.delta") {
-        return typeof json.delta === "string" ? json.delta : null;
-      }
-      const choice = json.choices?.[0];
-      const delta = choice?.delta?.content ?? choice?.text;
-      return typeof delta === "string" ? delta : null;
-    } catch {
-      return null;
-    }
-  }
-  function drain(final) {
-    const out = [];
-    let idx;
-    while ((idx = buffer.indexOf("\n\n")) >= 0) {
-      const event = buffer.slice(0, idx);
-      buffer = buffer.slice(idx + 2);
-      const delta = parseEvent(event);
-      if (delta) out.push(delta);
-      if (done) {
-        buffer = "";
-        return out;
-      }
-    }
-    if (final && buffer.trim()) {
-      const delta = parseEvent(buffer);
-      if (delta) out.push(delta);
-      buffer = "";
-    }
-    return out;
-  }
-  return {
-    push(chunk) {
-      if (done) return [];
-      buffer += chunk.replace(/\r/g, "");
-      return drain(false);
-    },
-    flush() {
-      return done ? [] : drain(true);
-    }
-  };
+  return createBaseSseDeltaParser(extractText);
 }
 function composeSignals(a, b) {
   if (!a) return b ?? new AbortController().signal;
@@ -1956,10 +2126,28 @@ async function* streamChat(request, fetchImpl, opts = {}) {
       const text = await resp.text().catch(() => "");
       throw new Error(describeHttpError(resp.status, text));
     }
+    let yielded = 0;
+    let rawFallback = "";
+    const MAX_RAW_FALLBACK = 2e6;
+    const emit = function* (deltas) {
+      for (const delta of deltas) {
+        if (!delta) continue;
+        yielded += 1;
+        rawFallback = "";
+        yield delta;
+      }
+    };
     if (!resp.body) {
       const text = await resp.text();
-      for (const delta of parser.push(text)) yield delta;
-      for (const delta of parser.flush()) yield delta;
+      yield* emit(parser.push(text));
+      yield* emit(parser.flush());
+      if (yielded === 0 && text.trim()) {
+        try {
+          const parsed = extractText(JSON.parse(text));
+          if (parsed) yield parsed;
+        } catch {
+        }
+      }
       return;
     }
     const reader = resp.body.getReader();
@@ -1968,9 +2156,27 @@ async function* streamChat(request, fetchImpl, opts = {}) {
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
-        for (const delta of parser.push(decoder.decode(value, { stream: true }))) yield delta;
+        const chunk = decoder.decode(value, { stream: true });
+        if (yielded === 0 && rawFallback.length < MAX_RAW_FALLBACK) {
+          rawFallback += chunk;
+        }
+        yield* emit(parser.push(chunk));
       }
-      for (const delta of parser.flush()) yield delta;
+      const tail = decoder.decode();
+      if (tail) {
+        if (yielded === 0 && rawFallback.length < MAX_RAW_FALLBACK) {
+          rawFallback += tail;
+        }
+        yield* emit(parser.push(tail));
+      }
+      yield* emit(parser.flush());
+      if (yielded === 0 && rawFallback.trim()) {
+        try {
+          const parsed = extractText(JSON.parse(rawFallback));
+          if (parsed) yield parsed;
+        } catch {
+        }
+      }
     } finally {
       try {
         reader.releaseLock();
@@ -4951,7 +5157,10 @@ function makeChatFn(preset2, apiKey, model, fetchImpl, beforeCall, llmTimeoutMs)
           text += delta;
           onDelta(delta);
         }
-        return { text, latencyMs: 0 };
+        if (text.trim()) return { text, latencyMs: 0 };
+        return sendChat({ ...request, stream: false }, fetchImpl, {
+          timeoutMs: llmTimeoutMs
+        });
       } catch (err) {
         if (text.length > 0) throw err;
         return sendChat({ ...request, stream: false }, fetchImpl, {

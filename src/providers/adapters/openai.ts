@@ -6,6 +6,7 @@ import type {
   ThinkingLevel,
 } from '../../shared/types.js';
 import { applyThinkingPolicy, prepareMessages, quirksFor, thinkingParams } from '../quirks.js';
+import { collectSseResult } from '../sse.js';
 import { azureChatUrl, azureHeaders, isAzure } from './azure.js';
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
@@ -135,8 +136,56 @@ export function buildChatRequest(
   };
 }
 
+function unwrapResponseObject(data: unknown): Record<string, unknown> | null {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const obj = data as Record<string, unknown>;
+  if (
+    obj['choices'] !== undefined ||
+    obj['output_text'] !== undefined ||
+    obj['output'] !== undefined
+  ) {
+    return obj;
+  }
+  const nestedResp = obj['response'];
+  if (nestedResp && typeof nestedResp === 'object' && !Array.isArray(nestedResp)) {
+    return nestedResp as Record<string, unknown>;
+  }
+  const nestedData = obj['data'];
+  if (nestedData && typeof nestedData === 'object' && !Array.isArray(nestedData)) {
+    const d = nestedData as Record<string, unknown>;
+    if (d['choices'] !== undefined || d['output_text'] !== undefined || d['output'] !== undefined) {
+      return d;
+    }
+  }
+  return obj;
+}
+
+function extractPartText(part: unknown): string {
+  if (typeof part === 'string') return part;
+  if (!part || typeof part !== 'object') return '';
+  const p = part as Record<string, unknown>;
+  if (typeof p['text'] === 'string') return p['text'];
+  if (p['text'] && typeof p['text'] === 'object') {
+    const val = (p['text'] as Record<string, unknown>)['value'];
+    if (typeof val === 'string') return val;
+  }
+  if (typeof p['output_text'] === 'string') return p['output_text'];
+  if (typeof p['value'] === 'string') return p['value'];
+  if (typeof p['refusal'] === 'string') return p['refusal'];
+  return '';
+}
+
+function extractIncompleteReason(data: unknown): string | undefined {
+  const obj = unwrapResponseObject(data);
+  if (obj?.['status'] !== 'incomplete') return undefined;
+  const details = obj['incomplete_details'];
+  if (!details || typeof details !== 'object') return 'incomplete';
+  const reason = (details as Record<string, unknown>)['reason'];
+  return typeof reason === 'string' ? reason : 'incomplete';
+}
+
 export function extractFinishReason(data: unknown): string | undefined {
-  const obj = data as Record<string, unknown> | null;
+  const obj = unwrapResponseObject(data);
   const choices = obj?.['choices'];
   if (Array.isArray(choices) && choices.length > 0) {
     const first = choices[0] as Record<string, unknown>;
@@ -146,29 +195,23 @@ export function extractFinishReason(data: unknown): string | undefined {
   // Responses API 结束状态映射
   const status = obj?.['status'];
   if (status === 'incomplete') {
-    const details = obj?.['incomplete_details'] as Record<string, unknown> | undefined;
-    return details?.['reason'] === 'max_output_tokens' ? 'length' : 'incomplete';
+    return extractIncompleteReason(obj) === 'max_output_tokens' ? 'length' : 'incomplete';
   }
   if (status === 'completed') return 'stop';
   return undefined;
 }
 
 export function extractText(data: unknown): string {
-  const obj = data as Record<string, unknown> | null;
-  const choices = obj?.['choices'];
+  const obj = unwrapResponseObject(data);
+  if (!obj) return '';
+  const choices = obj['choices'];
   if (Array.isArray(choices) && choices.length > 0) {
     const first = choices[0] as Record<string, unknown>;
     const message = first['message'] as Record<string, unknown> | undefined;
     const content = message?.['content'];
     if (typeof content === 'string') return content;
     if (Array.isArray(content)) {
-      return content
-        .map((part) => {
-          if (typeof part === 'string') return part;
-          const p = part as Record<string, unknown>;
-          return typeof p['text'] === 'string' ? p['text'] : '';
-        })
-        .join('');
+      return content.map(extractPartText).join('');
     }
     // 少数厂商把纯文本放在 text 字段
     if (typeof first['text'] === 'string') return first['text'];
@@ -176,37 +219,75 @@ export function extractText(data: unknown): string {
   }
 
   // OpenAI Responses API 响应提取
-  if (typeof obj?.['output_text'] === 'string' && obj['output_text'].length > 0) {
+  if (typeof obj['output_text'] === 'string' && obj['output_text'].length > 0) {
     return obj['output_text'];
   }
-  const output = obj?.['output'];
+  const output = obj['output'];
+  if (typeof output === 'string') return output;
   if (Array.isArray(output)) {
     const parts: string[] = [];
     for (const item of output) {
       if (!item || typeof item !== 'object') continue;
       const o = item as Record<string, unknown>;
-      if (o['type'] !== 'message' && !Array.isArray(o['content'])) continue;
       if (o['type'] === 'reasoning') continue;
       const content = o['content'];
       if (typeof content === 'string') {
         parts.push(content);
       } else if (Array.isArray(content)) {
         for (const part of content) {
-          if (typeof part === 'string') parts.push(part);
-          else if (part && typeof part === 'object') {
-            const p = part as Record<string, unknown>;
-            if (typeof p['text'] === 'string') parts.push(p['text']);
-          }
+          parts.push(extractPartText(part));
         }
+      } else if (
+        o['type'] === 'output_text' ||
+        o['type'] === 'text' ||
+        o['type'] === 'message'
+      ) {
+        parts.push(extractPartText(o));
       }
     }
     return parts.join('');
   }
+  const msg = obj['message'];
+  if (msg && typeof msg === 'object') {
+    const c = (msg as Record<string, unknown>)['content'];
+    if (typeof c === 'string') return c;
+    if (Array.isArray(c)) return c.map(extractPartText).join('');
+  }
   return '';
 }
 
+function extractReasoningText(data: unknown): string | undefined {
+  const obj = unwrapResponseObject(data);
+  if (!obj) return undefined;
+  const choices = obj['choices'];
+  if (Array.isArray(choices) && choices.length > 0) {
+    const first = choices[0] as Record<string, unknown>;
+    const message = first['message'] as Record<string, unknown> | undefined;
+    const r = message?.['reasoning_content'];
+    if (typeof r === 'string' && r.trim()) return r;
+  }
+  const output = obj['output'];
+  if (Array.isArray(output)) {
+    const parts: string[] = [];
+    for (const item of output) {
+      if (!item || typeof item !== 'object') continue;
+      const o = item as Record<string, unknown>;
+      if (o['type'] !== 'reasoning') continue;
+      if (Array.isArray(o['summary'])) {
+        for (const s of o['summary']) parts.push(extractPartText(s));
+      }
+      if (Array.isArray(o['content'])) {
+        for (const c of o['content']) parts.push(extractPartText(c));
+      }
+    }
+    const joined = parts.join('\n').trim();
+    if (joined) return joined;
+  }
+  return undefined;
+}
+
 export function extractUsage(data: unknown): LlmUsage | undefined {
-  const usage = (data as Record<string, unknown> | null)?.['usage'];
+  const usage = unwrapResponseObject(data)?.['usage'];
   if (!usage || typeof usage !== 'object') return undefined;
   const u = usage as Record<string, unknown>;
   const num = (v: unknown): number | undefined => (typeof v === 'number' ? v : undefined);
@@ -293,8 +374,7 @@ export async function sendChat(
   // 自己的 deadline：能区分「我们超时」和「用户取消」，
   // 并且把 fetch 和读响应体（resp.text）都算进同一个时限。
   const deadline = new AbortController();
-  const guarded: LlmRequest = { ...request, signal: composeSignal(request.signal, deadline.signal) };
-  const built = buildChatRequest(guarded, fetchImpl);
+  let activeReq: LlmRequest = { ...request, signal: composeSignal(request.signal, deadline.signal) };
   const startedAt = Date.now();
   const fail = (): LlmHttpError =>
     new LlmHttpError(
@@ -305,78 +385,112 @@ export async function sendChat(
       '',
     );
 
-  let resp: Response;
-  let text: string;
-  try {
-    const out = await guardWithDeadline(
-      async () => {
-        const r = await built.fetchImpl(built.url, built.init);
-        // 关键：读响应体也算进时限。之前只包了 fetch，
-        // 大响应读一半超时会把原生 "signal timed out" 直接漏给用户。
-        const t = await r.text();
-        return { resp: r, text: t };
-      },
-      timeoutMs,
-      () => {
-        try {
-          deadline.abort();
-        } catch {
-          /* ignore */
-        }
-      },
-      fail,
-    );
-    resp = out.resp;
-    text = out.text;
-  } catch (err) {
-    // 只有我们自己的 deadline 到了才叫"超时"；
-    // 浏览器回收后台、网络中断、供应商断开都会抛 AbortError，
-    // 那是"被中断"，不能误报成"600 秒没读完"。
-    if (deadline.signal.aborted) throw fail();
-    if (isAbortError(err)) {
-      throw new LlmHttpError(
-        0,
-        request.signal?.aborted
-          ? '已取消'
-          : '请求被中断（可能是浏览器回收了后台、网络断开或供应商主动断开）',
-        '',
-      );
+  const executeOnce = async (
+    req: LlmRequest,
+    forceStream = false,
+  ): Promise<{ resp: Response; text: string }> => {
+    const built = buildChatRequest(req, fetchImpl);
+    let init = built.init;
+    if (forceStream) {
+      try {
+        const bodyObj = JSON.parse(String(built.init.body ?? '{}')) as Record<string, unknown>;
+        bodyObj['stream'] = true;
+        init = { ...built.init, body: JSON.stringify(bodyObj) };
+      } catch {
+        /* ignore */
+      }
     }
-    throw err;
-  }
-  let latencyMs = Date.now() - startedAt;
+    try {
+      return await guardWithDeadline(
+        async () => {
+          const r = await built.fetchImpl(built.url, init);
+          // 关键：读响应体也算进时限。之前只包了 fetch，
+          // 大响应读一半超时会把原生 "signal timed out" 直接漏给用户。
+          const t = await r.text();
+          return { resp: r, text: t };
+        },
+        timeoutMs,
+        () => {
+          try {
+            deadline.abort();
+          } catch {
+            /* ignore */
+          }
+        },
+        fail,
+      );
+    } catch (err) {
+      // 只有我们自己的 deadline 到了才叫"超时"；
+      // 浏览器回收后台、网络中断、供应商断开都会抛 AbortError，
+      // 那是"被中断"，不能误报成"600 秒没读完"。
+      if (deadline.signal.aborted) throw fail();
+      if (isAbortError(err)) {
+        throw new LlmHttpError(
+          0,
+          request.signal?.aborted
+            ? '已取消'
+            : '请求被中断（可能是浏览器回收了后台、网络断开或供应商主动断开）',
+          '',
+        );
+      }
+      throw err;
+    }
+  };
 
-  // 某些厂商/模型不认思考相关参数，会直接 400。
-  // 与其让用户自己排查，不如自动去掉这些参数重试一次——档位降级比整轮失败好。
+  const parsePayload = (
+    r: Response,
+    rawText: string,
+  ): { text: string; data: unknown; fromSse: boolean } => {
+    const contentType = (r.headers.get('content-type') || '').toLowerCase();
+    const isSseHeader = contentType.includes('text/event-stream');
+    const looksLikeSse = /^(?:event:|data:|:\s)/m.test(rawText.trimStart());
+    if (isSseHeader) {
+      const sse = collectSseResult(rawText, extractText);
+      if (!sse.text.trim() && sse.errorMessage) {
+        throw new LlmHttpError(200, sse.errorMessage, rawText.slice(0, 200));
+      }
+      return { text: sse.text, data: sse.completedPayload ?? null, fromSse: true };
+    }
+    try {
+      const parsed = JSON.parse(rawText) as unknown;
+      return { text: extractText(parsed), data: parsed, fromSse: false };
+    } catch {
+      if (looksLikeSse) {
+        const sse = collectSseResult(rawText, extractText);
+        if (!sse.text.trim() && sse.errorMessage) {
+          throw new LlmHttpError(200, sse.errorMessage, rawText.slice(0, 200));
+        }
+        return { text: sse.text, data: sse.completedPayload ?? null, fromSse: true };
+      }
+      throw new LlmHttpError(200, '返回内容不是合法 JSON', rawText.slice(0, 200));
+    }
+  };
+
+  let { resp, text } = await executeOnce(activeReq, false);
+  let latencyMs = Date.now() - startedAt;
+  let usedStream = false;
+
+  // 某些厂商/模型不认思考/温度/非流式参数，会直接 400。
+  // 与其让用户自己排查，不如自动调整参数重试一次——档位降级比整轮失败好。
   const isResponses = isResponsesEndpoint(request.preset.baseUrl);
   const level = request.thinking === null ? null : (request.thinking ?? 'off');
   const hadThinkingParams =
     (level !== null && Object.keys(thinkingParams(request.preset, level)).length > 0) ||
     (isResponses && (level === 'low' || level === 'high'));
   const badTemp = !resp.ok && (resp.status === 400 || resp.status === 422) && /temperature/i.test(text);
-  const hadExtraParams = hadThinkingParams || Boolean(request.jsonMode) || badTemp;
+  const needsStream = !resp.ok && (resp.status === 400 || resp.status === 422) && /stream/i.test(text);
+  const hadExtraParams = hadThinkingParams || Boolean(request.jsonMode) || badTemp || needsStream;
   if (!resp.ok && (resp.status === 400 || resp.status === 422) && hadExtraParams) {
-    const stripped = buildChatRequest(
-      { ...guarded, thinking: null, jsonMode: false, ...(badTemp ? { omitTemperature: true } : {}) } as LlmRequest,
-      fetchImpl,
-    );
-    const out = await guardWithDeadline(
-      async () => {
-        const r = await stripped.fetchImpl(stripped.url, stripped.init);
-        return { resp: r, text: await r.text() };
-      },
-      timeoutMs,
-      () => {
-        try {
-          deadline.abort();
-        } catch {
-          /* ignore */
-        }
-      },
-      fail,
-    );
-    resp = out.resp;
-    text = out.text;
+    activeReq = {
+      ...activeReq,
+      thinking: null,
+      jsonMode: false,
+      ...(badTemp ? { omitTemperature: true } : {}),
+    } as LlmRequest;
+    usedStream = needsStream;
+    const retried = await executeOnce(activeReq, usedStream);
+    resp = retried.resp;
+    text = retried.text;
     latencyMs = Date.now() - startedAt;
   }
 
@@ -384,39 +498,65 @@ export async function sendChat(
     throw new LlmHttpError(resp.status, describeHttpError(resp.status, text), text);
   }
 
-  let data: unknown;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    throw new LlmHttpError(200, '返回内容不是合法 JSON', text.slice(0, 200));
+  let parsed = parsePayload(resp, text);
+
+  if (!parsed.text.trim() && isResponses) {
+    const incompleteReason = extractIncompleteReason(parsed.data);
+    if (incompleteReason === 'max_output_tokens' && activeReq.maxTokens < 2048) {
+      // Responses API 的 max_output_tokens 包含思考 token，额度太小时思考阶段就耗尽，没有正文输出
+      activeReq = { ...activeReq, maxTokens: Math.max(2048, Math.floor(activeReq.maxTokens * 4)) };
+      const retried = await executeOnce(activeReq, usedStream);
+      latencyMs = Date.now() - startedAt;
+      if (!retried.resp.ok) {
+        throw new LlmHttpError(
+          retried.resp.status,
+          describeHttpError(retried.resp.status, retried.text),
+          retried.text,
+        );
+      }
+      resp = retried.resp;
+      text = retried.text;
+      parsed = parsePayload(resp, text);
+    }
+
+    if (!parsed.text.trim() && extractIncompleteReason(parsed.data) === 'max_output_tokens') {
+      throw new LlmHttpError(
+        200,
+        '模型在思考阶段耗尽了输出额度（max_output_tokens），未生成正文；请调高预算档位或关闭深度思考',
+        text.slice(0, 200),
+      );
+    }
+
+    // 部分 /responses 中转站只在 stream:true 时返回正文，stream:false 会吐空 output: []
+    if (!parsed.text.trim() && !usedStream && !parsed.fromSse) {
+      usedStream = true;
+      const retried = await executeOnce(activeReq, true);
+      latencyMs = Date.now() - startedAt;
+      if (retried.resp.ok) {
+        const streamParsed = parsePayload(retried.resp, retried.text);
+        if (streamParsed.text.trim()) {
+          resp = retried.resp;
+          text = retried.text;
+          parsed = streamParsed;
+        }
+      }
+    }
   }
 
-  let out = extractText(data);
-  if (!out.trim()) {
-    // 推理模型常把正文塞在 reasoning_content 里（content 为空）
-    const obj = data as Record<string, unknown> | null;
-    const choices = obj?.['choices'];
-    const first = Array.isArray(choices) ? (choices[0] as Record<string, unknown>) : undefined;
-    const message = first?.['message'] as Record<string, unknown> | undefined;
-    const reasoning = message?.['reasoning_content'];
-    if (typeof reasoning === 'string' && reasoning.trim()) out = reasoning;
+  let out = parsed.text;
+  const reasoning = extractReasoningText(parsed.data);
+  if (!out.trim() && reasoning) {
+    // 推理模型常把正文塞在 reasoning_content / reasoning summary 里
+    out = reasoning;
   }
   if (!out.trim()) {
     throw new LlmHttpError(200, '模型返回了空内容', text.slice(0, 200));
   }
-  const reasoning = (() => {
-    const obj = data as Record<string, unknown> | null;
-    const choices = obj?.['choices'];
-    const first = Array.isArray(choices) ? (choices[0] as Record<string, unknown>) : undefined;
-    const message = first?.['message'] as Record<string, unknown> | undefined;
-    const r = message?.['reasoning_content'];
-    return typeof r === 'string' && r.trim() ? r : undefined;
-  })();
   return {
     text: out,
-    usage: extractUsage(data),
+    usage: extractUsage(parsed.data),
     latencyMs,
-    finishReason: extractFinishReason(data),
+    finishReason: extractFinishReason(parsed.data),
     reasoning,
   };
 }

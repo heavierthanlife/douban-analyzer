@@ -77,7 +77,9 @@ export async function testConnection(opts: ConnectionTestOptions): Promise<Conne
     };
   }
 
-  // 没有 /models 端点 → 用最小生成请求探活
+  // 没有 /models 端点（或显式 /responses 实测）→ 用最小生成请求探活
+  // 注意：Responses API 的 max_output_tokens 包含思考 token，16 token 会被推理模型直接耗光导致空正文
+  const isResponses = isResponsesEndpoint(effective.baseUrl);
   try {
     const resp = await sendChat(
       {
@@ -86,7 +88,7 @@ export async function testConnection(opts: ConnectionTestOptions): Promise<Conne
         model,
         messages: [{ role: 'user', content: 'ping' }],
         temperature: 0,
-        maxTokens: 1,
+        maxTokens: isResponses ? 1024 : 1,
       },
       opts.fetchImpl,
     );
@@ -100,12 +102,17 @@ export async function testConnection(opts: ConnectionTestOptions): Promise<Conne
     };
   } catch (err) {
     if (err instanceof LlmHttpError) {
+      const snippet = err.detail ? err.detail.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+      const msg =
+        err.status === 200 && snippet && !err.message.includes(snippet)
+          ? `${err.message}（返回片段：${snippet}）`
+          : err.message;
       return {
         ok: false,
         via: 'chat',
         status: err.status,
         latencyMs: Date.now() - startedAt,
-        message: err.message,
+        message: msg,
         models: [],
       };
     }
