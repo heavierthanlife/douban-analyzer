@@ -12,7 +12,7 @@ import {
   setResponsiveMode,
   simplifyGroupChrome,
 } from '../src/app/douban-clean.js';
-import { mountQuickNav, parsePaginator } from '../src/app/quick-nav.js';
+import { mountQuickNav, parsePaginator, shouldShowQuickNav } from '../src/app/quick-nav.js';
 
 /**
  * Android WebView 垫片测试：
@@ -404,5 +404,15 @@ describe('下载拦截与豆瓣网页净化', () => {
 
     (shadow?.querySelector('.qn-close') as HTMLButtonElement).click();
     expect(aiHost.style.visibility).toBe('');
+  });
+
+  it('豆邮私信页、豆瓣设置页与我的小组目录不挂载快捷跳楼/翻页胶囊', () => {
+    expect(shouldShowQuickNav('https://www.douban.com/doumail/')).toBe(false);
+    expect(shouldShowQuickNav('https://www.douban.com/doumail/12345/')).toBe(false);
+    expect(shouldShowQuickNav('https://www.douban.com/group/mine')).toBe(false);
+    expect(shouldShowQuickNav('https://www.douban.com/group/people/123/joins')).toBe(false);
+    expect(shouldShowQuickNav('https://accounts.douban.com/passport/setting')).toBe(false);
+    expect(shouldShowQuickNav('https://www.douban.com/group/728481/')).toBe(true);
+    expect(shouldShowQuickNav('https://www.douban.com/group/topic/999/')).toBe(true);
   });
 });
