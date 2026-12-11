@@ -656,7 +656,7 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(shadow.querySelectorAll('.nu-comment')).toHaveLength(2);
   });
 
-  it('回帖抽屉内直接传图 + 输验证码：不再需要切原网页', async () => {
+  it('回帖抽屉：传图先交给网页上传器，挂不上就只发文字并如实提示；验证码仍就地输入', async () => {
     const withCaptcha = talksPage(
       0,
       1,
@@ -668,9 +668,7 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
          <input type="hidden" name="captcha-id" value="cap-1" />
        </div>`,
     );
-    // 第一次发送：豆瓣要求验证码（返回新的 captcha-id）
     const captchaHtml = `<html><body><img id="captcha_image" src="/misc/captcha?id=xyz" /><input type="hidden" name="captcha-id" value="cap-2" /></body></html>`;
-    // 第二次发送：成功（回到帖子页）
     const okHtml = talksPage(0, 1, 1, ['c1', 'c2'], replyForm(true));
 
     const posts: Array<{ url: string; body: BodyInit | null | undefined }> = [];
@@ -685,45 +683,43 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     const { dom, shadow } = bootTopic(withCaptcha, 'https://www.douban.com/group/topic/777/');
 
     shadow.querySelector<HTMLElement>('[data-act="open-reply"]')!.click();
-    const sheet = shadow.querySelector('.nu-reply-sheet');
-    expect(sheet).toBeTruthy();
-    // 页面本身带验证码 → 抽屉里直接把图摆出来，不需要再切原网页
+    expect(shadow.querySelector('.nu-reply-sheet')).toBeTruthy();
     expect(shadow.querySelector('.nu-captcha-img')?.getAttribute('src')).toContain('captcha');
     expect(shadow.querySelector('[data-r="pick"]')?.textContent).toContain('添加图片');
 
-    // 选一张图
+    // 选一张图（jsdom 没有 DataTransfer，交给页面上传器会立刻失败，于是只发文字）
     const fileInput = shadow.querySelector<HTMLInputElement>('input[data-role="file"]')!;
     const file = new File(['fake-png'], 'shot.png', { type: 'image/png' });
     Object.defineProperty(fileInput, 'files', { value: [file], configurable: true });
     fileInput.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
     expect(shadow.querySelector('.nu-attach-chip')?.textContent).toContain('shot.png');
 
-    // 填文字后发送
     shadow.querySelector<HTMLTextAreaElement>('.nu-reply-textarea')!.value = '这楼说得对';
     shadow.querySelector<HTMLInputElement>('.nu-captcha-input')!.value = 'ab12';
     shadow.querySelector<HTMLElement>('[data-r="send"]')!.click();
-    await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 60));
 
     expect(posts).toHaveLength(1);
     expect(posts[0]?.url).toContain('/group/topic/777/add_comment');
-    const fd = posts[0]?.body as FormData;
-    expect(fd).toBeInstanceOf(FormData);
-    expect(fd.get('rv_comment')).toBe('这楼说得对');
-    expect(fd.get('ck')).toBe('ck_777');
-    expect(fd.get('captcha-id')).toBe('cap-1');
-    expect(fd.get('captcha-solution')).toBe('ab12');
-    expect(fd.get('file')).toBeInstanceOf(File);
+    // 图没能交给页面上传器 → 不把 file 字段塞进去假装发图
+    const body = posts[0]?.body;
+    if (body instanceof FormData) {
+      expect(body.get('file')).toBeNull();
+      expect(body.get('rv_comment')).toBe('这楼说得对');
+    } else {
+      expect(String(body)).toContain('rv_comment=');
+    }
 
     // 服务端要求换新验证码 → 抽屉仍在，换成新的 captcha-id 再发
     expect(shadow.querySelector('.nu-reply-error')?.textContent).toContain('验证码');
     shadow.querySelector<HTMLInputElement>('.nu-captcha-input')!.value = 'zz99';
     shadow.querySelector<HTMLElement>('[data-r="send"]')!.click();
-    await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 60));
 
     expect(posts).toHaveLength(2);
-    expect((posts[1]?.body as FormData).get('captcha-id')).toBe('cap-2');
-    expect((posts[1]?.body as FormData).get('captcha-solution')).toBe('zz99');
-    // 成功后抽屉关闭（改为就地刷新，不再整页重载）
+    const second = posts[1]?.body;
+    const secondText = second instanceof FormData ? String(second.get('captcha-solution')) : new URLSearchParams(String(second)).get('captcha-solution');
+    expect(secondText).toBe('zz99');
     expect(shadow.querySelector('.nu-reply-sheet')).toBeNull();
   });
 

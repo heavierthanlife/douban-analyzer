@@ -9,13 +9,21 @@ import { escapeHtml } from '../../shared/text.js';
 import { openLightbox } from './lightbox.js';
 import { setNativeOverlayLock, setNativePullGesture } from '../overlay-lock.js';
 import { attachPullToPrev } from '../pull-pager.js';
-import { collectTopic, likeTopic, readTopicActionState, voteComment } from './douban-actions.js';
 import {
-  clickOriginalAndVerify,
+  clearActionLog,
+  collectTopic,
+  likeTopic,
+  readActionLog,
+  readTopicActionState,
+  voteComment,
+} from './douban-actions.js';
+import { watchForPageDialog } from './page-dialog.js';
+import { handFileToPageUploader } from './reply-image.js';
+import {
   findCollectControl,
+  realClick,
   findCommentVoteControl,
   readOriginalCommentLiked,
-  readOriginalTopicState,
 } from './orig-actions.js';
 import { parseGroupFromDoc, parseGroupThreadsFromDoc, type ParsedGroupPage, type ParsedGroupThread } from './group-parser.js';
 import {
@@ -69,11 +77,31 @@ const HIDE_ORIG_STYLE_ID = 'da-native-hide-orig';
 const HIDE_ORIG_CSS = `
 #db-global-nav,
 #db-nav-group,
-#wrapper,
 #footer,
 #da-quick-nav-host,
 #da-app-clean-style {
   display: none !important;
+}
+/*
+ * #wrapper 绝对不能 display:none。
+ * 豆瓣自己的点赞/收藏/上传处理依赖元素布局（offsetWidth、getBoundingClientRect 等），
+ * 一旦藏起来，点击就静默失效 —— 这是「点赞点了没反应」的深层原因。
+ * 改成挪到视口外但保留布局：用户看不见，页面的 JS 却认为一切正常。
+ */
+#wrapper {
+  position: fixed !important;
+  top: 0 !important;
+  left: -300vw !important;
+  width: 100vw !important;
+  min-width: 0 !important;
+  max-width: 100vw !important;
+  min-height: 100vh !important;
+  margin: 0 !important;
+  padding: 8px !important;
+  overflow: visible !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  z-index: -1 !important;
 }
 body {
   margin: 0 !important;
@@ -957,6 +985,31 @@ const NATIVE_UI_CSS = `
   color: var(--nu-accent-fg);
   font-variant-numeric: tabular-nums;
 }
+.nu-action-log {
+  margin-top: 6px;
+  max-height: 150px;
+  overflow-y: auto;
+  border: 1px solid var(--nu-border);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+.nu-action-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 0;
+  border-bottom: 1px dashed var(--nu-border);
+  font: 400 11px/1.4 ui-monospace, monospace;
+  color: var(--nu-muted);
+  word-break: break-all;
+}
+.nu-action-row:last-child {
+  border-bottom: none;
+}
+.nu-action-row b {
+  color: var(--nu-fg);
+  font-weight: 600;
+}
 .nu-cache-caps {
   display: flex;
   flex-wrap: wrap;
@@ -1218,6 +1271,7 @@ function renderTopicShell(
 
     wrap.innerHTML = `
       <div class="nu-sticky nu-topic-bar">
+        <button class="nu-chip ai" data-act="ai">AI 总结</button>
         <button class="nu-chip ${filter === 'all' ? 'on' : ''}" data-act="f-all">看全楼</button>
         <button class="nu-chip ${filter === 'op' ? 'on' : ''}" data-act="f-op">只看楼主</button>
         <button class="nu-chip" data-act="hot-top5">高赞</button>
@@ -1227,7 +1281,6 @@ function renderTopicShell(
             : ''
         }
         <button class="nu-chip" data-act="dark">${darkIcon}</button>
-        <button class="nu-chip ai" data-act="ai">🤖 AI 总结</button>
       </div>
 
       <article class="nu-card">
@@ -1467,20 +1520,37 @@ function renderTopicShell(
       sending = true;
       errorText = '';
       renderSheet();
-      void submitReply({
-        text,
-        files,
-        captcha,
-        captchaSolution: captcha ? captchaValue.trim() : '',
-        refCid: replyTo?.cid ?? '',
-      }).then((res) => {
+
+      void (async () => {
+        // 有图先交给网页自己的上传器：确认挂上了才提交，挂不上就只发文字并说清楚
+        let imageState: 'none' | 'attached' | 'failed' = files.length > 0 ? 'failed' : 'none';
+        if (files.length > 0) {
+          const up = await handFileToPageUploader(files);
+          imageState = up.attached ? 'attached' : 'failed';
+          if (!up.attached) showMiniToast(shadow, up.reason);
+        }
+
+        const res = await submitReply({
+          text,
+          files: imageState === 'attached' ? files : [],
+          captcha,
+          captchaSolution: captcha ? captchaValue.trim() : '',
+          refCid: replyTo?.cid ?? '',
+        });
         sending = false;
+
         if (res.ok) {
           closeReply();
           replyTo = null;
-          showMiniToast(shadow, '已发送');
-          // 不再整页 reload：只把「最远那一页」重新抓一遍，新楼层直接出现，阅读位置不丢
-          void refreshAfterPost();
+          showMiniToast(
+            shadow,
+            imageState === 'attached'
+              ? '已发送（含图片）'
+              : imageState === 'failed'
+                ? '文字已发送，但图片没上传成功'
+                : '已发送',
+          );
+          void refreshAfterPost(text);
           return;
         }
         if (res.kind === 'captcha') {
@@ -1493,7 +1563,7 @@ function renderTopicShell(
         }
         errorText = res.reason;
         renderSheet();
-      });
+      })();
     };
 
     backdrop.addEventListener('click', (ev) => {
@@ -1541,14 +1611,24 @@ function renderTopicShell(
     backdrop.querySelector<HTMLTextAreaElement>('.nu-reply-textarea')?.focus();
   };
 
-  /** 发完贴后就地刷新最远那一页（新回复总是加在最后一页） */
-  const refreshAfterPost = async (): Promise<void> => {
+  /**
+   * 发完贴后就地刷新最远那一页（新回复总是加在最后一页）。
+   * 顺便核对新楼层里到底有没有图 —— 有图才敢说图发出去了。
+   */
+  const refreshAfterPost = async (postedText = ''): Promise<void> => {
     const target = maxStart();
     try {
       const list = await fetchPage(target);
       if (list.length > 0) {
         pages.set(target, list);
         paint();
+      }
+      if (postedText) {
+        const probe = postedText.slice(0, 12);
+        const mine = [...list].reverse().find((c) => c.contentHtml.includes(probe));
+        if (mine && mine.images.length === 0) {
+          showMiniToast(shadow, '提示：刷新后没看到图片，可能只发出去了文字');
+        }
       }
     } catch {
       /* 刷新失败不打断阅读，用户下拉或重进即可 */
@@ -1842,71 +1922,131 @@ function renderTopicShell(
         const item = flatComments().find((c) => c.cid === cid);
         if (!item) break;
         const nextLiked = !item.isLiked;
-        void voteComment(cid, post.ck, nextLiked).then((res) => {
+        const applyVote = (liked: boolean, count?: number | null): void => {
+          item.isLiked = liked;
+          item.likes = count ?? Math.max(0, item.likes + (liked ? 1 : -1));
+          paint();
+        };
+        // 1) 接口优先（评论 id 只留数字），成功后有回读校验
+        void voteComment(cid, post.ck, nextLiked).then(async (res) => {
           if (res.ok) {
-            item.isLiked = nextLiked;
-            item.likes = res.voteCount ?? Math.max(0, item.likes + (nextLiked ? 1 : -1));
-            paint();
+            applyVote(nextLiked, res.voteCount);
             return;
           }
-          // 接口不行再退回「点网页上那个按钮」，点完同样要回读校验
+          // 2) 接口不行 → 点原页面那个按钮（原页面现在保留布局，豆瓣自己的处理能跑）
           const origBtn = findCommentVoteControl(cid);
           if (origBtn) {
-            const dom = clickOriginalAndVerify(origBtn, () => readOriginalCommentLiked(cid), nextLiked);
-            if (dom.ok) {
-              item.isLiked = nextLiked;
-              item.likes = Math.max(0, item.likes + (nextLiked ? 1 : -1));
-              paint();
+            realClick(origBtn);
+            await new Promise((r) => window.setTimeout(r, 420));
+            const verify = await voteComment(cid, post.ck, nextLiked);
+            if (verify.ok) {
+              applyVote(nextLiked, verify.voteCount);
+              return;
+            }
+            const domState = readOriginalCommentLiked(cid);
+            if (domState === nextLiked) {
+              applyVote(nextLiked);
               return;
             }
           }
           showMiniToast(shadow, `点赞没成功：${res.reason}`);
+        }).catch((err: unknown) => {
+          showMiniToast(shadow, `点赞出错：${err instanceof Error ? err.message : String(err)}`);
         });
         break;
       }
-
       case 'like-post': {
         const nextLiked = !post.isLiked;
-        void likeTopic(post.topicId, post.ck, nextLiked).then((res) => {
-          if (res.ok) {
-            post.isLiked = nextLiked;
-            post.likeCount = res.state ? res.state.reactionCount : Math.max(0, post.likeCount + (nextLiked ? 1 : -1));
-            paint();
-            return;
-          }
+        const applyLike = (liked: boolean, count?: number): void => {
+          post.isLiked = liked;
+          post.likeCount = count ?? Math.max(0, post.likeCount + (liked ? 1 : -1));
+          paint();
+        };
+        void (async () => {
+          // 1) 先点原页面：豆瓣的赞走它自己的接口，参数不用我们猜
           const control = document.querySelector<HTMLElement>(
             '.action-react .react-btn, .topic-opt .lnk-like, a[data-type="like"]',
           );
+          const before = post.likeCount;
           if (control) {
-            const dom = clickOriginalAndVerify(control, () => readOriginalTopicState('like'), nextLiked);
-            if (dom.ok) {
-              post.isLiked = nextLiked;
-              post.likeCount = Math.max(0, post.likeCount + (nextLiked ? 1 : -1));
-              paint();
+            realClick(control);
+            await new Promise((r) => window.setTimeout(r, 450));
+            const state = await readTopicActionState(post.topicId);
+            const moved = state
+              ? state.reacted === nextLiked ||
+                (nextLiked ? state.reactionCount > before : state.reactionCount < before)
+              : false;
+            if (state && moved) {
+              applyLike(nextLiked, state.reactionCount);
               return;
             }
           }
+          // 2) 原页面没反应 → 接口探测（几种 body 依次试，仍然靠回读校验）
+          const res = await likeTopic(post.topicId, post.ck, nextLiked);
+          if (res.ok) {
+            applyLike(nextLiked, res.state?.reactionCount ?? undefined);
+            return;
+          }
           showMiniToast(shadow, `点赞没成功：${res.reason}`);
+        })().catch((err: unknown) => {
+          // 任何意外都要让用户看见，不能静默失败
+          showMiniToast(shadow, `点赞出错：${err instanceof Error ? err.message : String(err)}`);
         });
         break;
       }
-
       case 'fav-post': {
         const nextCollected = !post.isCollected;
-        void collectTopic(post.topicId, post.ck, nextCollected).then((res) => {
-          if (res.ok) {
-            post.isCollected = nextCollected;
-            paint();
-            return;
-          }
-          const control = findCollectControl();
-          if (control) {
-            const dom = clickOriginalAndVerify(control, () => readOriginalTopicState('fav'), nextCollected);
-            if (dom.ok) {
-              post.isCollected = nextCollected;
-              paint();
+        const syncFavButton = (): void => {
+          const btn = wrap.querySelector<HTMLElement>('[data-act="fav-post"]');
+          if (btn) btn.textContent = post.isCollected ? '⭐ 已藏' : '☆ 收藏';
+        };
+        const control = findCollectControl();
+        if (control) {
+          // 点原页面：豆瓣会自己弹「选收藏夹」或者直接收藏完成
+          realClick(control);
+          void (async () => {
+            const dialog = await watchForPageDialog(1200);
+            if (dialog) {
+              showMiniToast(shadow, '请在弹窗里选择收藏夹');
+              // 弹窗里操作完，页面会写回真值；轮询几次把按钮同步过来
+              for (let i = 0; i < 10; i += 1) {
+                await new Promise((r) => window.setTimeout(r, 1000));
+                if (!document.body.contains(dialog)) {
+                  const s = await readTopicActionState(post.topicId);
+                  if (s && s.isCollected !== post.isCollected) {
+                    post.isCollected = s.isCollected;
+                    syncFavButton();
+                  }
+                  break;
+                }
+              }
               return;
             }
+            const state = await readTopicActionState(post.topicId);
+            if (state && state.isCollected === nextCollected) {
+              post.isCollected = nextCollected;
+              syncFavButton();
+              return;
+            }
+            const res = await collectTopic(post.topicId, post.ck, nextCollected);
+            if (res.ok) {
+              post.isCollected = res.state?.isCollected ?? nextCollected;
+              syncFavButton();
+              if (res.reason) showMiniToast(shadow, res.reason);
+              return;
+            }
+            showMiniToast(shadow, `收藏没成功：${res.reason}`);
+          })().catch((err: unknown) => {
+            showMiniToast(shadow, `收藏出错：${err instanceof Error ? err.message : String(err)}`);
+          });
+          break;
+        }
+        void collectTopic(post.topicId, post.ck, nextCollected).then((res) => {
+          if (res.ok) {
+            post.isCollected = res.state?.isCollected ?? nextCollected;
+            syncFavButton();
+            if (res.reason) showMiniToast(shadow, res.reason);
+            return;
           }
           showMiniToast(shadow, `收藏没成功：${res.reason}`);
         });
@@ -2166,7 +2306,7 @@ function renderGroupShell(
           .join('')}
         ${h.newTopicUrl ? `<a class="nu-chip" href="${escapeHtml(h.newTopicUrl)}" style="text-decoration:none">✏️ 发帖</a>` : ''}
         ${initial.isSpecificGroup ? '<button class="nu-chip" data-gact="lexicon">📖 词典</button>' : ''}
-        ${initial.isSpecificGroup ? '<button class="nu-chip ai" data-gact="batch">🎵 批量分析</button>' : ''}
+        ${initial.isSpecificGroup ? '<button class="nu-chip ai" data-gact="batch">批量分析</button>' : ''}
         <button class="nu-chip" data-gact="dark">${darkIcon}</button>
         <button class="nu-chip" data-gact="orig">原网页</button>
       </div>
@@ -2394,6 +2534,18 @@ function renderMyGroupsShell(
               <button class="nu-act-btn" data-cact="idle">清理 30 天未读</button>
               <button class="nu-act-btn danger" data-cact="clear">🗑 清空全部缓存</button>
             </div>
+            <p class="nu-sheet-hint" style="margin-top:14px">最近的动作请求（点赞/收藏没生效时，把它复制给维护者）</p>
+            <div class="nu-action-log">${
+              readActionLog()
+                .slice(-6)
+                .reverse()
+                .map((entry) => `<div class="nu-action-row"><b>${escapeHtml(entry.action)}</b><span>${escapeHtml(entry.detail)}</span></div>`)
+                .join('') || '<div class="nu-action-row"><span>还没有记录</span></div>'
+            }</div>
+            <div class="nu-sheet-foot">
+              <button class="nu-act-btn" data-cact="copy-log">复制动作日志</button>
+              <button class="nu-act-btn" data-cact="clear-log">清空日志</button>
+            </div>
           </div>
         </div>`;
     };
@@ -2421,6 +2573,16 @@ function renderMyGroupsShell(
         clearTopicCache();
         renderBody();
         showMiniToast(shadow, '阅读缓存已清空');
+      } else if (cact === 'clear-log') {
+        clearActionLog();
+        renderBody();
+      } else if (cact === 'copy-log') {
+        const text = readActionLog()
+          .map((e) => `${new Date(e.at).toLocaleString('zh-CN')} ${e.action} => ${e.detail}`)
+          .join('\n');
+        void (navigator.clipboard?.writeText(text) ?? Promise.reject(new Error('no clipboard')))
+          .then(() => showMiniToast(shadow, '动作日志已复制'))
+          .catch(() => showMiniToast(shadow, '这个环境不支持复制，请截图这一段'));
       }
     });
     shadow.appendChild(backdrop);

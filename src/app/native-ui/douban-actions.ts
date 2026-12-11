@@ -17,6 +17,49 @@
  */
 
 const REXXAR = 'https://m.douban.com/rexxar/api/v2';
+const ACTION_LOG_KEY = 'da_action_log_v1';
+const ACTION_LOG_MAX = 30;
+
+export interface ActionLogEntry {
+  at: number;
+  action: string;
+  detail: string;
+}
+
+/** 记一条动作日志（最近 30 条，出问题时可以一键导出给维护者） */
+export function recordAction(action: string, detail: string): void {
+  try {
+    const raw = window.localStorage.getItem(ACTION_LOG_KEY);
+    const list: ActionLogEntry[] = raw ? (JSON.parse(raw) as ActionLogEntry[]) : [];
+    list.push({ at: Date.now(), action, detail: detail.slice(0, 400) });
+    window.localStorage.setItem(ACTION_LOG_KEY, JSON.stringify(list.slice(-ACTION_LOG_MAX)));
+  } catch {
+    /* 记不下来也不能影响动作本身 */
+  }
+}
+
+export function readActionLog(): ActionLogEntry[] {
+  try {
+    const raw = window.localStorage.getItem(ACTION_LOG_KEY);
+    return raw ? (JSON.parse(raw) as ActionLogEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function clearActionLog(): void {
+  try {
+    window.localStorage.removeItem(ACTION_LOG_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 只留数字：豆瓣的评论 id 在 DOM 里可能是 `comment-123`，接口只认 `123` */
+export function numericId(value: string): string {
+  const digits = (value.match(/\d+/g) ?? []).join('');
+  return digits || value;
+}
 
 export interface TopicActionState {
   isCollected: boolean;
@@ -30,6 +73,8 @@ export interface ActionResult {
   ok: boolean;
   reason: string;
   state?: TopicActionState;
+  /** true = 页面上本来就是目标状态，这次没有真的发请求 */
+  unchanged?: boolean;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -42,17 +87,27 @@ async function rexxarGet(path: string): Promise<Record<string, unknown> | null> 
       credentials: 'include',
       headers: { Accept: 'application/json' },
     });
-    if (!resp.ok) return null;
-    return asRecord(await resp.json());
-  } catch {
+    if (!resp.ok) {
+      recordAction(`GET ${path}`, String(resp.status));
+      return null;
+    }
+    const json = asRecord(await resp.json());
+    return json;
+  } catch (err) {
+    recordAction(`GET ${path}`, `network-error ${err instanceof Error ? err.message : String(err)}`);
     return null;
   }
 }
 
-async function rexxarPost(path: string, ck: string): Promise<{ ok: boolean; code: number; msg: string }> {
+async function rexxarPost(
+  path: string,
+  ck: string,
+  extra: Record<string, string> = {},
+): Promise<{ ok: boolean; code: number; msg: string; body: string }> {
   try {
     const body = new URLSearchParams();
     if (ck) body.set('ck', ck);
+    for (const [k, v] of Object.entries(extra)) body.set(k, v);
     const resp = await fetch(`${REXXAR}${path}`, {
       method: 'POST',
       credentials: 'include',
@@ -67,10 +122,16 @@ async function rexxarPost(path: string, ck: string): Promise<{ ok: boolean; code
       /* 非 JSON 响应按失败处理，但要带上原文片段 */
     }
     const code = Number(json['code'] ?? (resp.ok ? 0 : resp.status));
-    const msg = String(json['msg'] ?? json['localized_message'] ?? text.slice(0, 80) ?? '');
-    return { ok: resp.ok && json['msg'] !== 'need_login' && !/need_login/.test(text), code, msg };
+    // 没有 msg 字段（例如成功时返回 {"r":0}）就当没有错误信息，别把整个 body 塞进提示
+    const rawMsg = json['msg'] ?? json['localized_message'];
+    const msg = typeof rawMsg === 'string' && rawMsg ? rawMsg : '';
+    const ok = resp.ok && !/need_login|required_parameter_is_missing|traversal_error/.test(msg);
+    recordAction(`POST ${path}`, `${resp.status} ${msg} ${JSON.stringify(extra)}`);
+    return { ok, code, msg, body: text.slice(0, 200) };
   } catch (err) {
-    return { ok: false, code: -1, msg: err instanceof Error ? err.message : String(err) };
+    const msg = err instanceof Error ? err.message : String(err);
+    recordAction(`POST ${path}`, `network-error ${msg}`);
+    return { ok: false, code: -1, msg, body: '' };
   }
 }
 
@@ -94,38 +155,84 @@ export async function readTopicActionState(topicId: string): Promise<TopicAction
   };
 }
 
-/** 收藏 / 取消收藏（走 rexxar，并且回读真值校验） */
+/**
+ * 收藏 / 取消收藏。
+ *
+ * 三条铁律：
+ *  1. 动作前先读真值；**已经在目标状态就直说「本来就是」**，不吹成「收藏成功」；
+ *  2. 动作后用真值校验，没变就如实报错（带上豆瓣原始错误，方便定位缺哪个参数）；
+ *  3. 缺参数时换几种 body 再试（豆瓣没文档，只能试，但每次都校验）。
+ */
 export async function collectTopic(topicId: string, ck: string, want: boolean): Promise<ActionResult> {
   const before = await readTopicActionState(topicId);
-  const post = await rexxarPost(`/group/topic/${topicId}/${want ? 'collect' : 'uncollect'}`, ck);
-  const after = await readTopicActionState(topicId);
-
-  if (after) {
-    if (after.isCollected === want) return { ok: true, reason: '', state: after };
+  if (before && before.isCollected === want) {
     return {
-      ok: false,
-      reason: want ? '豆瓣没有确认收藏成功' : '豆瓣没有确认取消收藏',
-      state: before ?? undefined,
+      ok: true,
+      reason: want ? '这栋楼本来就已经收藏了' : '这栋楼本来就没有收藏',
+      state: before,
+      unchanged: true,
     };
   }
-  // 读不到真值时不撒谎：只有接口明确返回成功才当成功，否则如实报错
-  return post.ok
-    ? { ok: false, reason: '收藏接口没有返回可核对的状态，刷新后再看看' }
-    : { ok: false, reason: post.msg || '收藏请求被豆瓣拒绝' };
+
+  const endpoint = `/group/topic/${topicId}/${want ? 'collect' : 'uncollect'}`;
+  const variants: Array<Record<string, string>> = [{}, { type: 'group_topic' }, { uri: `douban://douban.com/group/topic/${topicId}` }];
+
+  let lastMsg = '';
+  for (const extra of variants) {
+    const post = await rexxarPost(endpoint, ck, extra);
+    lastMsg = post.msg || lastMsg;
+    const after = await readTopicActionState(topicId);
+    if (after && after.isCollected === want) return { ok: true, reason: '', state: after };
+    if (!/required_parameter_is_missing/.test(post.msg)) break;
+  }
+
+  return {
+    ok: false,
+    reason: lastMsg ? `豆瓣返回：${lastMsg}` : want ? '豆瓣没有确认收藏成功' : '豆瓣没有确认取消收藏',
+    state: before ?? undefined,
+  };
 }
 
-/** 赞 / 取消赞这栋楼（用赞数变化校验） */
+/**
+ * 赞 / 取消赞这栋楼。
+ *
+ * 豆瓣 `/react` 接口在「登录态正常但缺参数」时会返回 `required_parameter_is_missing`
+ * —— 具体要哪个参数官方没有文档，所以这里按最可能的几种 body 依次试，
+ * 一旦返回的不是「缺参数」就停下，最后**仍然用 GET 真值校验**，
+ * 没变化就是没变化，绝不再假装成功。
+ */
 export async function likeTopic(topicId: string, ck: string, want: boolean): Promise<ActionResult> {
   const before = await readTopicActionState(topicId);
-  const post = await rexxarPost(`/group/topic/${topicId}/${want ? 'react' : 'unreact'}`, ck);
-  const after = await readTopicActionState(topicId);
+  const endpoint = `/group/topic/${topicId}/${want ? 'react' : 'unreact'}`;
 
-  if (after && before) {
-    const delta = after.reactionCount - before.reactionCount;
-    if (after.reacted === want || (want ? delta > 0 : delta < 0)) return { ok: true, reason: '', state: after };
+  const variants: Array<Record<string, string>> = [
+    {},
+    { type: '1' },
+    { reaction_type: '1' },
+    { type: '1', uri: `douban://douban.com/group/topic/${topicId}` },
+    { action: want ? 'like' : 'unlike' },
+  ];
+
+  let lastMsg = '';
+  for (const extra of variants) {
+    const post = await rexxarPost(endpoint, ck, extra);
+    lastMsg = post.msg || lastMsg;
+    if (/required_parameter_is_missing/.test(post.msg)) continue; // 换下一个 body 继续试
+    const after = await readTopicActionState(topicId);
+    if (after && before) {
+      const delta = after.reactionCount - before.reactionCount;
+      if (after.reacted === want || (want ? delta > 0 : delta < 0)) return { ok: true, reason: '', state: after };
+    }
+    if (after && after.reacted === want) return { ok: true, reason: '', state: after };
+    if (!/need_login/.test(post.msg)) break; // 不是登录问题也不是缺参数：没必要继续试
   }
-  if (after && after.reacted === want) return { ok: true, reason: '', state: after };
-  return { ok: false, reason: post.msg || '豆瓣没有确认这次点赞', state: after ?? before ?? undefined };
+
+  const after = await readTopicActionState(topicId);
+  return {
+    ok: false,
+    reason: lastMsg ? `豆瓣返回：${lastMsg}` : '豆瓣没有确认这次点赞',
+    state: after ?? before ?? undefined,
+  };
 }
 
 export interface CommentVoteResult {
@@ -137,7 +244,7 @@ export interface CommentVoteResult {
 }
 
 async function readCommentVote(cid: string): Promise<{ count: number | null; liked: boolean | null }> {
-  const json = await rexxarGet(`/comment/${encodeURIComponent(cid)}`);
+  const json = await rexxarGet(`/comment/${encodeURIComponent(numericId(cid))}`);
   if (!json) return { count: null, liked: null };
   const count = Number(json['vote_count'] ?? json['like_count'] ?? Number.NaN);
   const likedRaw = json['is_voted'] ?? json['is_liked'] ?? json['voted'];
@@ -147,9 +254,10 @@ async function readCommentVote(cid: string): Promise<{ count: number | null; lik
 
 /** 楼层赞 / 取消（用回读的赞数投票校验） */
 export async function voteComment(cid: string, ck: string, want: boolean): Promise<CommentVoteResult> {
-  const before = await readCommentVote(cid);
-  const post = await rexxarPost(`/comment/${encodeURIComponent(cid)}/${want ? 'vote' : 'unvote'}`, ck);
-  const after = await readCommentVote(cid);
+  const id = numericId(cid);
+  const before = await readCommentVote(id);
+  const post = await rexxarPost(`/comment/${encodeURIComponent(id)}/${want ? 'vote' : 'unvote'}`, ck);
+  const after = await readCommentVote(id);
 
   if (after.liked === want) return { ok: true, reason: '', voteCount: after.count, liked: after.liked };
   if (after.count !== null && before.count !== null) {
