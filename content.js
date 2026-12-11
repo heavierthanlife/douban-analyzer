@@ -4304,6 +4304,36 @@
     if (text) return text;
     return document.title.replace(/\s*\(豆瓣\)\s*$/, "").replace(/小组.*$/, "").trim() || "\u5F53\u524D\u5C0F\u7EC4";
   }
+  function findGroupFromTopicDom(doc = document) {
+    const prioritySelectors = [
+      '.aside .group-item .title a[href*="/group/"]',
+      '#group-info a[href*="/group/"]',
+      '.group-info a[href*="/group/"]',
+      '.aside a[href*="/group/"]',
+      '.crumb a[href*="/group/"]',
+      'a[href*="/group/"]'
+    ];
+    let fallbackSlug = null;
+    const seen = /* @__PURE__ */ new Set();
+    for (const sel of prioritySelectors) {
+      for (const a of Array.from(doc.querySelectorAll(sel))) {
+        if (seen.has(a)) continue;
+        seen.add(a);
+        if (a.closest("#douban-ai-analyzer-host")) continue;
+        const rawHref = a.getAttribute("href") ?? a.href ?? "";
+        const slug = matchGroupSlug(rawHref);
+        if (!slug) continue;
+        const text = (a.textContent ?? "").replace(/^(?:来自：?|小组：?)/, "").trim();
+        if (/^\d+$/.test(slug)) {
+          return { groupId: slug, groupName: text };
+        }
+        if (!fallbackSlug) {
+          fallbackSlug = { groupId: slug, groupName: text };
+        }
+      }
+    }
+    return fallbackSlug;
+  }
 
   // src/ui/panel/batch-panel.ts
   var SEL_KEY = "douban_batch_selected";
@@ -6300,10 +6330,9 @@
             }
           } catch {
           }
-          const href = document.querySelector('a[href*="/group/"]')?.getAttribute("href") ?? "";
-          const m = href.match(/\/group\/(\d+)/);
-          if (!m?.[1]) throw new Error("\u62FF\u4E0D\u5230\u5C0F\u7EC4\u4FE1\u606F\uFF08\u9875\u9762\u91CC\u4E5F\u6CA1\u627E\u5230\u5C0F\u7EC4\u94FE\u63A5\uFF09");
-          return { groupId: m[1], groupName: opts.title };
+          const domGroup = findGroupFromTopicDom(document);
+          if (!domGroup?.groupId) throw new Error("\u62FF\u4E0D\u5230\u5C0F\u7EC4\u4FE1\u606F\uFF08\u9875\u9762\u91CC\u4E5F\u6CA1\u627E\u5230\u5C0F\u7EC4\u94FE\u63A5\uFF09");
+          return { groupId: domGroup.groupId, groupName: domGroup.groupName || opts.title };
         }
       });
     }
@@ -6345,14 +6374,7 @@
     let lexHintLoading = false;
     function groupForLexicon() {
       if (isGroup && groupId) return { groupId, groupName: currentGroupName() };
-      for (const link of Array.from(document.querySelectorAll('a[href*="/group/"]'))) {
-        const href = link.getAttribute("href") ?? "";
-        const match = href.match(/\/group\/(\d+)(?:\/|$)/);
-        if (match?.[1]) {
-          return { groupId: match[1], groupName: (link.textContent ?? "").trim() };
-        }
-      }
-      return null;
+      return findGroupFromTopicDom(document);
     }
     async function refreshLexiconHint() {
       if (lexHintLoaded || lexHintLoading) return;

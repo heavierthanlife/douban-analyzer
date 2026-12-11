@@ -373,9 +373,10 @@ describe('下载拦截与豆瓣网页净化', () => {
     expect(sInfo?.pageUrl(3)).toBe('https://www.douban.com/group/search?cat=1013&q=test&start=40');
   });
 
-  it('mountQuickNav 挂出回顶/到底/选页胶囊，点击页码弹出触屏翻页网格', () => {
+  it('mountQuickNav 挂出回顶/到底/选页胶囊，点击页码弹出触屏翻页网格且让 AI 按钮暂避', () => {
     const dom = new JSDOM(
       `<!doctype html><html><body>
+        <div id="douban-ai-analyzer-host"></div>
         <div class="paginator">
           <span class="thispage" data-total-page="6">2</span>
           <a href="?start=0">1</a>
@@ -388,13 +389,20 @@ describe('下载拦截与豆瓣网页净化', () => {
     (globalThis as unknown as { document: unknown }).document = dom.window.document;
 
     mountQuickNav(dom.window.document);
+    const aiHost = dom.window.document.getElementById('douban-ai-analyzer-host') as HTMLElement;
     const host = dom.window.document.getElementById('da-quick-nav-host');
     const shadow = host?.shadowRoot;
     expect(shadow?.querySelectorAll('.qn-btn')).toHaveLength(3);
     const pageBtn = shadow?.querySelector('.qn-page') as HTMLButtonElement;
     expect(pageBtn.textContent).toBe('2/6');
+
     pageBtn.click();
     expect(shadow?.querySelectorAll('.qn-cell')).toHaveLength(6);
     expect(shadow?.querySelector('.qn-cell.active')?.textContent).toBe('2');
+    // 弹出翻页面板时 AI 按钮暂避（不再挡住第 5 / 10 页）
+    expect(aiHost.style.visibility).toBe('hidden');
+
+    (shadow?.querySelector('.qn-close') as HTMLButtonElement).click();
+    expect(aiHost.style.visibility).toBe('');
   });
 });

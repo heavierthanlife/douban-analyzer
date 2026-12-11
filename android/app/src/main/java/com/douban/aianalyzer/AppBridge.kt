@@ -54,6 +54,8 @@ class BridgeHost(
     @Volatile var optionsWebView: WebView? = null
     @Volatile var engineWebView: WebView? = null
     @Volatile var isResponsiveMode: Boolean = true
+    @Volatile var currentUserAgent: String =
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     private fun webViewFor(role: String): WebView? = when (role) {
         "engine" -> engineWebView
@@ -190,12 +192,14 @@ class BridgeHost(
             if (!cookie.isNullOrBlank()) {
                 builder.header("Cookie", cookie)
             }
-            val ua = mainWebView?.settings?.userAgentString
-            if (!ua.isNullOrBlank()) {
+            val ua = currentUserAgent
+            if (ua.isNotBlank()) {
                 builder.header("User-Agent", ua)
             }
             if (url.contains("douban.com")) {
-                builder.header("Referer", "https://www.douban.com/group/")
+                // rexxar 接口（m.douban.com）优先用对应站点 Referer，其他用 www.douban.com/group/
+                val referer = if (url.contains("m.douban.com")) "https://m.douban.com/" else "https://www.douban.com/group/"
+                builder.header("Referer", referer)
             }
         }
 

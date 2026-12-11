@@ -105,9 +105,16 @@ class MainActivity : AppCompatActivity() {
     private fun desiredUaFor(url: String): String =
         if (DoubanRouter.isLoginPage(url)) mobileUserAgent else desktopUserAgent
 
+    private fun setUa(view: WebView, ua: String) {
+        if (view.settings.userAgentString != ua) {
+            view.settings.userAgentString = ua
+        }
+        bridgeHost.currentUserAgent = ua
+    }
+
     private fun loadDoubanUrl(url: String) {
         val full = DoubanRouter.toFullDoubanUrl(url)
-        mainWebView.settings.userAgentString = desiredUaFor(full)
+        setUa(mainWebView, desiredUaFor(full))
         mainWebView.loadUrl(full)
     }
 
@@ -224,7 +231,7 @@ class MainActivity : AppCompatActivity() {
         // 3. Main（豆瓣完整桌面后端 + accounts 登录域自动切移动版 + 自适应排版）
         configureBaseSettings(mainWebView)
         mobileUserAgent = mainWebView.settings.userAgentString
-        mainWebView.settings.userAgentString = desktopUserAgent
+        setUa(mainWebView, desktopUserAgent)
         mainWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "main"), "__DA_ANDROID__")
 
         mainWebView.webViewClient = object : WebViewClient() {
@@ -235,20 +242,20 @@ class MainActivity : AppCompatActivity() {
                     return true
                 }
                 if (DoubanRouter.isDoubanFeedHome(url)) {
-                    view.settings.userAgentString = desktopUserAgent
+                    setUa(view, desktopUserAgent)
                     view.loadUrl(DoubanRouter.GROUP_HOME)
                     return true
                 }
                 val full = DoubanRouter.toFullDoubanUrl(url)
                 if (full != url) {
-                    view.settings.userAgentString = desiredUaFor(full)
+                    setUa(view, desiredUaFor(full))
                     view.loadUrl(full)
                     return true
                 }
                 if (DoubanRouter.isDoubanHost(url)) {
                     val targetUa = desiredUaFor(url)
                     if (view.settings.userAgentString != targetUa) {
-                        view.settings.userAgentString = targetUa
+                        setUa(view, targetUa)
                         lastUaSwitchedUrl = url
                         view.loadUrl(url)
                         return true
@@ -263,14 +270,14 @@ class MainActivity : AppCompatActivity() {
                 super.onPageStarted(view, url, favicon)
                 if (DoubanRouter.isDoubanFeedHome(url)) {
                     view.stopLoading()
-                    view.settings.userAgentString = desktopUserAgent
+                    setUa(view, desktopUserAgent)
                     view.loadUrl(DoubanRouter.GROUP_HOME)
                     return
                 }
                 val full = DoubanRouter.toFullDoubanUrl(url)
                 if (full != url) {
                     view.stopLoading()
-                    view.settings.userAgentString = desiredUaFor(full)
+                    setUa(view, desiredUaFor(full))
                     view.loadUrl(full)
                     return
                 }
@@ -279,7 +286,7 @@ class MainActivity : AppCompatActivity() {
                     if (view.settings.userAgentString != targetUa && lastUaSwitchedUrl != url) {
                         lastUaSwitchedUrl = url
                         view.stopLoading()
-                        view.settings.userAgentString = targetUa
+                        setUa(view, targetUa)
                         view.loadUrl(url)
                         return
                     }

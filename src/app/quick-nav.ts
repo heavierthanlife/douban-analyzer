@@ -151,7 +151,7 @@ const NAV_CSS = `
 .qn-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 2147482950;
+  z-index: 2147483010;
   background: rgba(0, 0, 0, 0.38);
   display: flex;
   align-items: flex-end;
@@ -164,7 +164,7 @@ const NAV_CSS = `
   background: #fff;
   color: #1f2328;
   border-radius: 16px 16px 0 0;
-  padding: 14px 14px 18px;
+  padding: 14px 14px calc(22px + env(safe-area-inset-bottom, 0px));
   box-shadow: 0 -6px 28px rgba(0, 0, 0, 0.18);
   display: flex;
   flex-direction: column;
@@ -292,6 +292,16 @@ export function mountQuickNav(doc: Document = document): void {
 function openPagePicker(shadow: ShadowRoot, info: PaginatorInfo): void {
   shadow.querySelector('.qn-backdrop')?.remove();
 
+  // 打开翻页栏时让右下角 AI 分析按钮暂避，绝不挡住第 5 / 10 页
+  const aiHost = document.getElementById('douban-ai-analyzer-host');
+  const prevAiVis = aiHost?.style.visibility ?? '';
+  if (aiHost) aiHost.style.visibility = 'hidden';
+
+  const closePicker = (): void => {
+    backdrop.remove();
+    if (aiHost) aiHost.style.visibility = prevAiVis;
+  };
+
   const backdrop = document.createElement('div');
   backdrop.className = 'qn-backdrop';
 
@@ -304,7 +314,7 @@ function openPagePicker(shadow: ShadowRoot, info: PaginatorInfo): void {
   const closeBtn = document.createElement('button');
   closeBtn.className = 'qn-close';
   closeBtn.textContent = '✕';
-  closeBtn.addEventListener('click', () => backdrop.remove());
+  closeBtn.addEventListener('click', closePicker);
   head.appendChild(closeBtn);
   sheet.appendChild(head);
 
@@ -314,13 +324,19 @@ function openPagePicker(shadow: ShadowRoot, info: PaginatorInfo): void {
   prevBtn.textContent = '‹ 上一页';
   prevBtn.disabled = !info.prevUrl;
   prevBtn.addEventListener('click', () => {
-    if (info.prevUrl) window.location.href = info.prevUrl;
+    if (info.prevUrl) {
+      closePicker();
+      window.location.href = info.prevUrl;
+    }
   });
   const nextBtn = document.createElement('button');
   nextBtn.textContent = '下一页 ›';
   nextBtn.disabled = !info.nextUrl;
   nextBtn.addEventListener('click', () => {
-    if (info.nextUrl) window.location.href = info.nextUrl;
+    if (info.nextUrl) {
+      closePicker();
+      window.location.href = info.nextUrl;
+    }
   });
   bar.appendChild(prevBtn);
   bar.appendChild(nextBtn);
@@ -333,7 +349,7 @@ function openPagePicker(shadow: ShadowRoot, info: PaginatorInfo): void {
     cell.className = p === info.currentPage ? 'qn-cell active' : 'qn-cell';
     cell.textContent = String(p);
     cell.addEventListener('click', () => {
-      backdrop.remove();
+      closePicker();
       if (p !== info.currentPage) window.location.href = info.pageUrl(p);
     });
     grid.appendChild(cell);
@@ -342,7 +358,7 @@ function openPagePicker(shadow: ShadowRoot, info: PaginatorInfo): void {
 
   backdrop.appendChild(sheet);
   backdrop.addEventListener('click', (ev) => {
-    if (ev.target === backdrop) backdrop.remove();
+    if (ev.target === backdrop) closePicker();
   });
   shadow.appendChild(backdrop);
 }
