@@ -254,4 +254,69 @@ describe('批量分析列表行两行布局（楼名不被时间挤没）', () =
     expect(sub).toContain('12-11 17:30');
     expect(sub).not.toContain('2026-');
   });
+
+  it('进行中切回批量面板调 sync() 会保持进度视图，不会冲回选楼界面', async () => {
+    const dom = new JSDOM('<!doctype html><html><body><div id="box"></div></body></html>', {
+      url: 'https://www.douban.com/group/728481/',
+    });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+    const runningSnap = {
+      id: 'b1',
+      groupId: '728481',
+      groupName: '我离不开音综',
+      phase: 'running',
+      items: [{ topicId: '1', url: 'u', title: '正在跑的楼', replies: 50, state: 'running', prevTotal: null, diff: 0 }],
+      cursor: 0,
+      doneCount: 0,
+      failedCount: 0,
+      skippedCount: 0,
+      message: '分析中 1/1',
+      startedAt: Date.now(),
+      updatedAt: Date.now(),
+      failedUrls: [],
+    };
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage: async (msg: Record<string, unknown>) => {
+          if (msg['type'] === 'batch:state') return { ok: true, batch: runningSnap };
+          return { ok: true };
+        },
+      },
+      storage: { local: { get: async () => ({}), set: async () => {} } },
+    };
+
+    const box = dom.window.document.getElementById('box')!;
+    const handle = createBatchPanel({
+      container: box,
+      toast: () => {},
+      onOpenHistory: () => {},
+    });
+    await handle.sync();
+    expect(box.textContent).toContain('正在跑的楼');
+    expect(box.textContent).not.toContain('正在读取本组帖子');
+  });
+
+  it('灯箱打开与关闭同步通知原生锁定/解锁下拉刷新，且引用弹窗 z-index 高于抽屉遮罩', async () => {
+    const fs = await import('node:fs');
+    const css = fs.readFileSync(new URL('../src/ui/panel/styles.css', import.meta.url), 'utf8');
+    const citeZ = Number(/引用原文弹层[\s\S]*?\.da-cite-backdrop\s*\{[^}]*z-index:\s*(\d+)/.exec(css)?.[1] ?? 0);
+    const drawerZ = Number(/\.da-drawer-backdrop\s*\{[^}]*z-index:\s*(\d+)/.exec(css)?.[1] ?? 0);
+    expect(citeZ).toBeGreaterThan(drawerZ);
+
+    const dom = new JSDOM('<!doctype html><html><body></body></html>');
+    const lockCalls: boolean[] = [];
+    (dom.window as unknown as { __DA_ANDROID__: unknown }).__DA_ANDROID__ = {
+      setOverlayOpen: (on: boolean) => lockCalls.push(on),
+    };
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+
+    openLightbox(['https://img.example/1.jpg'], 0);
+    dom.window.document
+      .getElementById('da-lightbox-host')
+      ?.shadowRoot?.querySelector<HTMLElement>('[data-act="close"]')
+      ?.click();
+    expect(lockCalls).toEqual([true, false]);
+  });
 });

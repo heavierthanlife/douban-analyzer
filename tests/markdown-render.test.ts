@@ -44,4 +44,18 @@ describe('追问 Markdown 渲染', () => {
     expect(renderFollowupMarkdown('')).toBe('');
     expect(renderFollowupMarkdown(undefined as never)).toBe('');
   });
+
+  it('组内汇总用到的引用块、分割线与列表两行缩进能正常渲染', () => {
+    const html = renderFollowupMarkdown(
+      [
+        '> 覆盖 3 个帖子',
+        '- **帖一**（20 层）',
+        '  一句话总结',
+        '---',
+      ].join('\n'),
+    );
+    expect(html).toContain('<blockquote>覆盖 3 个帖子</blockquote>');
+    expect(html).toContain('<strong>帖一</strong>（20 层）<div class="da-md-sub">一句话总结</div>');
+    expect(html).toContain('<hr />');
+  });
 });

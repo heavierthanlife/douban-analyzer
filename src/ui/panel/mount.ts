@@ -32,6 +32,7 @@ import {
 } from './render.js';
 import { resultToMarkdown } from '../../shared/export-markdown.js';
 import { openDigestDrawer } from './digest-drawer.js';
+import { setNativeOverlayLock } from '../../app/overlay-lock.js';
 import { buildShareCard } from '../../shared/share-card.js';
 import { renderFollowupMarkdown } from '../../shared/markdown-render.js';
 import { renderCardToCanvas, canvasToBlob, waitForFonts } from './share-card-render.js';
@@ -719,6 +720,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
 
   function open(): void {
     panel?.classList.add('open');
+    setNativeOverlayLock('panel', true);
     if (mobile && triggerBtn) {
       triggerBtn.style.bottom = `${mobileButtonInset(viewportSize())}px`;
     }
@@ -742,6 +744,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   /** 最小化：保留任务与按钮，随时能点回来 */
   function minimize(): void {
     panel?.classList.remove('open');
+    setNativeOverlayLock('panel', false);
   }
 
   function openHistory(): void {
@@ -791,7 +794,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
     openLexiconDrawer({
       shadow,
       container: root,
-      groupName: opts.title,
+      groupName: isGroup ? currentGroupName() : opts.title,
       toast: showToast,
       initialMode: mode,
       resolveGroup: async () => {
@@ -1389,6 +1392,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   /** 关掉引用弹层（点 ✕ / 点遮罩 / 按 Esc 都走这里，结果区原样恢复） */
   function closeCitation(): void {
     root.querySelector('[data-role="citation-card"]')?.remove();
+    setNativeOverlayLock('cite', false);
   }
 
   function showCitation(id: string): void {
@@ -1402,6 +1406,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
     closeCitation();
     root.insertAdjacentHTML('beforeend', renderCitationCard(ref, opts.url));
     positionCiteCard();
+    setNativeOverlayLock('cite', true);
   }
 
   async function viewLast(): Promise<void> {
@@ -1582,7 +1587,10 @@ export function mountPanel(opts: MountOptions): PanelHandle {
       if (isGroup) {
         open();
         openBatch();
-        void batch?.refresh();
+        if (batchStateFromWatcher && (batchStateFromWatcher.phase === 'running' || batchStateFromWatcher.phase === 'paused')) {
+          batch?.apply(batchStateFromWatcher);
+        }
+        void batch?.sync();
         return;
       }
       if (state.status === 'idle') {
@@ -1602,7 +1610,10 @@ export function mountPanel(opts: MountOptions): PanelHandle {
       else if (target === 'batch') {
         if (isGroup) {
           openBatch();
-          void batch?.refresh();
+          if (batchStateFromWatcher && (batchStateFromWatcher.phase === 'running' || batchStateFromWatcher.phase === 'paused')) {
+            batch?.apply(batchStateFromWatcher);
+          }
+          void batch?.sync();
         }
       } else if (target === 'lexicon') openDrawer('list');
       else if (state.status === 'idle' && !isGroup) void peekHistory().then(() => paint());
@@ -1610,6 +1621,8 @@ export function mountPanel(opts: MountOptions): PanelHandle {
     toast: (message: string) => showToast(message),
     destroy: () => {
       disposed = true;
+      setNativeOverlayLock('panel', false);
+      setNativeOverlayLock('cite', false);
       document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('click', onDocClick, true);
       window.removeEventListener('resize', onWindowResize);

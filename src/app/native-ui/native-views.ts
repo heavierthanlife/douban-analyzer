@@ -7,6 +7,7 @@
 
 import { escapeHtml } from '../../shared/text.js';
 import { openLightbox } from './lightbox.js';
+import { setNativeOverlayLock } from '../overlay-lock.js';
 import { parseGroupFromDoc, parseGroupThreadsFromDoc, type ParsedGroupPage, type ParsedGroupThread } from './group-parser.js';
 import { parseCommentsFromDoc, parseTopicFromDoc, type ParsedTopicComment, type ParsedTopicPage } from './topic-parser.js';
 
@@ -405,11 +406,19 @@ const NATIVE_UI_CSS = `
   background: var(--nu-bg);
   text-align: left;
 }
+.nu-thread-list {
+  padding: 6px 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
 .nu-thread-card {
   display: block;
   background: var(--nu-card);
-  padding: 12px;
-  border-bottom: 1px solid var(--nu-border);
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--nu-border);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
   text-decoration: none;
   color: inherit;
 }
@@ -417,18 +426,22 @@ const NATIVE_UI_CSS = `
   background: var(--nu-accent-soft);
 }
 .nu-thread-title {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 550;
-  line-height: 1.45;
-  margin-bottom: 6px;
+  line-height: 1.32;
+  margin-bottom: 4px;
   word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .nu-tag {
   display: inline-block;
-  font-size: 10.5px;
+  font-size: 10px;
   padding: 1px 5px;
   border-radius: 4px;
-  margin-right: 5px;
+  margin-right: 4px;
   vertical-align: 1px;
   font-weight: 600;
 }
@@ -438,8 +451,25 @@ const NATIVE_UI_CSS = `
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 12px;
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.2;
   color: var(--nu-muted);
+}
+.nu-thread-author {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nu-reply-pill {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 9px;
+  background: var(--nu-bg);
+  border: 1px solid var(--nu-border);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 .nu-toast {
   position: fixed;
@@ -644,16 +674,20 @@ function renderTopicShell(
 
     const textarea = backdrop.querySelector<HTMLTextAreaElement>('.nu-reply-textarea')!;
     const sendBtn = backdrop.querySelector<HTMLButtonElement>('[data-r="send"]')!;
+    const closeReply = (): void => {
+      setNativeOverlayLock('reply', false);
+      backdrop.remove();
+    };
 
     backdrop.addEventListener('click', (ev) => {
       if (ev.target === backdrop) {
-        backdrop.remove();
+        closeReply();
         return;
       }
       const act = (ev.target as HTMLElement).closest<HTMLElement>('[data-r]')?.dataset['r'];
-      if (act === 'cancel') backdrop.remove();
+      if (act === 'cancel') closeReply();
       else if (act === 'to-orig') {
-        backdrop.remove();
+        closeReply();
         switchOriginal();
       } else if (act === 'send') {
         const text = textarea.value.trim();
@@ -662,7 +696,7 @@ function renderTopicShell(
         sendBtn.textContent = '发送中…';
         void submitReplyViaForm(text, replyTo?.cid ?? '').then((res) => {
           if (res.ok) {
-            backdrop.remove();
+            closeReply();
             replyTo = null;
             showMiniToast(shadow, '已发送，正在刷新评论');
             window.location.reload();
@@ -676,6 +710,7 @@ function renderTopicShell(
     });
 
     shadow.appendChild(backdrop);
+    setNativeOverlayLock('reply', true);
     textarea.focus();
   };
 
@@ -907,7 +942,7 @@ function renderGroupShell(
         <button class="nu-chip" data-gact="orig">原网页</button>
       </div>
 
-      <div>
+      <div class="nu-thread-list">
         ${threads
           .map(
             (t) => `
@@ -918,8 +953,8 @@ function renderGroupShell(
               ${escapeHtml(t.title)}
             </div>
             <div class="nu-thread-meta">
-              <span>${escapeHtml(t.authorName || '组员')}${t.lastReply ? ` · ${escapeHtml(t.lastReply)}` : ''}</span>
-              <span>${t.replies > 0 ? `${t.replies} 回复` : '0 回复'}</span>
+              <span class="nu-thread-author">${escapeHtml(t.authorName || '组员')}${t.lastReply ? ` · ${escapeHtml(t.lastReply)}` : ''}</span>
+              <span class="nu-reply-pill">${t.replies > 0 ? `${t.replies} 回复` : '0 回复'}</span>
             </div>
           </a>`,
           )

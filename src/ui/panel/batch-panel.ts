@@ -32,6 +32,8 @@ export interface BatchPanelDeps {
 
 export interface BatchPanelHandle {
   refresh: () => Promise<void>;
+  /** 打开面板时同步状态：进行中/已暂停保留进度页不重刷成选楼页 */
+  sync: () => Promise<void>;
   /** mount 的 watcher 收到批量广播时转进来 */
   apply: (snap: BatchSnapshot) => void;
   destroy: () => void;
@@ -568,6 +570,27 @@ export function createBatchPanel(deps: BatchPanelDeps): BatchPanelHandle {
 
   return {
     refresh,
+    sync: async () => {
+      try {
+        const res = await sendMsg<{ batch: BatchSnapshot | null }>({ type: 'batch:state' });
+        const snap = res.batch;
+        if (snap && (snap.phase === 'running' || snap.phase === 'paused')) {
+          view = { kind: 'progress', snap };
+          render();
+          return;
+        }
+        if (snap && (snap.phase === 'done' || snap.phase === 'stopped') && (view.kind === 'progress' || view.kind === 'loading')) {
+          view = { kind: 'summary', snap };
+          render();
+          return;
+        }
+      } catch {
+        /* 读不到状态则按当前 view 兜底 */
+      }
+      if (view.kind === 'loading' || view.kind === 'error') {
+        await refresh();
+      }
+    },
     apply: (snap) => {
       if (snap.phase === 'running' || snap.phase === 'paused') {
         view = { kind: 'progress', snap };

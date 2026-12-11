@@ -231,8 +231,8 @@ export async function analyzeOne(opts: AnalyzeOneOptions): Promise<RunnerResult>
     lexiconLoader: async (groupId, groupName) => {
       if (!groupId) return null;
       const current = (await lexiconStore.get(groupId)) ?? emptyLexicon(groupId, groupName || '');
-      // 只有绑定过预设的小组才自动带入；没绑定就空表参与分析（例如乐子组）。
-      const preset = seedPresetForGroup(config, groupId);
+      // 显式绑定过预设、或群名为「我离不开音综」时自动带入；其余小组保持空表按需手动载入/复制。
+      const preset = seedPresetForGroup(config, groupId, groupName || current.groupName);
       if (preset && !current.seededAt) {
         const seeded = applySeed(current, preset.entries);
         const next = {

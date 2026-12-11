@@ -3,6 +3,7 @@ import { escapeHtml } from '../../shared/text.js';
 import { matchesSearch, initialsOf, type AbbrMap } from '../../shared/pinyin.js';
 import type { AnalyzePayload } from './render.js';
 import { sendMsg } from './task-client.js';
+import { setNativeOverlayLock } from '../../app/overlay-lock.js';
 
 /**
  * 历史记录 + 分析日志（v2 的两块都补回来，并且补上 v2 没有的拼音搜索）。
@@ -182,6 +183,7 @@ export function openHistoryPanel(deps: HistoryPanelDeps): { close: () => void } 
     <div class="da-drawer-body" data-role="body"></div>
   </section>`;
   (deps.container ?? deps.shadow).appendChild(backdrop);
+  setNativeOverlayLock('history', true);
 
   const body = backdrop.querySelector<HTMLElement>('[data-role="body"]');
   const sub = backdrop.querySelector<HTMLElement>('[data-role="sub"]');
@@ -198,6 +200,7 @@ export function openHistoryPanel(deps: HistoryPanelDeps): { close: () => void } 
   let pendingTimer: number | null = null;
 
   function close(): void {
+    setNativeOverlayLock('history', false);
     backdrop.remove();
     deps.shadow.removeEventListener('keydown', onKey as EventListener, true);
   }

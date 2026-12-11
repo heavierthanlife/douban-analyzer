@@ -502,3 +502,141 @@ export function applySeed(l: GroupLexicon, entries: SeedEntry[]): ApplySeedResul
 
   return { lexicon: { ...lexicon, updatedAt: Date.now() }, added, skipped };
 }
+
+/** 从另一个小组的词典复制条目到本组（merge = 保留现有并合并；replace = 整表替换，配合快照可随时回滚） */
+export function copyLexiconEntries(
+  target: GroupLexicon,
+  source: GroupLexicon,
+  mode: 'merge' | 'replace' = 'merge',
+): ApplySeedResult {
+  const active = source.entries.filter((e) => !e.archived);
+  if (mode === 'replace') {
+    const t = now();
+    const cloned: AliasEntry[] = active.map((e) => ({
+      ...e,
+      aliases: [...e.aliases],
+      usedIn: 0,
+      updatedAt: t,
+    }));
+    return {
+      lexicon: {
+        ...target,
+        entries: cloned,
+        seededAt: target.seededAt ?? t,
+        updatedAt: t,
+      },
+      added: cloned.length,
+      skipped: 0,
+    };
+  }
+  const seeds: SeedEntry[] = active
+    .filter((e) => e.status === 'confirmed')
+    .map((e) => ({
+      canonical: e.canonical,
+      kind: e.kind,
+      aliases: [...e.aliases],
+      ...(e.meaning ? { meaning: e.meaning } : {}),
+    }));
+  const res = applySeed(target, seeds);
+  return {
+    ...res,
+    lexicon: {
+      ...res.lexicon,
+      seededAt: target.seededAt ?? now(),
+    },
+  };
+}
+
+// ───────────────────────── 词典快照（改动前自动备份，可一键回滚） ─────────────────────────
+
+export interface LexiconSnapshot {
+  id: string;
+  at: number;
+  reason: string;
+  count: number;
+  entries: AliasEntry[];
+}
+
+export interface LexiconSnapshotStore {
+  list(groupId: string): Promise<LexiconSnapshot[]>;
+  push(groupId: string, lexicon: GroupLexicon, reason: string): Promise<LexiconSnapshot | null>;
+  get(groupId: string, snapshotId?: string): Promise<LexiconSnapshot | null>;
+}
+
+const SNAPSHOT_KEY = 'lexiconSnapshots';
+const MAX_SNAPSHOTS_PER_GROUP = 8;
+
+function cloneEntries(entries: AliasEntry[]): AliasEntry[] {
+  return entries.map((e) => ({ ...e, aliases: [...e.aliases] }));
+}
+
+export function chromeLexiconSnapshotStore(storage: StorageLike): LexiconSnapshotStore {
+  const readAll = async (): Promise<Record<string, LexiconSnapshot[]>> => {
+    const raw = await storage.get([SNAPSHOT_KEY]);
+    const map = raw[SNAPSHOT_KEY];
+    return (map && typeof map === 'object' ? map : {}) as Record<string, LexiconSnapshot[]>;
+  };
+
+  return {
+    async list(groupId) {
+      const map = await readAll();
+      return Array.isArray(map[groupId]) ? map[groupId] : [];
+    },
+    async push(groupId, lexicon, reason) {
+      const map = await readAll();
+      const prevList = Array.isArray(map[groupId]) ? map[groupId] : [];
+      const entries = cloneEntries(lexicon.entries);
+      const serialized = JSON.stringify(entries);
+      if (prevList[0] && JSON.stringify(prevList[0].entries) === serialized) {
+        return null;
+      }
+      const snap: LexiconSnapshot = {
+        id: `snap-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        at: Date.now(),
+        reason,
+        count: entries.filter((e) => !e.archived).length,
+        entries,
+      };
+      map[groupId] = [snap, ...prevList].slice(0, MAX_SNAPSHOTS_PER_GROUP);
+      await storage.set({ [SNAPSHOT_KEY]: map });
+      return snap;
+    },
+    async get(groupId, snapshotId) {
+      const list = await this.list(groupId);
+      if (list.length === 0) return null;
+      if (!snapshotId) return list[0] ?? null;
+      return list.find((s) => s.id === snapshotId) ?? null;
+    },
+  };
+}
+
+export function memoryLexiconSnapshotStore(): LexiconSnapshotStore {
+  const map = new Map<string, LexiconSnapshot[]>();
+  return {
+    async list(groupId) {
+      return map.get(groupId) ?? [];
+    },
+    async push(groupId, lexicon, reason) {
+      const prevList = map.get(groupId) ?? [];
+      const entries = cloneEntries(lexicon.entries);
+      if (prevList[0] && JSON.stringify(prevList[0].entries) === JSON.stringify(entries)) {
+        return null;
+      }
+      const snap: LexiconSnapshot = {
+        id: `snap-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        at: Date.now(),
+        reason,
+        count: entries.filter((e) => !e.archived).length,
+        entries,
+      };
+      map.set(groupId, [snap, ...prevList].slice(0, MAX_SNAPSHOTS_PER_GROUP));
+      return snap;
+    },
+    async get(groupId, snapshotId) {
+      const list = map.get(groupId) ?? [];
+      if (list.length === 0) return null;
+      if (!snapshotId) return list[0] ?? null;
+      return list.find((s) => s.id === snapshotId) ?? null;
+    },
+  };
+}

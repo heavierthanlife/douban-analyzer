@@ -391,10 +391,17 @@
         .saved-item { flex: 1 1 calc(50% - 6px); min-width: 140px; }
         .saved-main { flex: 1; min-width: 0; }
         .saved-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+        .row > input[type="number"] {
+          flex: 1 1 90px;
+          width: auto !important;
+          max-width: 100%;
+        }
         .field.row { flex-direction: column; align-items: stretch; gap: 8px; }
         .field.row label { margin: 0 !important; }
         .field.row input[type="number"] { width: 100% !important; }
+        .lex-row, .lex-preset-row { flex-wrap: wrap; gap: 6px; }
         .lex-preset-row select { max-width: 100%; width: 100%; }
+        .saved-item { flex: 1 1 calc(50% - 6px); min-width: 0; }
         .toggle { align-items: flex-start; gap: 10px; }
         .toggle input { flex: 0 0 auto; margin-top: 3px; width: 18px; height: 18px; }
         .tour-hub-summary { display: none; }
@@ -570,9 +577,8 @@
       <section class="card">
         <h2>本组代号词典</h2>
         <p class="hint" style="margin-top: 0">
-          面板右上角 <strong>📖 词典</strong> 可以逐条增删改；一个小组一套词表，互不串味。
-          预设按组绑定：绑定哪套就灌哪套，<strong>没绑定就不灌</strong>。内置的「音综圈预设」有 51 条，
-          也可以把某个组调好的词表「存为预设」，再绑给别的组（例如乐子组的 🐟=虞书欣）。
+          面板右上角 <strong>📖 词典</strong> 可以逐条增删改、从其它小组复制或一键回滚快照；一个小组一套词表，互不串味。
+          内置「音综圈预设」（51 条）会在探测到「<strong>我离不开音综</strong>」小组时自动载入，其它小组保持空表、按需手动载入或从已调好的组复制。
         </p>
         <div class="lex-presets-head">
           <strong>预设词库</strong>

@@ -394,17 +394,29 @@ function resultBody(p: AnalyzePayload, editing = false): string {
       ? ` · 接口声明 ${declared} 层（含已删/不可见）`
       : '';
 
+  const summaryParts = [
+    modeLabel,
+    `${p.stats.total}层`,
+    p.incremental.isIncremental ? `增量+${p.incremental.added}` : '',
+    fmtTime(p.analyzedAt).replace(/^\d{4}-/, ''),
+  ].filter(Boolean);
+
   return `
     <div class="da-headline">${escapeHtml(stripLongIds(p.result.headline) || '（无结论）')}</div>
-    <div class="da-chips">
-      <span class="da-chip">${modeLabel}</span>
-      ${providerChip}
-      ${inc}
-      ${postDate}
-      <span class="da-chip">${escapeHtml(fmtTime(p.analyzedAt))}</span>
-    </div>
-    ${chips(p.stats)}
-    ${heatBar(p.stats)}
+    <details class="da-fold da-meta-fold" data-role="meta-fold">
+      <summary class="da-fold-summary">${escapeHtml(summaryParts.join(' · '))}</summary>
+      <div class="da-fold-body">
+        <div class="da-chips">
+          <span class="da-chip">${modeLabel}</span>
+          ${providerChip}
+          ${inc}
+          ${postDate}
+          <span class="da-chip">${escapeHtml(fmtTime(p.analyzedAt))}</span>
+        </div>
+        ${chips(p.stats)}
+        ${heatBar(p.stats)}
+      </div>
+    </details>
     ${savedFollowupsBlock}
     ${hiddenTopicsBlock}
     ${topics}
