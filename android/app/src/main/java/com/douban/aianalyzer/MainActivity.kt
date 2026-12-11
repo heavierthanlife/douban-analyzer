@@ -11,7 +11,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.Message
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -339,9 +338,10 @@ class MainActivity : AppCompatActivity() {
             allowFileAccess = false
             allowContentAccess = true
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            // 允许 target=_blank 走 onCreateWindow（否则在 WebView 里点了没反应）
-            setSupportMultipleWindows(true)
-            setJavaScriptCanOpenWindowsAutomatically(true)
+            // 不要开多窗口：把「新窗口」塞回同一个 WebView 会让小红书/抖音这类页面直接闪退。
+            // target=_blank 交给页面侧的 JS 去掉 target（rewriteAppLinks）来保证能点开。
+            setSupportMultipleWindows(false)
+            setJavaScriptCanOpenWindowsAutomatically(false)
         }
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
@@ -359,10 +359,13 @@ class MainActivity : AppCompatActivity() {
                     val resolved = DoubanRouter.resolveAppUrl(url)
                     if (resolved != null) {
                         val inner = DoubanRouter.toFullDoubanUrl(resolved)
-                        if (DoubanRouter.isTopicUrl(inner) && layer != "detail") {
-                            openDetailPage(inner)
-                        } else {
-                            loadDoubanUrl(view, inner)
+                        // 推迟到本次导航回调返回后再动手，避免在 shouldOverrideUrlLoading 里重入 WebView
+                        view.post {
+                            if (DoubanRouter.isTopicUrl(inner) && layer != "detail") {
+                                openDetailPage(inner)
+                            } else {
+                                loadDoubanUrl(view, inner)
+                            }
                         }
                     } else {
                         Toast.makeText(this@MainActivity, "这个链接只能在豆瓣 App 里打开", Toast.LENGTH_SHORT).show()
@@ -528,21 +531,6 @@ class MainActivity : AppCompatActivity() {
                 return launchFileChooser(filePathCallback, fileChooserParams)
             }
 
-            /**
-             * target=_blank / window.open 在 WebView 里默认会被直接丢弃（点了毫无反应）。
-             * 这里把「新窗口」塞回同一个 WebView，于是它照样走 shouldOverrideUrlLoading 的路由。
-             */
-            override fun onCreateWindow(
-                view: WebView,
-                isDialog: Boolean,
-                isUserGesture: Boolean,
-                resultMsg: Message
-            ): Boolean {
-                val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
-                transport.webView = view
-                resultMsg.sendToTarget()
-                return true
-            }
         }
     }
 

@@ -9,6 +9,16 @@ import { escapeHtml } from '../../shared/text.js';
 import { openLightbox } from './lightbox.js';
 import { setNativeOverlayLock, setNativePullGesture } from '../overlay-lock.js';
 import { attachPullToPrev } from '../pull-pager.js';
+import {
+  actionEndpointCandidates,
+  clickOriginalAndVerify,
+  findCollectControl,
+  findCommentVoteControl,
+  findOriginalCommentNode,
+  readOriginalCommentLiked,
+  readOriginalTopicState,
+  postDoubanAction,
+} from './orig-actions.js';
 import { parseGroupFromDoc, parseGroupThreadsFromDoc, type ParsedGroupPage, type ParsedGroupThread } from './group-parser.js';
 import {
   parseCommentsFromDoc,
@@ -1370,7 +1380,7 @@ function renderTopicShell(
   const openReplyDrawer = (): void => {
     shadow.querySelector('.nu-reply-backdrop')?.remove();
     if (!post.canReply) {
-      showMiniToast(shadow, '当前未登录或本帖已禁止回复，切原网页可看详情');
+      showMiniToast(shadow, '这帖不能回复（未登录或已被禁止回应），刷一下页面再试');
       return;
     }
 
@@ -1625,7 +1635,7 @@ function renderTopicShell(
 
       // 成功时豆瓣会 302 回帖子页（带 comment-item）；没跳转就看看有没有回显
       if (resp.redirected || /comment-item|reply-content|topic-content/.test(html)) return { ok: true };
-      return { ok: false, kind: 'error', reason: '豆瓣没有确认发送成功，请重试或切原网页' };
+      return { ok: false, kind: 'error', reason: '豆瓣没有确认发送成功，稍等几秒再发一次' };
     } catch (err) {
       return { ok: false, kind: 'error', reason: `发送失败：${err instanceof Error ? err.message : String(err)}` };
     }
@@ -1830,40 +1840,83 @@ function renderTopicShell(
         const cid = actEl.dataset['cid'] ?? '';
         const item = flatComments().find((c) => c.cid === cid);
         if (!item) break;
-        const origBtn = document.querySelector<HTMLElement>(
-          `#comments .comment-item[data-cid="${cid}"] .comment-vote, #comments [data-cid="${cid}"].comment-vote`,
-        );
+        const nextLiked = !item.isLiked;
+        const origBtn = findCommentVoteControl(cid);
         if (origBtn) {
-          origBtn.click();
-          item.isLiked = !item.isLiked;
-          item.likes += item.isLiked ? 1 : -1;
-          paint();
-        } else {
-          showMiniToast(shadow, '未登录或当前不可赞，切原网页可操作');
+          const res = clickOriginalAndVerify(origBtn, () => readOriginalCommentLiked(cid), nextLiked);
+          if (res.ok) {
+            item.isLiked = nextLiked;
+            item.likes = Math.max(0, item.likes + (nextLiked ? 1 : -1));
+            paint();
+          } else {
+            showMiniToast(shadow, `点赞没成功：${res.reason}`);
+          }
+          break;
         }
+        // 页面上找不到控件（改版/异步渲染）：直接走豆瓣自己的端点，成功后照样更新
+        if (!findOriginalCommentNode(cid)) {
+          showMiniToast(shadow, '这一层在原页面里找不到，可能已被删除');
+          break;
+        }
+        void postDoubanAction(actionEndpointCandidates('comment-vote', { topicId: post.topicId, cid }), post.ck).then(
+          (r) => {
+            if (r.ok) {
+              item.isLiked = nextLiked;
+              item.likes = Math.max(0, item.likes + (nextLiked ? 1 : -1));
+              paint();
+            } else {
+              showMiniToast(shadow, '豆瓣没有接受这次点赞，稍后再试');
+            }
+          },
+        );
         break;
       }
       case 'like-post': {
-        const origLike = document.querySelector<HTMLElement>('.action-react .react-btn, .topic-opt .lnk-like');
-        if (origLike) {
-          origLike.click();
-          post.isLiked = !post.isLiked;
-          post.likeCount += post.isLiked ? 1 : -1;
-          paint();
-        } else {
-          showMiniToast(shadow, '未找到点赞按钮，切原网页可操作');
+        const nextLiked = !post.isLiked;
+        const control = document.querySelector<HTMLElement>(
+          '.action-react .react-btn, .topic-opt .lnk-like, a[data-type="like"]',
+        );
+        const el = control;
+        if (el) {
+          const res = clickOriginalAndVerify(el, () => readOriginalTopicState('like'), nextLiked);
+          if (res.ok) {
+            post.isLiked = nextLiked;
+            post.likeCount = Math.max(0, post.likeCount + (nextLiked ? 1 : -1));
+            paint();
+            break;
+          }
         }
+        void postDoubanAction(actionEndpointCandidates('topic-like', { topicId: post.topicId }), post.ck).then((r) => {
+          if (r.ok) {
+            post.isLiked = nextLiked;
+            post.likeCount = Math.max(0, post.likeCount + (nextLiked ? 1 : -1));
+            paint();
+          } else {
+            showMiniToast(shadow, '豆瓣没有接受这次点赞，稍后再试');
+          }
+        });
         break;
       }
       case 'fav-post': {
-        const origFav = document.querySelector<HTMLElement>('.fav-add, .action-collect .collect-btn');
-        if (origFav) {
-          origFav.click();
-          post.isCollected = !post.isCollected;
-          paint();
-        } else {
-          showMiniToast(shadow, '未找到收藏按钮，切原网页可操作');
+        const nextCollected = !post.isCollected;
+        const control = findCollectControl();
+        if (control) {
+          const res = clickOriginalAndVerify(control, () => readOriginalTopicState('fav'), nextCollected);
+          if (res.ok) {
+            post.isCollected = nextCollected;
+            paint();
+            break;
+          }
         }
+        // 原页面没有收藏控件（或点了没反应）：走豆瓣接口，仍然以接口明确回 ok 为准
+        void postDoubanAction(actionEndpointCandidates('topic-fav', { topicId: post.topicId }), post.ck).then((r) => {
+          if (r.ok) {
+            post.isCollected = nextCollected;
+            paint();
+          } else {
+            showMiniToast(shadow, '收藏没成功：豆瓣没有响应，可稍后再试或到网页收藏一次');
+          }
+        });
         break;
       }
       case 'jump-quote': {
