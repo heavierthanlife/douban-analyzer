@@ -1,0 +1,298 @@
+/**
+ * 豆瓣桌面版帖子 HTML 解析器（纯函数，可用于当前 DOM 也可用于 fetch 下来的分页 HTML）。
+ *
+ * 为什么用它而不单靠 rexxar JSON：
+ *  1. 桌面 HTML 带着登录用户的真实点赞状态、收藏状态、ck 防跨站令牌与回复表单结构；
+ *  2. 点赞/收藏/文字回帖只需带 ck 复用原页表单端点即可，不需要猜私有 POST 参数；
+ *  3. 分页无缝加载时，直接对 fetch 来的下一页 HTML 调 parseCommentsFromDoc 即可拿到完全一致的数据。
+ */
+
+export interface ParsedTopicPost {
+  topicId: string;
+  url: string;
+  title: string;
+  authorName: string;
+  authorId: string;
+  authorAvatar: string;
+  createTime: string;
+  ipLocation: string;
+  contentHtml: string;
+  images: string[];
+  likeCount: number;
+  isLiked: boolean;
+  collectCount: number;
+  isCollected: boolean;
+  groupName: string;
+  groupUrl: string;
+  ck: string;
+  replyAction: string;
+  hasCaptcha: boolean;
+  canReply: boolean;
+}
+
+export interface ParsedTopicComment {
+  cid: string;
+  floor: number;
+  authorName: string;
+  authorId: string;
+  authorAvatar: string;
+  isOp: boolean;
+  createdAt: string;
+  ipLocation: string;
+  contentHtml: string;
+  images: string[];
+  likes: number;
+  isLiked: boolean;
+  quoteAuthor: string;
+  quoteText: string;
+}
+
+export interface ParsedTopicPage {
+  post: ParsedTopicPost;
+  comments: ParsedTopicComment[];
+  currentPage: number;
+  totalPages: number;
+  nextPageUrl: string | null;
+}
+
+function cleanText(s: string | null | undefined): string {
+  return (s ?? '').replace(/\s+/g, ' ').trim();
+}
+
+function extractUserId(href: string): string {
+  const m = href.match(/\/people\/([^/?#]+)/);
+  return m?.[1] ?? '';
+}
+
+function sanitizeRichHtml(el: Element | null, baseHref: string): { html: string; images: string[] } {
+  if (!el) return { html: '', images: [] };
+  const clone = el.cloneNode(true) as Element;
+  // 剔除脚本、广告、跳转 App 引流节点与一切内联事件属性
+  for (const bad of Array.from(clone.querySelectorAll('script, style, iframe, [id^="dale_"], .open-in-app'))) {
+    bad.remove();
+  }
+  for (const node of Array.from(clone.querySelectorAll('*'))) {
+    for (const attr of Array.from(node.attributes)) {
+      if (attr.name.toLowerCase().startsWith('on')) node.removeAttribute(attr.name);
+    }
+  }
+  const images: string[] = [];
+  for (const img of Array.from(clone.querySelectorAll('img'))) {
+    const src = img.getAttribute('data-original-url') || img.getAttribute('src') || '';
+    if (!src) {
+      img.remove();
+      continue;
+    }
+    let abs = src;
+    try {
+      abs = new URL(src, baseHref).toString();
+    } catch {
+      /* 保留 */
+    }
+    img.setAttribute('src', abs);
+    img.setAttribute('data-da-img', abs);
+    img.removeAttribute('width');
+    img.removeAttribute('height');
+    img.removeAttribute('style');
+    if (!/icon|emoji|smiley|emoticon/i.test(abs)) {
+      images.push(abs);
+    }
+  }
+  for (const a of Array.from(clone.querySelectorAll('a[href]'))) {
+    const href = a.getAttribute('href') ?? '';
+    if (/^(?:douban|javascript):/i.test(href.trim())) {
+      a.removeAttribute('href');
+      continue;
+    }
+    try {
+      a.setAttribute('href', new URL(href, baseHref).toString());
+    } catch {
+      /* 保留 */
+    }
+  }
+  return { html: clone.innerHTML, images };
+}
+
+function parseIntSafe(text: string | null | undefined): number {
+  const m = String(text ?? '').match(/(\d+)/);
+  return m?.[1] ? Number.parseInt(m[1], 10) : 0;
+}
+
+export function parseCommentsFromDoc(
+  doc: Document,
+  pageStart = 0,
+  opAuthorId = '',
+  opAuthorName = '',
+  baseHref = 'https://www.douban.com/',
+): ParsedTopicComment[] {
+  const items = Array.from(doc.querySelectorAll('#comments .comment-item, ul.topic-reply > li'));
+  const out: ParsedTopicComment[] = [];
+
+  items.forEach((li, idx) => {
+    const cid = li.getAttribute('data-cid') || li.getAttribute('id') || '';
+    const authorLink =
+      li.querySelector<HTMLAnchorElement>('.reply-doc h4 a, .bg-img-green a') ??
+      li.querySelector<HTMLAnchorElement>('.user-face a');
+    const authorName = cleanText(authorLink?.textContent) || '匿名';
+    const authorId = extractUserId(authorLink?.getAttribute('href') ?? '') || li.getAttribute('data-author-id') || '';
+    const avatar = li.querySelector<HTMLImageElement>('.user-face img')?.getAttribute('src') ?? '';
+
+    const timeEl = li.querySelector('.pubtime, .reply-doc h4 .pubtime, .bg-img-green .pubtime');
+    const timeRaw = cleanText(timeEl?.textContent);
+    const tm = timeRaw.match(/(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?::\d{2})?)?)\s*(.*)/);
+    const createdAt = tm?.[1] ?? timeRaw;
+    const ipLocation = cleanText(
+      li.querySelector('.ip-location, .pubtime + span')?.textContent || (tm?.[2] ?? ''),
+    ).replace(/^来自/, '').trim();
+
+    const quoteBox = li.querySelector('.reply-quote');
+    let quoteAuthor = '';
+    let quoteText = '';
+    if (quoteBox) {
+      quoteAuthor = cleanText(quoteBox.querySelector('.pubdate a, .all + span a')?.textContent);
+      quoteText = cleanText(quoteBox.querySelector('.all, .short')?.textContent || quoteBox.textContent);
+    }
+
+    const contentEl = li.querySelector('.reply-content, p.reply-content');
+    const { html: contentHtml, images } = sanitizeRichHtml(contentEl, baseHref);
+
+    const voteEl = li.querySelector('.comment-vote, .lnk-fav, a[data-cid].comment-vote');
+    const likes = parseIntSafe(voteEl?.textContent);
+    const isLiked = Boolean(voteEl?.classList.contains('voted') || voteEl?.classList.contains('active') || /已赞/.test(voteEl?.textContent ?? ''));
+
+    const isOp = Boolean(
+      li.querySelector('.topic-author-icon, .author-tag') ||
+        (opAuthorId && authorId && opAuthorId === authorId) ||
+        (!opAuthorId && opAuthorName && authorName === opAuthorName),
+    );
+
+    out.push({
+      cid: cid || `f-${pageStart + idx + 1}`,
+      floor: pageStart + idx + 1,
+      authorName,
+      authorId,
+      authorAvatar: avatar,
+      isOp,
+      createdAt,
+      ipLocation,
+      contentHtml,
+      images,
+      likes,
+      isLiked,
+      quoteAuthor,
+      quoteText,
+    });
+  });
+
+  return out;
+}
+
+export function parseTopicFromDoc(doc: Document, currentUrl: string): ParsedTopicPage | null {
+  const topicMatch = currentUrl.match(/\/group\/topic\/(\d+)/);
+  const topicId = topicMatch?.[1] ?? '';
+  if (!topicId) return null;
+
+  const title = cleanText(doc.querySelector('#content > h1, .topic-content h1, h1')?.textContent) || '豆瓣话题';
+  const topicDoc = doc.querySelector('.topic-doc, .topic-content');
+  const authorEl =
+    topicDoc?.querySelector<HTMLAnchorElement>('h3 .from a, .from a') ??
+    doc.querySelector<HTMLAnchorElement>('.topic-content .user-face a');
+  const authorName = cleanText(authorEl?.textContent) || '楼主';
+  const authorId = extractUserId(authorEl?.getAttribute('href') ?? '');
+  const authorAvatar = doc.querySelector<HTMLImageElement>('.topic-content .user-face img')?.getAttribute('src') ?? '';
+
+  const timeMeta = cleanText(topicDoc?.querySelector('.create-time, .color-green, h3')?.textContent);
+  const tm = timeMeta.match(/(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?::\d{2})?)?)\s*([\u4e00-\u9fa5A-Za-z]+)?/);
+  const createTime = tm?.[1] ?? '';
+  const ipLocation = tm?.[2] ?? '';
+
+  const richEl = doc.querySelector('.topic-richtext, .topic-content .topic-doc .topic-richtext, #link-report .topic-content');
+  const { html: contentHtml, images } = sanitizeRichHtml(richEl, currentUrl);
+
+  const likeBtn = doc.querySelector('.action-react .react-btn, .topic-opt .lnk-like, a[data-type="like"]');
+  const likeCount = parseIntSafe(likeBtn?.querySelector('.react-num, .num')?.textContent || likeBtn?.textContent);
+  const isLiked = Boolean(likeBtn?.classList.contains('active') || likeBtn?.classList.contains('reacted') || /已赞/.test(likeBtn?.textContent ?? ''));
+
+  const favBtn = doc.querySelector('.fav-add, .action-collect .collect-btn, .lnk-fav');
+  const collectCount = parseIntSafe(favBtn?.querySelector('.fav-num, .num')?.textContent || favBtn?.textContent);
+  const isCollected = Boolean(favBtn?.classList.contains('active') || /已收藏/.test(favBtn?.textContent ?? ''));
+
+  // 所属小组链接
+  let groupName = '';
+  let groupUrl = '';
+  for (const a of Array.from(doc.querySelectorAll<HTMLAnchorElement>('.aside .group-item .title a, #group-info a, .aside a[href*="/group/"]'))) {
+    const href = a.getAttribute('href') ?? '';
+    if (/\/group\/(?!topic|search|mine|explore)[a-zA-Z0-9_-]+/.test(href)) {
+      try {
+        groupUrl = new URL(href, currentUrl).toString();
+      } catch {
+        groupUrl = href;
+      }
+      groupName = cleanText(a.textContent);
+      break;
+    }
+  }
+
+  const replyForm = doc.querySelector<HTMLFormElement>('form[name="comment_form"], #reply_form, .comment-form form');
+  const ckInput =
+    replyForm?.querySelector<HTMLInputElement>('input[name="ck"]') ??
+    doc.querySelector<HTMLInputElement>('input[name="ck"]');
+  const ck = ckInput?.value ?? '';
+  const replyAction = replyForm?.getAttribute('action')
+    ? new URL(replyForm.getAttribute('action')!, currentUrl).toString()
+    : `https://www.douban.com/group/topic/${topicId}/add_comment`;
+  const hasCaptcha = Boolean(doc.querySelector('#captcha_image, img[src*="captcha"], .captcha_block'));
+  const canReply = Boolean(replyForm);
+
+  let start = 0;
+  try {
+    start = Math.max(0, Number.parseInt(new URL(currentUrl).searchParams.get('start') ?? '0', 10) || 0);
+  } catch {
+    start = 0;
+  }
+
+  const comments = parseCommentsFromDoc(doc, start, authorId, authorName, currentUrl);
+
+  const pag = doc.querySelector('.paginator');
+  const currentPage = Math.max(1, Number.parseInt(cleanText(pag?.querySelector('.thispage')?.textContent), 10) || 1);
+  let totalPages = currentPage;
+  const attrTotal = Number.parseInt(pag?.querySelector('.thispage')?.getAttribute('data-total-page') ?? '', 10);
+  if (attrTotal > totalPages) totalPages = attrTotal;
+  if (pag) {
+    for (const a of Array.from(pag.querySelectorAll('a'))) {
+      const n = Number.parseInt(cleanText(a.textContent), 10);
+      if (Number.isFinite(n) && n > totalPages) totalPages = n;
+    }
+  }
+  const nextHref = pag?.querySelector<HTMLAnchorElement>('.next a[href]')?.getAttribute('href');
+  const nextPageUrl = nextHref ? new URL(nextHref, currentUrl).toString() : null;
+
+  return {
+    post: {
+      topicId,
+      url: currentUrl,
+      title,
+      authorName,
+      authorId,
+      authorAvatar,
+      createTime,
+      ipLocation,
+      contentHtml,
+      images,
+      likeCount,
+      isLiked,
+      collectCount,
+      isCollected,
+      groupName,
+      groupUrl,
+      ck,
+      replyAction,
+      hasCaptcha,
+      canReply,
+    },
+    comments,
+    currentPage,
+    totalPages,
+    nextPageUrl,
+  };
+}

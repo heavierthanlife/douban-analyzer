@@ -137,13 +137,19 @@ export function createBatchPanel(deps: BatchPanelDeps): BatchPanelHandle {
         : item.prevTotal !== null
           ? '<i class="da-badge">无新回复</i>'
           : '';
+    // 去掉年份前缀如 "2026-"，让时间在手机上紧凑不占地方
+    const compactTime = item.lastReply ? item.lastReply.replace(/^\d{4}-/, '') : '';
     return `<label class="da-batch-row">
       <input type="checkbox" class="da-batch-check" data-id="${escapeHtml(item.topicId)}" ${checked ? 'checked' : ''} />
-      <span class="da-batch-title" title="${escapeHtml(item.title)}">${escapeHtml(shortTitle(item.title))}</span>
-      <span class="da-batch-meta">${item.replies ? `${item.replies}回复` : ''}${
-        item.lastReply ? ` · ${escapeHtml(item.lastReply)}` : ''
-      }</span>
-      ${analyzed}${diff}
+      <span class="da-batch-main">
+        <span class="da-batch-title" title="${escapeHtml(item.title)}">${escapeHtml(shortTitle(item.title, 54))}</span>
+        <span class="da-batch-sub">
+          <span class="da-batch-meta">${item.replies ? `${item.replies}回复` : ''}${
+            compactTime ? `${item.replies ? ' · ' : ''}${escapeHtml(compactTime)}` : ''
+          }</span>
+          ${analyzed}${diff}
+        </span>
+      </span>
     </label>`;
   }
 

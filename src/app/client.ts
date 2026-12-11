@@ -1,5 +1,6 @@
 import { installAppShim } from './shim.js';
 import { installDoubanCleaner } from './douban-clean.js';
+import { installNativeViews } from './native-ui/native-views.js';
 
 declare global {
   interface Window {
@@ -19,8 +20,9 @@ async function bootClient(): Promise<void> {
   installAppShim('client');
   installDoubanCleaner();
 
-  // 等 shim 就绪后再加载原有 content script（挂载 AI 面板、响应 douban:fetch）
+  // 等 shim 与面板宿就绪后再接管准原生视图，确保 AI 入口按钮完美融合不闪烁
   await import('../content.js');
+  installNativeViews();
 }
 
 void bootClient();

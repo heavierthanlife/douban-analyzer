@@ -1,0 +1,222 @@
+/**
+ * 全屏图片灯箱（2C）：
+ *  - 点击帖子主楼或楼层图片打开，自动汇总本帖/本层图片列表
+ *  - 支持左右滑动切换 + 顶部页码 + 双击放大/还原 + 一键保存原图到手机相册
+ */
+
+const LIGHTBOX_HOST_ID = 'da-lightbox-host';
+
+const LB_CSS = `
+:host { all: initial; }
+.lb-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483020;
+  background: rgba(8, 10, 12, 0.96);
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+  font: 14px/1.4 system-ui, -apple-system, "PingFang SC", sans-serif;
+}
+.lb-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  color: #fff;
+}
+.lb-count {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.82);
+  font-variant-numeric: tabular-nums;
+}
+.lb-btn {
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  border-radius: 18px;
+  padding: 6px 13px;
+  font: 500 13px/1.2 system-ui, sans-serif;
+  cursor: pointer;
+}
+.lb-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  padding: 8px;
+  position: relative;
+}
+.lb-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  transition: transform 0.18s ease;
+  transform-origin: center center;
+}
+.lb-img.zoom {
+  max-width: none;
+  max-height: none;
+  width: 185%;
+  cursor: zoom-out;
+}
+.lb-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px calc(16px + env(safe-area-inset-bottom, 0px));
+}
+.lb-nav {
+  display: flex;
+  gap: 8px;
+}
+`;
+
+export function openLightbox(images: string[], startIndex = 0): void {
+  const list = images.filter(Boolean);
+  if (list.length === 0) return;
+
+  document.getElementById(LIGHTBOX_HOST_ID)?.remove();
+
+  let index = Math.max(0, Math.min(list.length - 1, startIndex));
+  let zoomed = false;
+
+  const host = document.createElement('div');
+  host.id = LIGHTBOX_HOST_ID;
+  const shadow = host.attachShadow({ mode: 'open' });
+
+  const style = document.createElement('style');
+  style.textContent = LB_CSS;
+  shadow.appendChild(style);
+
+  const backdrop = document.createElement('div');
+  backdrop.className = 'lb-backdrop';
+  backdrop.innerHTML = `
+    <div class="lb-top">
+      <span class="lb-count" data-role="count"></span>
+      <button class="lb-btn" data-act="close">关闭</button>
+    </div>
+    <div class="lb-stage" data-role="stage">
+      <img class="lb-img" data-role="img" alt="大图预览" />
+    </div>
+    <div class="lb-foot">
+      <div class="lb-nav">
+        <button class="lb-btn" data-act="prev">‹ 上一张</button>
+        <button class="lb-btn" data-act="next">下一张 ›</button>
+      </div>
+      <button class="lb-btn" data-act="save">保存原图</button>
+    </div>
+  `;
+
+  const imgEl = backdrop.querySelector<HTMLImageElement>('[data-role="img"]')!;
+  const countEl = backdrop.querySelector<HTMLElement>('[data-role="count"]')!;
+  const prevBtn = backdrop.querySelector<HTMLButtonElement>('[data-act="prev"]')!;
+  const nextBtn = backdrop.querySelector<HTMLButtonElement>('[data-act="next"]')!;
+  const saveBtn = backdrop.querySelector<HTMLButtonElement>('[data-act="save"]')!;
+
+  const sync = (): void => {
+    zoomed = false;
+    imgEl.classList.remove('zoom');
+    imgEl.src = list[index]!;
+    countEl.textContent = `${index + 1} / ${list.length}`;
+    prevBtn.disabled = index <= 0;
+    nextBtn.disabled = index >= list.length - 1;
+    prevBtn.style.opacity = prevBtn.disabled ? '0.35' : '1';
+    nextBtn.style.opacity = nextBtn.disabled ? '0.35' : '1';
+  };
+
+  let lastTap = 0;
+  imgEl.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const now = Date.now();
+    if (now - lastTap < 300) {
+      zoomed = !zoomed;
+      imgEl.classList.toggle('zoom', zoomed);
+    }
+    lastTap = now;
+  });
+
+  // 左右滑动手势切换图片
+  let sx = 0;
+  let sy = 0;
+  const stage = backdrop.querySelector<HTMLElement>('[data-role="stage"]')!;
+  stage.addEventListener('pointerdown', (ev) => {
+    sx = ev.clientX;
+    sy = ev.clientY;
+  });
+  stage.addEventListener('pointerup', (ev) => {
+    if (zoomed) return;
+    const dx = ev.clientX - sx;
+    const dy = ev.clientY - sy;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      if (dx < 0 && index < list.length - 1) {
+        index += 1;
+        sync();
+      } else if (dx > 0 && index > 0) {
+        index -= 1;
+        sync();
+      }
+    }
+  });
+
+  backdrop.addEventListener('click', (ev) => {
+    const act = (ev.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset['act'];
+    if (act === 'close' || ev.target === stage) {
+      host.remove();
+      return;
+    }
+    if (act === 'prev' && index > 0) {
+      index -= 1;
+      sync();
+    } else if (act === 'next' && index < list.length - 1) {
+      index += 1;
+      sync();
+    } else if (act === 'save') {
+      void saveCurrentImage(list[index]!, saveBtn);
+    }
+  });
+
+  shadow.appendChild(backdrop);
+  document.body.appendChild(host);
+  sync();
+}
+
+async function saveCurrentImage(url: string, btn: HTMLButtonElement): Promise<void> {
+  const orig = btn.textContent;
+  btn.textContent = '保存中…';
+  btn.disabled = true;
+  try {
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const blob = await resp.blob();
+    const ext = (blob.type.split('/')[1] || 'jpg').replace(/[^a-z0-9]/gi, '').slice(0, 5) || 'jpg';
+    const filename = `douban-img-${Date.now()}.${ext}`;
+    const bridge = (window as unknown as {
+      __DA_ANDROID__?: { saveDownload?: (f: string, m: string, b64: string) => void };
+    }).__DA_ANDROID__;
+    if (bridge?.saveDownload) {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      }
+      bridge.saveDownload(filename, blob.type || 'image/jpeg', btoa(bin));
+    } else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      a.click();
+    }
+    btn.textContent = '已保存';
+  } catch {
+    btn.textContent = '保存失败';
+  } finally {
+    window.setTimeout(() => {
+      btn.textContent = orig;
+      btn.disabled = false;
+    }, 1500);
+  }
+}

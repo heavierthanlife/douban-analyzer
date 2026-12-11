@@ -35,6 +35,10 @@ export interface AndroidBridgeApi {
   setKeepAlive(active: boolean, text: string): void;
   getAppVersion(): string;
   getResponsiveMode?(): boolean;
+  setDarkMode?(dark: boolean): void;
+  getDarkMode?(): boolean;
+  getNativeUiMode?(): boolean;
+  setNativeUiMode?(on: boolean): void;
 }
 
 declare global {
@@ -321,6 +325,11 @@ export function installAppShim(role: ShimRole, bridgeInput?: AndroidBridgeApi): 
     },
   };
 
+  const clientRole = (): 'main' | 'detail' | 'options' => {
+    const r = (window as unknown as { __DA_ROLE__?: string }).__DA_ROLE__;
+    if (r === 'detail' || r === 'options' || r === 'main') return r;
+    return window.location.pathname.endsWith('/options.html') ? 'options' : 'main';
+  };
   // 3. 运行时消息与 Port 通道
   const msgListeners: MsgListener[] = [];
   const portConnectListeners: PortListener[] = [];
@@ -385,7 +394,8 @@ export function installAppShim(role: ShimRole, bridgeInput?: AndroidBridgeApi): 
         bridge.sendToEngine(payload);
       }
     };
-    const sender = { tab: { id: tabId === 'options' ? 2 : 1, url: window.location.href } };
+    const senderTabId = tabId === 'options' ? 2 : tabId === 'detail' ? 3 : 1;
+    const sender = { tab: { id: senderTabId, url: window.location.href } };
     for (const fn of msgListeners) {
       try {
         fn(msg, sender, reply);
@@ -460,7 +470,7 @@ export function installAppShim(role: ShimRole, bridgeInput?: AndroidBridgeApi): 
       },
       sendMessage: (msg: unknown) => {
         const reqId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-        const source = window.location.pathname.endsWith('/options.html') ? 'options' : 'main';
+        const source = clientRole();
         return new Promise((resolve, reject) => {
           const timer = window.setTimeout(() => {
             if (pendingReplies.delete(reqId)) reject(new Error('内部通信超时'));
@@ -481,7 +491,7 @@ export function installAppShim(role: ShimRole, bridgeInput?: AndroidBridgeApi): 
       connect: (connectInfo?: { name?: string }) => {
         const portId = `port_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
         const name = connectInfo?.name ?? '';
-        const source = window.location.pathname.endsWith('/options.html') ? 'options' : 'main';
+        const source = clientRole();
         const port = makePort(portId, name);
         bridge.portOpen(portId, name, source);
         return port;
@@ -506,6 +516,7 @@ export function installAppShim(role: ShimRole, bridgeInput?: AndroidBridgeApi): 
       },
       sendMessage: (tabId: number, msg: unknown) => {
         const reqId = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const targetRole = tabId === 2 ? 'options' : tabId === 3 ? 'detail' : 'main';
         return new Promise((resolve, reject) => {
           const timer = window.setTimeout(() => {
             if (pendingReplies.delete(reqId)) reject(new Error('页面无响应'));
@@ -520,7 +531,7 @@ export function installAppShim(role: ShimRole, bridgeInput?: AndroidBridgeApi): 
               reject(e);
             },
           });
-          bridge.sendToClient(tabId === 2 ? 'options' : 'main', JSON.stringify({ reqId, msg }));
+          bridge.sendToClient(targetRole, JSON.stringify({ reqId, msg }));
         });
       },
     },

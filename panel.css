@@ -809,26 +809,53 @@
 }
 .da-batch-row {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 6px;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 6px;
   border-radius: 8px;
-  font-size: 12px;
+  border-bottom: 1px dashed var(--da-border);
+  font-size: 12.5px;
   cursor: pointer;
+}
+.da-batch-row:last-child {
+  border-bottom: none;
+}
+.da-batch-row .da-batch-check {
+  margin-top: 3px;
+  flex: 0 0 auto;
 }
 .da-batch-row:hover {
   background: var(--da-accent-soft);
 }
-.da-batch-title {
+.da-batch-main {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.da-batch-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.4;
+  font-weight: 500;
+  word-break: break-word;
+}
+.da-batch-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
 }
 .da-batch-meta {
   color: var(--da-muted);
   font-size: 11px;
   white-space: nowrap;
+}
+.da-root.mobile .da-batch-list {
+  max-height: 52vh;
 }
 .da-batch-confirm {
   display: flex;
@@ -1378,6 +1405,11 @@
 .da-root.mobile .da-body {
   padding: 12px 14px calc(20px + env(safe-area-inset-bottom, 0px));
   -webkit-overflow-scrolling: touch;
+}
+
+/* 准原生视图接管时，AI 入口已经融进界面栏，藏掉右下角浮动圆牌不再遮挡文字 */
+:host(.da-hide-trigger) .da-btn {
+  display: none !important;
 }
 
 /* 浮动按钮：紧贴右下角，紧凑不遮挡正文 */

@@ -659,6 +659,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
     const dark = r['darkMode'] === true;
     root.classList.toggle('dark', dark);
     syncDarkIcon();
+    (window as unknown as { __daSetNativeDark?: (d: boolean) => void }).__daSetNativeDark?.(dark);
   });
 
   // v2 面板上的「🧠 思考/简单」即时切换，这里换成三档思考预算
@@ -706,7 +707,15 @@ export function mountPanel(opts: MountOptions): PanelHandle {
     root.classList.toggle('dark', next);
     syncDarkIcon();
     void chrome.storage.local.set({ darkMode: next });
+    (window as unknown as { __DA_ANDROID__?: { setDarkMode?: (d: boolean) => void } }).__DA_ANDROID__?.setDarkMode?.(next);
+    (window as unknown as { __daSetNativeDark?: (d: boolean) => void }).__daSetNativeDark?.(next);
   }
+
+  (window as unknown as { __daSyncPanelDark?: (d: boolean) => void }).__daSyncPanelDark = (dark: boolean) => {
+    root.classList.toggle('dark', dark);
+    syncDarkIcon();
+    void chrome.storage.local.set({ darkMode: dark });
+  };
 
   function open(): void {
     panel?.classList.add('open');

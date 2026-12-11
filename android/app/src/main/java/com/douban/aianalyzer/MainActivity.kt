@@ -4,6 +4,8 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -21,6 +23,7 @@ import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -29,16 +32,24 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebViewAssetLoader
 import com.google.android.material.bottomnavigation.BottomNavigationView
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var rootLayout: LinearLayout
+    private lateinit var topBar: LinearLayout
+    private lateinit var divTop: View
+    private lateinit var divBottom: View
+
     private lateinit var mainWebView: WebView
+    private lateinit var detailWebView: WebView
     private lateinit var optionsWebView: WebView
     private lateinit var engineWebView: WebView
     private lateinit var swipeRefresh: SwipeRefreshLayout
+    private lateinit var swipeDetail: SwipeRefreshLayout
     private lateinit var progressBar: ProgressBar
     private lateinit var bottomNav: BottomNavigationView
 
@@ -53,11 +64,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var assetLoader: WebViewAssetLoader
     private var contentAppJs: String = ""
 
-    /** 默认开启「手机单栏自适应」；关闭时呈现电脑原版缩放视图 */
-    private var isResponsiveMode = true
+    /** 默认开启准原生界面（1B），点顶栏可热切换回原网页兜底 */
+    private var isNativeUiMode = true
+    private var isDarkMode = false
 
     private var mobileUserAgent = ""
-    /** 桌面 Chrome UA：www.douban.com 在 Mobile UA 下会隐藏帖子回帖、豆邮 404、账号设置页引导下载 App */
+    /** 桌面 Chrome UA：www.douban.com 在 Mobile UA 下会隐藏回帖、豆邮 404、账号设置页引导下载 App */
     private val desktopUserAgent =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     private var lastUaSwitchedUrl = ""
@@ -81,7 +93,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         val uiPrefs = getSharedPreferences("da_ui_prefs", MODE_PRIVATE)
-        isResponsiveMode = uiPrefs.getBoolean("responsive_mode", true)
+        isNativeUiMode = uiPrefs.getBoolean("native_ui_mode", true)
 
         contentAppJs = assets.open("web/content-app.js").bufferedReader().use { it.readText() }
         assetLoader = WebViewAssetLoader.Builder()
@@ -89,17 +101,36 @@ class MainActivity : AppCompatActivity() {
             .build()
 
         bindViews()
-        setupBridge()
+        setupBridge(uiPrefs)
         setupWebViews()
         setupNavigation(uiPrefs)
         setupBackHandler()
         maybeAskNotificationPermission()
 
+        // 从共享存储同步初始暗色模式
+        isDarkMode = readStoredDarkMode()
+        bridgeHost.isDarkMode = isDarkMode
+        applyShellTheme(isDarkMode)
+
         engineWebView.loadUrl(DoubanRouter.ENGINE_URL)
         optionsWebView.loadUrl(DoubanRouter.OPTIONS_URL)
 
         val sharedUrl = extractIntentUrl(intent)
-        loadDoubanUrl(sharedUrl ?: DoubanRouter.GROUP_HOME)
+        if (sharedUrl != null && DoubanRouter.isTopicUrl(sharedUrl)) {
+            loadDoubanUrl(mainWebView, DoubanRouter.GROUP_HOME)
+            openDetailPage(sharedUrl)
+        } else {
+            loadDoubanUrl(mainWebView, sharedUrl ?: DoubanRouter.GROUP_HOME)
+        }
+    }
+
+    private fun readStoredDarkMode(): Boolean {
+        return try {
+            val raw = bridgeHost.storageGet("[\"darkMode\"]")
+            org.json.JSONObject(raw).optBoolean("darkMode", false)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun desiredUaFor(url: String): String =
@@ -112,10 +143,10 @@ class MainActivity : AppCompatActivity() {
         bridgeHost.currentUserAgent = ua
     }
 
-    private fun loadDoubanUrl(url: String) {
+    private fun loadDoubanUrl(view: WebView, url: String) {
         val full = DoubanRouter.toFullDoubanUrl(url)
-        setUa(mainWebView, desiredUaFor(full))
-        mainWebView.loadUrl(full)
+        setUa(view, desiredUaFor(full))
+        view.loadUrl(full)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -123,7 +154,12 @@ class MainActivity : AppCompatActivity() {
         val sharedUrl = extractIntentUrl(intent) ?: return
         bottomNav.selectedItemId = R.id.nav_group
         showWebTab()
-        loadDoubanUrl(sharedUrl)
+        if (DoubanRouter.isTopicUrl(sharedUrl)) {
+            openDetailPage(sharedUrl)
+        } else {
+            closeDetailPage()
+            loadDoubanUrl(mainWebView, sharedUrl)
+        }
     }
 
     override fun onPause() {
@@ -133,6 +169,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         mainWebView.destroy()
+        detailWebView.destroy()
         optionsWebView.destroy()
         engineWebView.destroy()
         super.onDestroy()
@@ -153,10 +190,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindViews() {
+        rootLayout = findViewById(R.id.root_layout)
+        topBar = findViewById(R.id.top_bar)
+        divTop = findViewById(R.id.div_top)
+        divBottom = findViewById(R.id.div_bottom)
+
         mainWebView = findViewById(R.id.web_main)
+        detailWebView = findViewById(R.id.web_detail)
         optionsWebView = findViewById(R.id.web_options)
         engineWebView = WebView(this)
         swipeRefresh = findViewById(R.id.swipe_refresh)
+        swipeDetail = findViewById(R.id.swipe_detail)
         progressBar = findViewById(R.id.progress_bar)
         bottomNav = findViewById(R.id.bottom_nav)
 
@@ -168,15 +212,61 @@ class MainActivity : AppCompatActivity() {
         btnRefresh = findViewById(R.id.btn_refresh)
     }
 
-    private fun setupBridge() {
-        bridgeHost = BridgeHost(this) { hash ->
-            bottomNav.selectedItemId = R.id.nav_ai
-            showOptionsTab(hash)
-        }
-        bridgeHost.isResponsiveMode = isResponsiveMode
+    private fun setupBridge(uiPrefs: android.content.SharedPreferences) {
+        bridgeHost = BridgeHost(
+            this,
+            onOpenOptions = { hash ->
+                bottomNav.selectedItemId = R.id.nav_ai
+                showOptionsTab(hash)
+            },
+            onDarkModeChanged = { dark ->
+                isDarkMode = dark
+                uiPrefs.edit().putBoolean("dark_mode", dark).apply()
+                applyShellTheme(dark)
+                mainWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
+                detailWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
+            },
+            onNativeUiChanged = { on ->
+                isNativeUiMode = on
+                uiPrefs.edit().putBoolean("native_ui_mode", on).apply()
+                updateLayoutModeLabel()
+                mainWebView.evaluateJavascript("window.__daSetNativeUi?.($on);", null)
+                detailWebView.evaluateJavascript("window.__daSetNativeUi?.($on);", null)
+            }
+        )
+        bridgeHost.isResponsiveMode = true
+        bridgeHost.isNativeUiMode = isNativeUiMode
         bridgeHost.mainWebView = mainWebView
+        bridgeHost.detailWebView = detailWebView
         bridgeHost.optionsWebView = optionsWebView
         bridgeHost.engineWebView = engineWebView
+    }
+
+    private fun applyShellTheme(dark: Boolean) {
+        val bgSurface = if (dark) Color.parseColor("#181A1C") else Color.parseColor("#FFFFFF")
+        val bgBar = if (dark) Color.parseColor("#212427") else Color.parseColor("#F7F9F7")
+        val fgText = if (dark) Color.parseColor("#E6E8EB") else Color.parseColor("#1F2328")
+        val fgMuted = if (dark) Color.parseColor("#9AA4AF") else Color.parseColor("#6B7770")
+        val line = if (dark) Color.parseColor("#2F343A") else Color.parseColor("#DFE8DF")
+        val accent = if (dark) Color.parseColor("#4ADE80") else Color.parseColor("#008F17")
+
+        rootLayout.setBackgroundColor(bgSurface)
+        swipeDetail.setBackgroundColor(bgSurface)
+        topBar.setBackgroundColor(bgBar)
+        bottomNav.setBackgroundColor(bgBar)
+        divTop.setBackgroundColor(line)
+        divBottom.setBackgroundColor(line)
+        tvTitle.setTextColor(fgText)
+        btnBack.imageTintList = ColorStateList.valueOf(fgText)
+        btnRefresh.imageTintList = ColorStateList.valueOf(fgMuted)
+        btnSearch.imageTintList = ColorStateList.valueOf(accent)
+        btnUaMode.setTextColor(accent)
+        bottomNav.itemIconTintList = ColorStateList.valueOf(accent)
+        bottomNav.itemTextColor = ColorStateList.valueOf(fgText)
+
+        window.statusBarColor = bgBar
+        window.navigationBarColor = bgBar
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !dark
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -198,6 +288,123 @@ class MainActivity : AppCompatActivity() {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(wv, true)
         }
+    }
+
+    private fun buildDoubanWebClient(isDetailLayer: Boolean, swipe: SwipeRefreshLayout): WebViewClient {
+        return object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (!request.isForMainFrame) return false
+                val url = request.url.toString()
+                if (DoubanRouter.isBlockedAppRedirect(url)) return true
+                if (DoubanRouter.isDoubanFeedHome(url)) {
+                    if (isDetailLayer) closeDetailPage()
+                    else {
+                        setUa(view, desktopUserAgent)
+                        view.loadUrl(DoubanRouter.GROUP_HOME)
+                    }
+                    return true
+                }
+                val full = DoubanRouter.toFullDoubanUrl(url)
+                // 在底层列表页点进具体帖子时，压入上层 detailWebView，保留底层列表滚动位置！
+                if (!isDetailLayer && DoubanRouter.isTopicUrl(full)) {
+                    openDetailPage(full)
+                    return true
+                }
+                if (full != url) {
+                    setUa(view, desiredUaFor(full))
+                    view.loadUrl(full)
+                    return true
+                }
+                if (DoubanRouter.isDoubanHost(url)) {
+                    val targetUa = desiredUaFor(url)
+                    if (view.settings.userAgentString != targetUa) {
+                        setUa(view, targetUa)
+                        lastUaSwitchedUrl = url
+                        view.loadUrl(url)
+                        return true
+                    }
+                    return false
+                }
+                openExternal(url)
+                return true
+            }
+
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                if (url == "about:blank") return
+                if (DoubanRouter.isDoubanFeedHome(url)) {
+                    view.stopLoading()
+                    setUa(view, desktopUserAgent)
+                    view.loadUrl(DoubanRouter.GROUP_HOME)
+                    return
+                }
+                val full = DoubanRouter.toFullDoubanUrl(url)
+                if (full != url) {
+                    view.stopLoading()
+                    setUa(view, desiredUaFor(full))
+                    view.loadUrl(full)
+                    return
+                }
+                if (DoubanRouter.isDoubanHost(url)) {
+                    val targetUa = desiredUaFor(url)
+                    if (view.settings.userAgentString != targetUa && lastUaSwitchedUrl != url) {
+                        lastUaSwitchedUrl = url
+                        view.stopLoading()
+                        setUa(view, targetUa)
+                        view.loadUrl(url)
+                        return
+                    }
+                }
+                lastUaSwitchedUrl = ""
+                if (isActiveLayer(isDetailLayer)) {
+                    updateTopBarForUrl(url, view.title)
+                }
+            }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                super.onPageFinished(view, url)
+                swipe.isRefreshing = false
+                if (url == "about:blank") return
+                CookieManager.getInstance().flush()
+                if (isActiveLayer(isDetailLayer)) {
+                    updateTopBarForUrl(url, view.title)
+                }
+                if (DoubanRouter.isDoubanHost(url) && contentAppJs.isNotEmpty()) {
+                    val prefix = if (isDetailLayer) "window.__DA_ROLE__='detail';" else "window.__DA_ROLE__='main';"
+                    view.evaluateJavascript(prefix + contentAppJs, null)
+                }
+            }
+        }
+    }
+
+    private fun buildDoubanChromeClient(isDetailLayer: Boolean): WebChromeClient {
+        return object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView, newProgress: Int) {
+                if (!isActiveLayer(isDetailLayer)) return
+                progressBar.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+                progressBar.progress = newProgress
+            }
+
+            override fun onReceivedTitle(view: WebView, title: String?) {
+                super.onReceivedTitle(view, title)
+                if (optionsWebView.visibility != View.VISIBLE && isActiveLayer(isDetailLayer)) {
+                    updateTopBarForUrl(view.url ?: "", title)
+                }
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView,
+                filePathCallback: ValueCallback<Array<Uri>>,
+                fileChooserParams: FileChooserParams
+            ): Boolean {
+                return launchFileChooser(filePathCallback, fileChooserParams)
+            }
+        }
+    }
+
+    private fun isActiveLayer(isDetailLayer: Boolean): Boolean {
+        val detailVisible = swipeDetail.visibility == View.VISIBLE
+        return if (isDetailLayer) detailVisible else !detailVisible
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -226,123 +433,58 @@ class MainActivity : AppCompatActivity() {
                 return true
             }
         }
-        optionsWebView.webChromeClient = createFileChooserChromeClient()
+        optionsWebView.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                webView: WebView,
+                filePathCallback: ValueCallback<Array<Uri>>,
+                fileChooserParams: FileChooserParams
+            ): Boolean {
+                return launchFileChooser(filePathCallback, fileChooserParams)
+            }
+        }
 
-        // 3. Main（豆瓣完整桌面后端 + accounts 登录域自动切移动版 + 自适应排版）
+        // 3. 底层主列表 WebView
         configureBaseSettings(mainWebView)
         mobileUserAgent = mainWebView.settings.userAgentString
         setUa(mainWebView, desktopUserAgent)
         mainWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "main"), "__DA_ANDROID__")
-
-        mainWebView.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                if (!request.isForMainFrame) return false
-                val url = request.url.toString()
-                if (DoubanRouter.isBlockedAppRedirect(url)) {
-                    return true
-                }
-                if (DoubanRouter.isDoubanFeedHome(url)) {
-                    setUa(view, desktopUserAgent)
-                    view.loadUrl(DoubanRouter.GROUP_HOME)
-                    return true
-                }
-                val full = DoubanRouter.toFullDoubanUrl(url)
-                if (full != url) {
-                    setUa(view, desiredUaFor(full))
-                    view.loadUrl(full)
-                    return true
-                }
-                if (DoubanRouter.isDoubanHost(url)) {
-                    val targetUa = desiredUaFor(url)
-                    if (view.settings.userAgentString != targetUa) {
-                        setUa(view, targetUa)
-                        lastUaSwitchedUrl = url
-                        view.loadUrl(url)
-                        return true
-                    }
-                    return false
-                }
-                openExternal(url)
-                return true
-            }
-
-            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                super.onPageStarted(view, url, favicon)
-                if (DoubanRouter.isDoubanFeedHome(url)) {
-                    view.stopLoading()
-                    setUa(view, desktopUserAgent)
-                    view.loadUrl(DoubanRouter.GROUP_HOME)
-                    return
-                }
-                val full = DoubanRouter.toFullDoubanUrl(url)
-                if (full != url) {
-                    view.stopLoading()
-                    setUa(view, desiredUaFor(full))
-                    view.loadUrl(full)
-                    return
-                }
-                if (DoubanRouter.isDoubanHost(url)) {
-                    val targetUa = desiredUaFor(url)
-                    if (view.settings.userAgentString != targetUa && lastUaSwitchedUrl != url) {
-                        lastUaSwitchedUrl = url
-                        view.stopLoading()
-                        setUa(view, targetUa)
-                        view.loadUrl(url)
-                        return
-                    }
-                }
-                lastUaSwitchedUrl = ""
-                updateTopBarForUrl(url, view.title)
-            }
-
-            override fun onPageFinished(view: WebView, url: String) {
-                super.onPageFinished(view, url)
-                swipeRefresh.isRefreshing = false
-                CookieManager.getInstance().flush()
-                updateTopBarForUrl(url, view.title)
-                if (DoubanRouter.isDoubanHost(url) && contentAppJs.isNotEmpty()) {
-                    view.evaluateJavascript(contentAppJs, null)
-                }
-            }
-        }
-
-        mainWebView.webChromeClient = object : WebChromeClient() {
-            override fun onProgressChanged(view: WebView, newProgress: Int) {
-                progressBar.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
-                progressBar.progress = newProgress
-            }
-
-            override fun onReceivedTitle(view: WebView, title: String?) {
-                super.onReceivedTitle(view, title)
-                if (optionsWebView.visibility != View.VISIBLE) {
-                    updateTopBarForUrl(view.url ?: "", title)
-                }
-            }
-
-            override fun onShowFileChooser(
-                webView: WebView,
-                filePathCallback: ValueCallback<Array<Uri>>,
-                fileChooserParams: FileChooserParams
-            ): Boolean {
-                return launchFileChooser(filePathCallback, fileChooserParams)
-            }
-        }
-
+        mainWebView.webViewClient = buildDoubanWebClient(isDetailLayer = false, swipe = swipeRefresh)
+        mainWebView.webChromeClient = buildDoubanChromeClient(isDetailLayer = false)
         swipeRefresh.setOnChildScrollUpCallback { _, _ -> mainWebView.scrollY > 0 }
         swipeRefresh.setColorSchemeColors(ContextCompat.getColor(this, R.color.douban_green))
         swipeRefresh.setOnRefreshListener { mainWebView.reload() }
+
+        // 4. 上层帖子详情 WebView（无白屏返回）
+        configureBaseSettings(detailWebView)
+        setUa(detailWebView, desktopUserAgent)
+        detailWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "detail"), "__DA_ANDROID__")
+        detailWebView.webViewClient = buildDoubanWebClient(isDetailLayer = true, swipe = swipeDetail)
+        detailWebView.webChromeClient = buildDoubanChromeClient(isDetailLayer = true)
+        swipeDetail.setOnChildScrollUpCallback { _, _ -> detailWebView.scrollY > 0 }
+        swipeDetail.setColorSchemeColors(ContextCompat.getColor(this, R.color.douban_green))
+        swipeDetail.setOnRefreshListener { detailWebView.reload() }
     }
 
-    private fun createFileChooserChromeClient(): WebChromeClient {
-        return object : WebChromeClient() {
-            override fun onShowFileChooser(
-                webView: WebView,
-                filePathCallback: ValueCallback<Array<Uri>>,
-                fileChooserParams: FileChooserParams
-            ): Boolean {
-                return launchFileChooser(filePathCallback, fileChooserParams)
-            }
-        }
+    private fun openDetailPage(url: String) {
+        optionsWebView.visibility = View.GONE
+        swipeDetail.visibility = View.VISIBLE
+        swipeDetail.alpha = 0f
+        swipeDetail.translationX = resources.displayMetrics.widthPixels * 0.18f
+        swipeDetail.animate().alpha(1f).translationX(0f).setDuration(150).start()
+        btnSearch.visibility = View.VISIBLE
+        btnUaMode.visibility = View.VISIBLE
+        loadDoubanUrl(detailWebView, url)
+        updateTopBarForUrl(url, "加载中…")
+    }
+
+    private fun closeDetailPage() {
+        if (swipeDetail.visibility != View.VISIBLE) return
+        swipeDetail.visibility = View.GONE
+        progressBar.visibility = View.GONE
+        detailWebView.stopLoading()
+        detailWebView.loadUrl("about:blank")
+        detailWebView.clearHistory()
+        updateTopBarForUrl(mainWebView.url ?: "", mainWebView.title)
     }
 
     private fun launchFileChooser(
@@ -365,17 +507,14 @@ class MainActivity : AppCompatActivity() {
         updateLayoutModeLabel()
 
         btnBack.setOnClickListener {
-            if (optionsWebView.visibility == View.VISIBLE) {
-                bottomNav.selectedItemId = R.id.nav_group
-            } else if (mainWebView.canGoBack()) {
-                mainWebView.goBack()
-            }
+            handleStepBack()
         }
 
         btnBackGroup.setOnClickListener {
+            closeDetailPage()
             bottomNav.selectedItemId = R.id.nav_group
             showWebTab()
-            loadDoubanUrl(DoubanRouter.GROUP_HOME)
+            loadDoubanUrl(mainWebView, DoubanRouter.GROUP_HOME)
         }
 
         btnSearch.setOnClickListener {
@@ -383,24 +522,24 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnUaMode.setOnClickListener {
-            isResponsiveMode = !isResponsiveMode
-            uiPrefs.edit().putBoolean("responsive_mode", isResponsiveMode).apply()
-            bridgeHost.isResponsiveMode = isResponsiveMode
+            isNativeUiMode = !isNativeUiMode
+            uiPrefs.edit().putBoolean("native_ui_mode", isNativeUiMode).apply()
+            bridgeHost.isNativeUiMode = isNativeUiMode
             updateLayoutModeLabel()
-            mainWebView.evaluateJavascript("window.__daSetResponsive?.($isResponsiveMode);", null)
-            mainWebView.reload()
+            mainWebView.evaluateJavascript("window.__daSetNativeUi?.($isNativeUiMode);", null)
+            detailWebView.evaluateJavascript("window.__daSetNativeUi?.($isNativeUiMode);", null)
             Toast.makeText(
                 this,
-                if (isResponsiveMode) "已切回手机单栏自适应" else "已切到电脑原版排版（可双指缩放）",
+                if (isNativeUiMode) "已切回准原生界面" else "已切到原网页（支持完整表单/传图）",
                 Toast.LENGTH_SHORT
             ).show()
         }
 
         btnRefresh.setOnClickListener {
-            if (optionsWebView.visibility == View.VISIBLE) {
-                optionsWebView.reload()
-            } else {
-                mainWebView.reload()
+            when {
+                optionsWebView.visibility == View.VISIBLE -> optionsWebView.reload()
+                swipeDetail.visibility == View.VISIBLE -> detailWebView.reload()
+                else -> mainWebView.reload()
             }
         }
 
@@ -409,22 +548,30 @@ class MainActivity : AppCompatActivity() {
                 R.id.nav_group -> {
                     val wasOnOptions = optionsWebView.visibility == View.VISIBLE
                     showWebTab()
+                    if (wasOnOptions) {
+                        // 从 AI 设置切回来：如果刚才正在看帖子或列表，原样恢复现场
+                        return@setOnItemSelectedListener true
+                    }
+                    if (swipeDetail.visibility == View.VISIBLE) {
+                        closeDetailPage()
+                        return@setOnItemSelectedListener true
+                    }
                     val cur = mainWebView.url ?: ""
-                    if (!wasOnOptions && !cur.contains("/group")) {
-                        loadDoubanUrl(DoubanRouter.GROUP_HOME)
-                    } else if (wasOnOptions && cur.isBlank()) {
-                        loadDoubanUrl(DoubanRouter.GROUP_HOME)
+                    if (!cur.contains("/group")) {
+                        loadDoubanUrl(mainWebView, DoubanRouter.GROUP_HOME)
                     }
                     true
                 }
                 R.id.nav_doumail -> {
+                    closeDetailPage()
                     showWebTab()
-                    loadDoubanUrl(DoubanRouter.DOUMAIL_HOME)
+                    loadDoubanUrl(mainWebView, DoubanRouter.DOUMAIL_HOME)
                     true
                 }
                 R.id.nav_account -> {
+                    closeDetailPage()
                     showWebTab()
-                    loadDoubanUrl(DoubanRouter.ACCOUNT_URL)
+                    loadDoubanUrl(mainWebView, DoubanRouter.ACCOUNT_URL)
                     true
                 }
                 R.id.nav_ai -> {
@@ -441,11 +588,11 @@ class MainActivity : AppCompatActivity() {
         swipeRefresh.visibility = View.VISIBLE
         btnSearch.visibility = View.VISIBLE
         btnUaMode.visibility = View.VISIBLE
-        updateTopBarForUrl(mainWebView.url ?: "", mainWebView.title)
+        val activeView = if (swipeDetail.visibility == View.VISIBLE) detailWebView else mainWebView
+        updateTopBarForUrl(activeView.url ?: "", activeView.title)
     }
 
     private fun showOptionsTab(hash: String) {
-        swipeRefresh.visibility = View.GONE
         optionsWebView.visibility = View.VISIBLE
         btnSearch.visibility = View.GONE
         btnUaMode.visibility = View.GONE
@@ -479,8 +626,9 @@ class MainActivity : AppCompatActivity() {
                 return
             }
             dialog.dismiss()
+            closeDetailPage()
             showWebTab()
-            loadDoubanUrl(DoubanRouter.groupSearchUrl(q, searchTopics))
+            loadDoubanUrl(mainWebView, DoubanRouter.groupSearchUrl(q, searchTopics))
         }
 
         val dialog = AlertDialog.Builder(this)
@@ -509,7 +657,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateLayoutModeLabel() {
-        btnUaMode.text = getString(if (isResponsiveMode) R.string.mode_responsive else R.string.mode_desktop)
+        btnUaMode.text = getString(if (isNativeUiMode) R.string.mode_native else R.string.mode_responsive)
     }
 
     private fun updateTopBarForUrl(url: String, pageTitle: String?) {
@@ -517,7 +665,7 @@ class MainActivity : AppCompatActivity() {
         val cleanTitle = pageTitle
             ?.replace(Regex("""\s*\(豆瓣\)\s*$"""), "")
             ?.trim()
-            ?.takeIf { it.isNotBlank() && !it.startsWith("http") }
+            ?.takeIf { it.isNotBlank() && !it.startsWith("http") && it != "about:blank" }
 
         tvTitle.text = cleanTitle ?: when {
             url.contains("/doumail") -> getString(R.string.tab_doumail)
@@ -527,7 +675,8 @@ class MainActivity : AppCompatActivity() {
 
         val isTempPage = DoubanRouter.isDoubanHost(url) && !DoubanRouter.isCoreZone(url)
         btnBackGroup.visibility = if (isTempPage) View.VISIBLE else View.GONE
-        btnBack.alpha = if (mainWebView.canGoBack()) 1f else 0.35f
+        val canStepBack = if (swipeDetail.visibility == View.VISIBLE) true else mainWebView.canGoBack()
+        btnBack.alpha = if (canStepBack) 1f else 0.35f
     }
 
     private fun openExternal(url: String) {
@@ -538,17 +687,30 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun handleStepBack(): Boolean {
+        if (optionsWebView.visibility == View.VISIBLE) {
+            bottomNav.selectedItemId = R.id.nav_group
+            return true
+        }
+        if (swipeDetail.visibility == View.VISIBLE) {
+            if (detailWebView.canGoBack()) {
+                detailWebView.goBack()
+            } else {
+                closeDetailPage()
+            }
+            return true
+        }
+        if (mainWebView.canGoBack()) {
+            mainWebView.goBack()
+            return true
+        }
+        return false
+    }
+
     private fun setupBackHandler() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (optionsWebView.visibility == View.VISIBLE) {
-                    bottomNav.selectedItemId = R.id.nav_group
-                    return
-                }
-                if (mainWebView.canGoBack()) {
-                    mainWebView.goBack()
-                    return
-                }
+                if (handleStepBack()) return
                 isEnabled = false
                 onBackPressedDispatcher.onBackPressed()
             }

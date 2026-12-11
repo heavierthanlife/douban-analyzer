@@ -1,0 +1,1051 @@
+/**
+ * 准原生官方级 UI 渲染与交互引擎（1B + 2ABCDEFG + 3A）。
+ *
+ * 挂载在 Shadow DOM（#da-native-root）里，隐藏原页面外观但保留原 DOM 与隐藏表单在背后，
+ * 遇到发新帖、传多图、验证码、投票或组管时可随时一毫秒切回原网页。
+ */
+
+import { escapeHtml } from '../../shared/text.js';
+import { openLightbox } from './lightbox.js';
+import { parseGroupFromDoc, parseGroupThreadsFromDoc, type ParsedGroupPage, type ParsedGroupThread } from './group-parser.js';
+import { parseCommentsFromDoc, parseTopicFromDoc, type ParsedTopicComment, type ParsedTopicPage } from './topic-parser.js';
+
+const NATIVE_HOST_ID = 'da-native-root';
+const HIDE_ORIG_STYLE_ID = 'da-native-hide-orig';
+
+const HIDE_ORIG_CSS = `
+#db-global-nav,
+#db-nav-group,
+#wrapper,
+#footer {
+  display: none !important;
+}
+body {
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+}
+`;
+
+const NATIVE_UI_CSS = `
+:host {
+  all: initial;
+  --nu-bg: #f6f7f6;
+  --nu-card: #ffffff;
+  --nu-fg: #1f2328;
+  --nu-muted: #6b7770;
+  --nu-border: #e6ebe6;
+  --nu-accent: #00b51d;
+  --nu-accent-fg: #008f17;
+  --nu-accent-soft: rgba(0, 181, 29, 0.1);
+  --nu-quote-bg: #f3f6f3;
+  --nu-warn: #d97706;
+  display: block;
+  font: 14.5px/1.6 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--nu-fg);
+  background: var(--nu-bg);
+}
+.nu-wrap.dark {
+  --nu-bg: #141618;
+  --nu-card: #1d2023;
+  --nu-fg: #e6e8eb;
+  --nu-muted: #9aa4af;
+  --nu-border: #2c3136;
+  --nu-accent: #4ade80;
+  --nu-accent-fg: #4ade80;
+  --nu-accent-soft: rgba(74, 222, 128, 0.14);
+  --nu-quote-bg: #25292d;
+}
+.nu-wrap {
+  min-height: 100vh;
+  background: var(--nu-bg);
+  color: var(--nu-fg);
+  padding-bottom: 72px;
+  box-sizing: border-box;
+}
+.nu-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--nu-card);
+  border-bottom: 1px solid var(--nu-border);
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.nu-sticky::-webkit-scrollbar { display: none; }
+.nu-chip {
+  flex: 0 0 auto;
+  border: 1px solid var(--nu-border);
+  background: transparent;
+  color: var(--nu-muted);
+  border-radius: 16px;
+  padding: 5px 11px;
+  font: 500 12.5px/1.2 system-ui, sans-serif;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.nu-chip.on {
+  background: var(--nu-accent-soft);
+  border-color: var(--nu-accent);
+  color: var(--nu-accent-fg);
+  font-weight: 600;
+}
+.nu-chip.ai {
+  margin-left: auto;
+  background: var(--nu-accent-soft);
+  border-color: var(--nu-accent);
+  color: var(--nu-accent-fg);
+  font-weight: 650;
+}
+.nu-card {
+  background: var(--nu-card);
+  margin: 8px 0;
+  padding: 14px 12px;
+  border-top: 1px solid var(--nu-border);
+  border-bottom: 1px solid var(--nu-border);
+}
+.nu-topic-title {
+  margin: 0 0 10px;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.42;
+  word-break: break-word;
+}
+.nu-group-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--nu-accent-fg);
+  background: var(--nu-accent-soft);
+  padding: 2px 9px;
+  border-radius: 12px;
+  text-decoration: none;
+  margin-bottom: 8px;
+}
+.nu-author-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 10px;
+}
+.nu-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--nu-border);
+  flex: 0 0 auto;
+}
+.nu-avatar.sm { width: 26px; height: 26px; }
+.nu-author-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.nu-author-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.nu-op-badge {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--nu-accent-soft);
+  color: var(--nu-accent-fg);
+  font-weight: 600;
+}
+.nu-sub {
+  font-size: 11.5px;
+  color: var(--nu-muted);
+}
+.nu-floor-num {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--nu-muted);
+  font-variant-numeric: tabular-nums;
+}
+.nu-rich {
+  font-size: 15px;
+  line-height: 1.68;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.nu-rich img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  margin: 8px 0;
+  cursor: zoom-in;
+}
+.nu-rich a {
+  color: var(--nu-accent-fg);
+  text-decoration: none;
+}
+.nu-quote {
+  background: var(--nu-quote-bg);
+  border-left: 3px solid var(--nu-accent);
+  border-radius: 6px;
+  padding: 7px 10px;
+  margin: 4px 0 8px;
+  font-size: 13px;
+  color: var(--nu-muted);
+  cursor: pointer;
+}
+.nu-quote strong { color: var(--nu-fg); font-weight: 600; }
+.nu-comment {
+  background: var(--nu-card);
+  padding: 12px;
+  border-bottom: 1px solid var(--nu-border);
+  transition: background 0.35s ease;
+}
+.nu-comment.flash {
+  background: var(--nu-accent-soft);
+}
+.nu-comment-body {
+  margin: 6px 0 8px;
+  font-size: 14.5px;
+  line-height: 1.62;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.nu-comment-body img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  margin: 6px 0;
+  cursor: zoom-in;
+}
+.nu-comment-body a { color: var(--nu-accent-fg); text-decoration: none; }
+.nu-comment-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 14px;
+}
+.nu-act-btn {
+  border: none;
+  background: transparent;
+  color: var(--nu-muted);
+  font: 500 12.5px/1.2 system-ui, sans-serif;
+  padding: 4px 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.nu-act-btn.on { color: var(--nu-accent-fg); font-weight: 650; }
+.nu-load-more {
+  width: calc(100% - 24px);
+  margin: 12px;
+  height: 42px;
+  border-radius: 10px;
+  border: 1px solid var(--nu-border);
+  background: var(--nu-card);
+  color: var(--nu-fg);
+  font: 600 13.5px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+.nu-bottom-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  background: var(--nu-card);
+  border-top: 1px solid var(--nu-border);
+  padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.nu-fake-input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  border-radius: 18px;
+  border: 1px solid var(--nu-border);
+  background: var(--nu-bg);
+  color: var(--nu-muted);
+  text-align: left;
+  padding: 0 14px;
+  font: 13.5px/36px system-ui, sans-serif;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nu-bar-btn {
+  flex: 0 0 auto;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 18px;
+  border: 1px solid var(--nu-border);
+  background: transparent;
+  color: var(--nu-fg);
+  font: 500 12.5px/1 system-ui, sans-serif;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.nu-bar-btn.on {
+  border-color: var(--nu-accent);
+  color: var(--nu-accent-fg);
+  background: var(--nu-accent-soft);
+}
+.nu-reply-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483015;
+  background: rgba(0, 0, 0, 0.42);
+  display: flex;
+  align-items: flex-end;
+}
+.nu-reply-sheet {
+  width: 100%;
+  background: var(--nu-card);
+  color: var(--nu-fg);
+  border-radius: 16px 16px 0 0;
+  padding: 12px 14px calc(16px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+}
+.nu-reply-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--nu-muted);
+}
+.nu-reply-textarea {
+  width: 100%;
+  min-height: 92px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--nu-border);
+  background: var(--nu-bg);
+  color: var(--nu-fg);
+  font: 16px/1.55 system-ui, sans-serif;
+  box-sizing: border-box;
+  resize: vertical;
+}
+.nu-reply-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.nu-primary {
+  border: none;
+  border-radius: 18px;
+  background: var(--nu-accent);
+  color: #fff;
+  padding: 8px 18px;
+  font: 600 13.5px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+.nu-wrap.dark .nu-primary { color: #0e2112; }
+
+/* ── 小组列表卡片样式 ── */
+.nu-group-head {
+  background: var(--nu-card);
+  padding: 12px;
+  border-bottom: 1px solid var(--nu-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.nu-group-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.nu-group-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  object-fit: cover;
+  background: var(--nu-border);
+  flex: 0 0 auto;
+}
+.nu-group-title {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 700;
+}
+.nu-group-join {
+  flex: 0 0 auto;
+  padding: 6px 12px;
+  border-radius: 16px;
+  background: var(--nu-accent);
+  color: #fff;
+  text-decoration: none;
+  font: 600 12.5px/1 system-ui, sans-serif;
+}
+.nu-wrap.dark .nu-group-join { color: #0e2112; }
+.nu-intro-bar {
+  border: 1px dashed var(--nu-border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--nu-muted);
+  cursor: pointer;
+  background: var(--nu-bg);
+  text-align: left;
+}
+.nu-thread-card {
+  display: block;
+  background: var(--nu-card);
+  padding: 12px;
+  border-bottom: 1px solid var(--nu-border);
+  text-decoration: none;
+  color: inherit;
+}
+.nu-thread-card:active {
+  background: var(--nu-accent-soft);
+}
+.nu-thread-title {
+  font-size: 15px;
+  font-weight: 550;
+  line-height: 1.45;
+  margin-bottom: 6px;
+  word-break: break-word;
+}
+.nu-tag {
+  display: inline-block;
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  margin-right: 5px;
+  vertical-align: 1px;
+  font-weight: 600;
+}
+.nu-tag.top { background: rgba(217, 119, 6, 0.14); color: var(--nu-warn); }
+.nu-tag.elite { background: var(--nu-accent-soft); color: var(--nu-accent-fg); }
+.nu-thread-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--nu-muted);
+}
+.nu-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 68px;
+  transform: translateX(-50%);
+  background: rgba(24, 28, 32, 0.9);
+  color: #fff;
+  padding: 7px 14px;
+  border-radius: 18px;
+  font-size: 12.5px;
+  z-index: 2147483025;
+}
+`;
+
+export interface NativeUiController {
+  setEnabled: (on: boolean) => void;
+  setDark: (dark: boolean) => void;
+}
+
+let activeController: NativeUiController | null = null;
+
+function setHideOriginalPage(hide: boolean): void {
+  const existing = document.getElementById(HIDE_ORIG_STYLE_ID);
+  if (hide && !existing) {
+    const s = document.createElement('style');
+    s.id = HIDE_ORIG_STYLE_ID;
+    s.textContent = HIDE_ORIG_CSS;
+    (document.head || document.documentElement).appendChild(s);
+  } else if (!hide && existing) {
+    existing.remove();
+  }
+  const aiHost = document.getElementById('douban-ai-analyzer-host');
+  if (aiHost) aiHost.classList.toggle('da-hide-trigger', hide);
+}
+
+function showMiniToast(shadow: ShadowRoot, msg: string): void {
+  shadow.querySelector('.nu-toast')?.remove();
+  const el = document.createElement('div');
+  el.className = 'nu-toast';
+  el.textContent = msg;
+  shadow.appendChild(el);
+  window.setTimeout(() => el.remove(), 2000);
+}
+
+function isDarkPreferred(): boolean {
+  const bridge = (window as unknown as { __DA_ANDROID__?: { getDarkMode?: () => boolean } }).__DA_ANDROID__;
+  if (bridge?.getDarkMode) return bridge.getDarkMode();
+  return document.getElementById('douban-ai-analyzer-host')?.shadowRoot?.querySelector('.da-root')?.classList.contains('dark') === true;
+}
+
+function toggleDarkEverywhere(nextDark: boolean): void {
+  const bridge = (window as unknown as { __DA_ANDROID__?: { setDarkMode?: (d: boolean) => void } }).__DA_ANDROID__;
+  bridge?.setDarkMode?.(nextDark);
+  (window as unknown as { __daSyncPanelDark?: (d: boolean) => void }).__daSyncPanelDark?.(nextDark);
+  activeController?.setDark(nextDark);
+}
+
+function openAiPanel(tab: 'panel' | 'history' | 'batch' | 'lexicon' = 'panel'): void {
+  const fn = (window as unknown as { __daOpenPanel?: (t?: 'panel' | 'history' | 'batch' | 'lexicon') => void }).__daOpenPanel;
+  fn?.(tab);
+}
+
+/** 挂载准原生帖子视图 */
+function renderTopicShell(
+  shadow: ShadowRoot,
+  initial: ParsedTopicPage,
+  switchOriginal: () => void,
+): { setDark: (d: boolean) => void } {
+  const style = document.createElement('style');
+  style.textContent = NATIVE_UI_CSS;
+  shadow.appendChild(style);
+
+  const wrap = document.createElement('div');
+  wrap.className = isDarkPreferred() ? 'nu-wrap dark' : 'nu-wrap';
+  shadow.appendChild(wrap);
+
+  let post = { ...initial.post };
+  let allComments: ParsedTopicComment[] = [...initial.comments];
+  let nextPageUrl = initial.nextPageUrl;
+  let loadedPages = 1;
+  let filter: 'all' | 'op' | 'hot' = 'all';
+  let sortOrder: 'asc' | 'desc' = 'asc';
+  let replyTo: ParsedTopicComment | null = null;
+  let loadingMore = false;
+
+  const allImages = (): string[] => [
+    ...post.images,
+    ...allComments.flatMap((c) => c.images),
+  ];
+
+  const paint = (): void => {
+    let list = [...allComments];
+    if (filter === 'op') {
+      list = list.filter((c) => c.isOp);
+    } else if (filter === 'hot') {
+      list = list.filter((c) => c.likes > 0).sort((a, b) => b.likes - a.likes);
+    }
+    if (sortOrder === 'desc' && filter !== 'hot') {
+      list.reverse();
+    }
+
+    const darkIcon = wrap.classList.contains('dark') ? '☀️' : '🌙';
+    wrap.innerHTML = `
+      <div class="nu-sticky">
+        <button class="nu-chip ${filter === 'all' ? 'on' : ''}" data-act="f-all">全部 (${allComments.length})</button>
+        <button class="nu-chip ${filter === 'op' ? 'on' : ''}" data-act="f-op">只看楼主</button>
+        <button class="nu-chip ${filter === 'hot' ? 'on' : ''}" data-act="f-hot">高赞</button>
+        <button class="nu-chip" data-act="sort">${sortOrder === 'asc' ? '正序 ↑' : '倒序 ↓'}</button>
+        <button class="nu-chip" data-act="dark">${darkIcon}</button>
+        <button class="nu-chip ai" data-act="ai">🤖 AI 总结</button>
+      </div>
+
+      <article class="nu-card">
+        ${post.groupName ? `<a class="nu-group-link" href="${escapeHtml(post.groupUrl)}">${escapeHtml(post.groupName)} ›</a>` : ''}
+        <h1 class="nu-topic-title">${escapeHtml(post.title)}</h1>
+        <div class="nu-author-row">
+          ${post.authorAvatar ? `<img class="nu-avatar" src="${escapeHtml(post.authorAvatar)}" alt="" />` : '<div class="nu-avatar"></div>'}
+          <div class="nu-author-meta">
+            <span class="nu-author-name">${escapeHtml(post.authorName)} <i class="nu-op-badge">楼主</i></span>
+            <span class="nu-sub">${escapeHtml(post.createTime)}${post.ipLocation ? ` · ${escapeHtml(post.ipLocation)}` : ''}</span>
+          </div>
+        </div>
+        <div class="nu-rich" data-role="op-content">${post.contentHtml || '<p class="nu-sub">（无正文内容）</p>'}</div>
+      </article>
+
+      <div data-role="comments-box">
+        ${
+          list.length === 0
+            ? '<div class="nu-card" style="text-align:center;color:var(--nu-muted)">当前筛选下没有楼层</div>'
+            : list
+                .map(
+                  (c) => `
+          <div class="nu-comment" data-cid="${escapeHtml(c.cid)}" data-floor="${c.floor}">
+            <div class="nu-author-row" style="margin-bottom:4px">
+              ${c.authorAvatar ? `<img class="nu-avatar sm" src="${escapeHtml(c.authorAvatar)}" alt="" />` : '<div class="nu-avatar sm"></div>'}
+              <div class="nu-author-meta">
+                <span class="nu-author-name">${escapeHtml(c.authorName)}${c.isOp ? ' <i class="nu-op-badge">楼主</i>' : ''}</span>
+                <span class="nu-sub">${escapeHtml(c.createdAt)}${c.ipLocation ? ` · ${escapeHtml(c.ipLocation)}` : ''}</span>
+              </div>
+              <span class="nu-floor-num">#${c.floor}</span>
+            </div>
+            ${
+              c.quoteText
+                ? `<div class="nu-quote" data-act="jump-quote" data-qauthor="${escapeHtml(c.quoteAuthor)}" data-qtext="${escapeHtml(c.quoteText.slice(0, 24))}">
+                    ${c.quoteAuthor ? `<strong>${escapeHtml(c.quoteAuthor)}：</strong>` : ''}${escapeHtml(c.quoteText)}
+                  </div>`
+                : ''
+            }
+            <div class="nu-comment-body">${c.contentHtml}</div>
+            <div class="nu-comment-foot">
+              <button class="nu-act-btn ${c.isLiked ? 'on' : ''}" data-act="vote-comment" data-cid="${escapeHtml(c.cid)}">
+                👍 ${c.likes > 0 ? c.likes : '赞'}
+              </button>
+              <button class="nu-act-btn" data-act="reply-comment" data-cid="${escapeHtml(c.cid)}">💬 回复</button>
+            </div>
+          </div>`,
+                )
+                .join('')
+        }
+      </div>
+
+      ${
+        nextPageUrl
+          ? `<button class="nu-load-more" data-act="load-more" ${loadingMore ? 'disabled' : ''}>${
+              loadingMore ? '正在加载下一页…' : `加载下一页评论（当前第 ${initial.currentPage + loadedPages - 1}/${initial.totalPages} 页）`
+            }</button>`
+          : `<div style="text-align:center;padding:12px;font-size:12px;color:var(--nu-muted)">已加载到当前最后一页（共 ${allComments.length} 条）</div>`
+      }
+
+      <div class="nu-bottom-bar">
+        <button class="nu-fake-input" data-act="open-reply">${post.canReply ? '写点什么…' : '登录后可回帖'}</button>
+        <button class="nu-bar-btn ${post.isLiked ? 'on' : ''}" data-act="like-post">👍 ${post.likeCount || '赞'}</button>
+        <button class="nu-bar-btn ${post.isCollected ? 'on' : ''}" data-act="fav-post">${post.isCollected ? '⭐ 已藏' : '☆ 收藏'}</button>
+        <button class="nu-bar-btn" data-act="orig">原网页</button>
+      </div>
+    `;
+  };
+
+  const openReplyDrawer = (): void => {
+    shadow.querySelector('.nu-reply-backdrop')?.remove();
+    if (!post.canReply) {
+      showMiniToast(shadow, '当前未登录或本帖已禁止回复，切原网页可看详情');
+      return;
+    }
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'nu-reply-backdrop';
+    backdrop.innerHTML = `
+      <div class="nu-reply-sheet">
+        <div class="nu-reply-head">
+          <span>${replyTo ? `回复 #${replyTo.floor} ${escapeHtml(replyTo.authorName)}` : '发表评论'}</span>
+          <button class="nu-act-btn" data-r="to-orig">🖼️ 传图/验证码用原网页</button>
+        </div>
+        <textarea class="nu-reply-textarea" placeholder="${post.hasCaptcha ? '检测到可能需要验证码，建议点右上角用原网页回复' : '友善发言…'}"></textarea>
+        <div class="nu-reply-foot">
+          <button class="nu-act-btn" data-r="cancel">取消</button>
+          <button class="nu-primary" data-r="send">发送</button>
+        </div>
+      </div>
+    `;
+
+    const textarea = backdrop.querySelector<HTMLTextAreaElement>('.nu-reply-textarea')!;
+    const sendBtn = backdrop.querySelector<HTMLButtonElement>('[data-r="send"]')!;
+
+    backdrop.addEventListener('click', (ev) => {
+      if (ev.target === backdrop) {
+        backdrop.remove();
+        return;
+      }
+      const act = (ev.target as HTMLElement).closest<HTMLElement>('[data-r]')?.dataset['r'];
+      if (act === 'cancel') backdrop.remove();
+      else if (act === 'to-orig') {
+        backdrop.remove();
+        switchOriginal();
+      } else if (act === 'send') {
+        const text = textarea.value.trim();
+        if (!text) return;
+        sendBtn.disabled = true;
+        sendBtn.textContent = '发送中…';
+        void submitReplyViaForm(text, replyTo?.cid ?? '').then((res) => {
+          if (res.ok) {
+            backdrop.remove();
+            replyTo = null;
+            showMiniToast(shadow, '已发送，正在刷新评论');
+            window.location.reload();
+          } else {
+            sendBtn.disabled = false;
+            sendBtn.textContent = '发送';
+            showMiniToast(shadow, res.reason);
+          }
+        });
+      }
+    });
+
+    shadow.appendChild(backdrop);
+    textarea.focus();
+  };
+
+  async function submitReplyViaForm(commentText: string, refCid: string): Promise<{ ok: boolean; reason: string }> {
+    if (!post.ck) return { ok: false, reason: '未拿到登录令牌，请切「原网页」回复' };
+    try {
+      const formData = new URLSearchParams();
+      formData.set('ck', post.ck);
+      formData.set('rv_comment', commentText);
+      formData.set('start', '0');
+      formData.set('submit_btn', '发送');
+      if (refCid && !refCid.startsWith('f-')) {
+        formData.set('ref_cid', refCid);
+      }
+      const resp = await fetch(post.replyAction, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: formData.toString(),
+      });
+      const html = await resp.text();
+      if (/captcha|验证码|请输入下图中的字符/i.test(html)) {
+        return { ok: false, reason: '需要输入验证码，请点上方「用原网页」提交' };
+      }
+      if (!resp.ok) return { ok: false, reason: `发送失败（${resp.status}），可切原网页重试` };
+      return { ok: true, reason: '' };
+    } catch (err) {
+      return { ok: false, reason: `发送失败：${err instanceof Error ? err.message : String(err)}` };
+    }
+  }
+
+  wrap.addEventListener('click', (ev) => {
+    const target = ev.target as HTMLElement;
+    const img = target.closest<HTMLImageElement>('img[data-da-img]');
+    if (img) {
+      ev.preventDefault();
+      const url = img.getAttribute('data-da-img') || img.src;
+      const imgs = allImages();
+      const idx = Math.max(0, imgs.indexOf(url));
+      openLightbox(imgs, idx);
+      return;
+    }
+
+    const actEl = target.closest<HTMLElement>('[data-act]');
+    if (!actEl) return;
+    const act = actEl.dataset['act'];
+
+    switch (act) {
+      case 'f-all':
+        filter = 'all';
+        paint();
+        break;
+      case 'f-op':
+        filter = 'op';
+        paint();
+        break;
+      case 'f-hot':
+        filter = 'hot';
+        paint();
+        break;
+      case 'sort':
+        sortOrder = sortOrder === 'asc' ? 'desc' : 'asc';
+        paint();
+        break;
+      case 'dark':
+        toggleDarkEverywhere(!wrap.classList.contains('dark'));
+        break;
+      case 'ai':
+        openAiPanel('panel');
+        break;
+      case 'orig':
+        switchOriginal();
+        break;
+      case 'open-reply':
+        replyTo = null;
+        openReplyDrawer();
+        break;
+      case 'reply-comment': {
+        const cid = actEl.dataset['cid'] ?? '';
+        replyTo = allComments.find((c) => c.cid === cid) ?? null;
+        openReplyDrawer();
+        break;
+      }
+      case 'vote-comment': {
+        const cid = actEl.dataset['cid'] ?? '';
+        const item = allComments.find((c) => c.cid === cid);
+        if (!item) break;
+        const origBtn = document.querySelector<HTMLElement>(
+          `#comments .comment-item[data-cid="${cid}"] .comment-vote, #comments [data-cid="${cid}"].comment-vote`,
+        );
+        if (origBtn) {
+          origBtn.click();
+          item.isLiked = !item.isLiked;
+          item.likes += item.isLiked ? 1 : -1;
+          paint();
+        } else {
+          showMiniToast(shadow, '未登录或当前不可赞，切原网页可操作');
+        }
+        break;
+      }
+      case 'like-post': {
+        const origLike = document.querySelector<HTMLElement>('.action-react .react-btn, .topic-opt .lnk-like');
+        if (origLike) {
+          origLike.click();
+          post.isLiked = !post.isLiked;
+          post.likeCount += post.isLiked ? 1 : -1;
+          paint();
+        } else {
+          showMiniToast(shadow, '未找到点赞按钮，切原网页可操作');
+        }
+        break;
+      }
+      case 'fav-post': {
+        const origFav = document.querySelector<HTMLElement>('.fav-add, .action-collect .collect-btn');
+        if (origFav) {
+          origFav.click();
+          post.isCollected = !post.isCollected;
+          paint();
+        } else {
+          showMiniToast(shadow, '未找到收藏按钮，切原网页可操作');
+        }
+        break;
+      }
+      case 'jump-quote': {
+        const qtext = actEl.dataset['qtext'] ?? '';
+        if (!qtext) break;
+        const hit = allComments.find((c) => c.contentHtml.includes(qtext.slice(0, 12)));
+        if (hit) {
+          const el = wrap.querySelector<HTMLElement>(`.nu-comment[data-cid="${hit.cid}"]`);
+          el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el?.classList.add('flash');
+          window.setTimeout(() => el?.classList.remove('flash'), 1500);
+        } else {
+          showMiniToast(shadow, '被引用的楼层不在当前已加载页中');
+        }
+        break;
+      }
+      case 'load-more': {
+        if (!nextPageUrl || loadingMore) break;
+        loadingMore = true;
+        paint();
+        const targetUrl = nextPageUrl;
+        void fetch(targetUrl, { credentials: 'include' })
+          .then((r) => r.text())
+          .then((html) => {
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const u = new URL(targetUrl);
+            const start = Math.max(0, Number.parseInt(u.searchParams.get('start') ?? '0', 10) || 0);
+            const more = parseCommentsFromDoc(doc, start, post.authorId, post.authorName, targetUrl);
+            const seen = new Set(allComments.map((c) => c.cid));
+            for (const m of more) {
+              if (!seen.has(m.cid)) allComments.push(m);
+            }
+            const nextHref = doc.querySelector<HTMLAnchorElement>('.paginator .next a[href]')?.getAttribute('href');
+            nextPageUrl = nextHref ? new URL(nextHref, targetUrl).toString() : null;
+            loadedPages += 1;
+          })
+          .catch(() => showMiniToast(shadow, '加载下一页失败'))
+          .finally(() => {
+            loadingMore = false;
+            paint();
+          });
+        break;
+      }
+    }
+  });
+
+  paint();
+  return {
+    setDark: (dark: boolean) => {
+      wrap.classList.toggle('dark', dark);
+      paint();
+    },
+  };
+}
+
+/** 挂载准原生小组列表视图 */
+function renderGroupShell(
+  shadow: ShadowRoot,
+  initial: ParsedGroupPage,
+  switchOriginal: () => void,
+): { setDark: (d: boolean) => void } {
+  const style = document.createElement('style');
+  style.textContent = NATIVE_UI_CSS;
+  shadow.appendChild(style);
+
+  const wrap = document.createElement('div');
+  wrap.className = isDarkPreferred() ? 'nu-wrap dark' : 'nu-wrap';
+  shadow.appendChild(wrap);
+
+  const threads: ParsedGroupThread[] = [...initial.threads];
+  let nextPageUrl = initial.nextPageUrl;
+  let loadingMore = false;
+  let introOpen = false;
+
+  const paint = (): void => {
+    const h = initial.header;
+    const darkIcon = wrap.classList.contains('dark') ? '☀️' : '🌙';
+    wrap.innerHTML = `
+      <div class="nu-group-head">
+        <div class="nu-group-top">
+          ${h.icon ? `<img class="nu-group-icon" src="${escapeHtml(h.icon)}" alt="" />` : ''}
+          <div style="flex:1;min-width:0">
+            <h1 class="nu-group-title">${escapeHtml(h.groupName)}</h1>
+            ${h.memberText ? `<div class="nu-sub">${escapeHtml(h.memberText)}</div>` : ''}
+          </div>
+          ${h.joinUrl ? `<a class="nu-group-join" href="${escapeHtml(h.joinUrl)}">${escapeHtml(h.joinText || '加入小组')}</a>` : ''}
+        </div>
+        ${
+          h.introText
+            ? `<button class="nu-intro-bar" data-gact="toggle-intro">${
+                introOpen ? `▼ ${escapeHtml(h.introText)}` : '▶ 小组简介 / 组规（已收起，点击查看）'
+              }</button>`
+            : ''
+        }
+      </div>
+
+      <div class="nu-sticky">
+        ${h.tabs
+          .map(
+            (t) =>
+              `<a class="nu-chip ${t.active ? 'on' : ''}" href="${escapeHtml(t.url)}" style="text-decoration:none">${escapeHtml(t.label)}</a>`,
+          )
+          .join('')}
+        ${h.newTopicUrl ? `<a class="nu-chip" href="${escapeHtml(h.newTopicUrl)}" style="text-decoration:none">✏️ 发帖</a>` : ''}
+        ${initial.isSpecificGroup ? '<button class="nu-chip" data-gact="lexicon">📖 词典</button>' : ''}
+        ${initial.isSpecificGroup ? '<button class="nu-chip ai" data-gact="batch">🎵 批量分析</button>' : ''}
+        <button class="nu-chip" data-gact="dark">${darkIcon}</button>
+        <button class="nu-chip" data-gact="orig">原网页</button>
+      </div>
+
+      <div>
+        ${threads
+          .map(
+            (t) => `
+          <a class="nu-thread-card" href="${escapeHtml(t.url)}">
+            <div class="nu-thread-title">
+              ${t.isTop ? '<span class="nu-tag top">置顶</span>' : ''}
+              ${t.isElite ? '<span class="nu-tag elite">精</span>' : ''}
+              ${escapeHtml(t.title)}
+            </div>
+            <div class="nu-thread-meta">
+              <span>${escapeHtml(t.authorName || '组员')}${t.lastReply ? ` · ${escapeHtml(t.lastReply)}` : ''}</span>
+              <span>${t.replies > 0 ? `${t.replies} 回复` : '0 回复'}</span>
+            </div>
+          </a>`,
+          )
+          .join('')}
+      </div>
+
+      ${
+        nextPageUrl
+          ? `<button class="nu-load-more" data-gact="load-more" ${loadingMore ? 'disabled' : ''}>${
+              loadingMore ? '正在加载更多帖子…' : '加载更多帖子'
+            }</button>`
+          : ''
+      }
+    `;
+  };
+
+  wrap.addEventListener('click', (ev) => {
+    const actEl = (ev.target as HTMLElement).closest<HTMLElement>('[data-gact]');
+    if (!actEl) return;
+    const act = actEl.dataset['gact'];
+    if (act === 'toggle-intro') {
+      introOpen = !introOpen;
+      paint();
+    } else if (act === 'dark') {
+      toggleDarkEverywhere(!wrap.classList.contains('dark'));
+    } else if (act === 'batch') {
+      openAiPanel('batch');
+    } else if (act === 'lexicon') {
+      openAiPanel('lexicon');
+    } else if (act === 'orig') {
+      switchOriginal();
+    } else if (act === 'load-more' && nextPageUrl && !loadingMore) {
+      loadingMore = true;
+      paint();
+      const targetUrl = nextPageUrl;
+      void fetch(targetUrl, { credentials: 'include' })
+        .then((r) => r.text())
+        .then((html) => {
+          const doc = new DOMParser().parseFromString(html, 'text/html');
+          const more = parseGroupThreadsFromDoc(doc, targetUrl);
+          const seen = new Set(threads.map((t) => t.topicId));
+          for (const t of more) if (!seen.has(t.topicId)) threads.push(t);
+          const nextHref = doc.querySelector<HTMLAnchorElement>('.paginator .next a[href]')?.getAttribute('href');
+          nextPageUrl = nextHref ? new URL(nextHref, targetUrl).toString() : null;
+        })
+        .catch(() => showMiniToast(shadow, '加载失败'))
+        .finally(() => {
+          loadingMore = false;
+          paint();
+        });
+    }
+  });
+
+  paint();
+  return {
+    setDark: (dark: boolean) => {
+      wrap.classList.toggle('dark', dark);
+      paint();
+    },
+  };
+}
+
+export function installNativeViews(): NativeUiController {
+  let enabled = (() => {
+    const bridge = (window as unknown as { __DA_ANDROID__?: { getNativeUiMode?: () => boolean } }).__DA_ANDROID__;
+    return bridge?.getNativeUiMode ? bridge.getNativeUiMode() : true;
+  })();
+
+  let viewShell: { setDark: (d: boolean) => void } | null = null;
+
+  const unmount = (): void => {
+    document.getElementById(NATIVE_HOST_ID)?.remove();
+    setHideOriginalPage(false);
+    viewShell = null;
+  };
+
+  const mountIfMatch = (): void => {
+    if (!enabled) {
+      unmount();
+      return;
+    }
+    if (document.getElementById(NATIVE_HOST_ID)) return;
+
+    const href = window.location.href;
+    const topicData = /\/group\/topic\/\d+/.test(href) ? parseTopicFromDoc(document, href) : null;
+    const groupData = !topicData && /\/group(?:\/|$)/i.test(href) ? parseGroupFromDoc(document, href) : null;
+
+    if (!topicData && !groupData) {
+      unmount();
+      return;
+    }
+
+    const host = document.createElement('div');
+    host.id = NATIVE_HOST_ID;
+    const shadow = host.attachShadow({ mode: 'open' });
+
+    const switchOriginal = (): void => {
+      enabled = false;
+      unmount();
+      const bridge = (window as unknown as { __DA_ANDROID__?: { setNativeUiMode?: (on: boolean) => void } }).__DA_ANDROID__;
+      bridge?.setNativeUiMode?.(false);
+    };
+
+    viewShell = topicData
+      ? renderTopicShell(shadow, topicData, switchOriginal)
+      : renderGroupShell(shadow, groupData!, switchOriginal);
+
+    setHideOriginalPage(true);
+    document.body.prepend(host);
+  };
+
+  mountIfMatch();
+
+  const ctrl: NativeUiController = {
+    setEnabled: (on: boolean) => {
+      enabled = on;
+      if (on) mountIfMatch();
+      else unmount();
+    },
+    setDark: (dark: boolean) => {
+      viewShell?.setDark(dark);
+    },
+  };
+  activeController = ctrl;
+  (window as unknown as { __daSetNativeUi?: (on: boolean) => void }).__daSetNativeUi = ctrl.setEnabled;
+  (window as unknown as { __daSetNativeDark?: (d: boolean) => void }).__daSetNativeDark = ctrl.setDark;
+
+  return ctrl;
+}
