@@ -106,4 +106,39 @@ describe('streamChat 请求', () => {
     expect(targetUrl).toBe('https://api.subq.ai/v1/responses');
     expect(out).toEqual(['回', '复']);
   });
+
+  it('Responses SSE 若没吐 delta 只在 response.completed 给整段结果，也能正确提取且不重复', async () => {
+    const p1 = createSseDeltaParser();
+    expect(
+      p1.push(
+        'data: {"type":"response.output_text.delta","delta":"A"}\n\n' +
+          'data: {"type":"response.completed","response":{"output_text":"A"}}\n\n',
+      ),
+    ).toEqual(['A']);
+
+    const p2 = createSseDeltaParser();
+    expect(
+      p2.push(
+        'data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"整段"}]}]}}\n\n',
+      ),
+    ).toEqual(['整段']);
+  });
+
+  it('streamChat 遇到中转站忽略 stream:true 返回普通 JSON 时，回退提取正文', async () => {
+    const fake = (async () =>
+      new Response(
+        JSON.stringify({
+          status: 'completed',
+          output: [{ type: 'message', content: [{ type: 'output_text', text: '非流式JSON' }] }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )) as never;
+    const respReq = {
+      ...request,
+      preset: { ...request.preset, baseUrl: 'https://api.subq.ai/v1/responses' },
+    };
+    const out: string[] = [];
+    for await (const d of streamChat(respReq, fake, { timeoutMs: 5000 })) out.push(d);
+    expect(out).toEqual(['非流式JSON']);
+  });
 });

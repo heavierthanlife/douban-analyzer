@@ -426,4 +426,156 @@ describe('OpenAI Responses API（/v1/responses 后缀）', () => {
     expect(calls).toBe(2);
     expect(res.text).toBe('pong');
   });
+
+  it('extractText 兼容 response.completed 包装体、output_text 项与 text.value 对象', () => {
+    expect(
+      extractText({
+        type: 'response.completed',
+        response: {
+          status: 'completed',
+          output: [{ type: 'message', content: [{ type: 'output_text', text: { value: '包装体' } }] }],
+        },
+      }),
+    ).toBe('包装体');
+    expect(
+      extractText({
+        status: 'completed',
+        output: [{ type: 'output_text', text: '扁平项' }],
+      }),
+    ).toBe('扁平项');
+  });
+
+  it('推理模型在 max_output_tokens 太小时耗尽思考额度导致空正文时，会自动放大额度重试成功', async () => {
+    const budgets: number[] = [];
+    const res = await sendChat(
+      {
+        preset: respPreset,
+        apiKey: 'sk-test',
+        model: 'gpt-5',
+        temperature: 0.2,
+        maxTokens: 16,
+        messages: [{ role: 'user', content: 'ping' }],
+      },
+      (async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        budgets.push(Number(body['max_output_tokens']));
+        if (budgets.length === 1) {
+          return new Response(
+            JSON.stringify({
+              status: 'incomplete',
+              incomplete_details: { reason: 'max_output_tokens' },
+              output: [{ type: 'reasoning', summary: [] }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            status: 'completed',
+            output: [{ type: 'message', content: [{ type: 'output_text', text: 'pong' }] }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }) as never,
+    );
+    expect(budgets[0]).toBe(16);
+    expect(budgets[1]).toBeGreaterThanOrEqual(2048);
+    expect(res.text).toBe('pong');
+  });
+
+  it('即使放大额度后仍因 max_output_tokens 耗尽没有正文，给出明确原因而不是泛泛报空内容', async () => {
+    await expect(
+      sendChat(
+        {
+          preset: respPreset,
+          apiKey: 'sk-test',
+          model: 'gpt-5',
+          temperature: 0.2,
+          maxTokens: 4096,
+          messages: [{ role: 'user', content: 'ping' }],
+        },
+        (async () =>
+          new Response(
+            JSON.stringify({
+              status: 'incomplete',
+              incomplete_details: { reason: 'max_output_tokens' },
+              output: [{ type: 'reasoning', summary: [] }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )) as never,
+      ),
+    ).rejects.toThrow(/max_output_tokens|思考阶段/);
+  });
+
+  it('部分 /responses 中转站 stream:false 返回空 output:[] 或要求 stream:true 时，自动切 stream:true 取回 SSE 正文', async () => {
+    const streamFlags: unknown[] = [];
+    const res = await sendChat(
+      {
+        preset: respPreset,
+        apiKey: 'sk-test',
+        model: 'gpt-5-codex',
+        temperature: 0.2,
+        maxTokens: 256,
+        messages: [{ role: 'user', content: 'ping' }],
+      },
+      (async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        streamFlags.push(body['stream']);
+        if (body['stream'] === false) {
+          return new Response(JSON.stringify({ id: 'r1', status: 'completed', output: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(
+          'data: {"type":"response.output_text.delta","delta":"OK"}\n\ndata: {"type":"response.completed"}\n\n',
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }) as never,
+    );
+    expect(streamFlags).toEqual([false, true]);
+    expect(res.text).toBe('OK');
+
+    // 另一种中转站：stream:false 直接返回 400 "Stream must be set to true"
+    const res2 = await sendChat(
+      {
+        preset: respPreset,
+        apiKey: 'sk-test',
+        model: 'gpt-5-codex',
+        temperature: 0.2,
+        maxTokens: 256,
+        messages: [{ role: 'user', content: 'ping' }],
+      },
+      (async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        if (body['stream'] === false) {
+          return new Response('{"detail":"Stream must be set to true"}', { status: 400 });
+        }
+        return new Response(
+          'data: {"type":"response.completed","response":{"status":"completed","output_text":"STREAM_OK"}}\n\n',
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }) as never,
+    );
+    expect(res2.text).toBe('STREAM_OK');
+  });
+
+  it('/responses 忽略 stream:false 直接吐 SSE 时，也能正常解析', async () => {
+    const res = await sendChat(
+      {
+        preset: respPreset,
+        apiKey: 'sk-test',
+        model: 'gpt-5',
+        temperature: 0.2,
+        maxTokens: 256,
+        messages: [{ role: 'user', content: 'ping' }],
+      },
+      (async () =>
+        new Response(
+          'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"你好"}\n\nevent: response.completed\ndata: {"type":"response.completed"}\n\n',
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        )) as never,
+    );
+    expect(res.text).toBe('你好');
+  });
 });

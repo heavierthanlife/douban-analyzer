@@ -153,14 +153,17 @@ describe('真实 HTTP 往返', () => {
     mode = 'ok';
   });
 
-  it('显式 /responses 端点即使 /models 200，也会进一步实测 /responses 通道本身', async () => {
+  it('显式 /responses 端点即使 /models 200，也会进一步实测 /responses 通道本身，且给足 max_output_tokens 防推理模型空正文', async () => {
     const seenUrls: string[] = [];
-    const customFetch = (async (url: string) => {
+    let seenMaxOutputTokens = 0;
+    const customFetch = (async (url: string, init?: RequestInit) => {
       seenUrls.push(url);
       if (url.endsWith('/models')) {
         return new Response(JSON.stringify({ data: [{ id: 'gpt-5' }] }), { status: 200 });
       }
       if (url.endsWith('/responses')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        seenMaxOutputTokens = Number(body['max_output_tokens'] ?? 0);
         return new Response(JSON.stringify({ status: 'completed', output_text: 'pong' }), { status: 200 });
       }
       return new Response('not found', { status: 404 });
@@ -174,6 +177,7 @@ describe('真实 HTTP 往返', () => {
     });
     expect(result.ok).toBe(true);
     expect(result.via).toBe('chat');
+    expect(seenMaxOutputTokens).toBeGreaterThanOrEqual(1024);
     expect(seenUrls).toEqual(['https://api.subq.ai/v1/models', 'https://api.subq.ai/v1/responses']);
   });
 

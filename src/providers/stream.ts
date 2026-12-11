@@ -1,13 +1,12 @@
 import type { LlmRequest } from '../shared/types.js';
-import { buildChatRequest, describeHttpError, type FetchLike } from './adapters/openai.js';
+import { buildChatRequest, describeHttpError, extractText, type FetchLike } from './adapters/openai.js';
+import { createBaseSseDeltaParser, type SseDeltaParser } from './sse.js';
 
 /**
  * 流式（SSE）支持。
  *
- * 只做一件事：把 OpenAI 兼容的 /chat/completions?stream=true 的 SSE 流
- * 变成一个个文本 delta。解析器和网络分开，是为了能在单测里喂任意分块。
- *
- * 非流式路径（sendChat）完全不动：分析管线仍然走它，行为可预测。
+ * 把 OpenAI 兼容的 /chat/completions 与 /responses 的 SSE 流变成一个个文本 delta。
+ * 解析器和网络分开，是为了能在单测里喂任意分块。
  */
 
 export interface StreamOptions {
@@ -15,80 +14,8 @@ export interface StreamOptions {
 }
 
 /** 纯解析器：把 SSE 文本块切成 delta 文本。 */
-export function createSseDeltaParser(): {
-  push(chunk: string): string[];
-  flush(): string[];
-} {
-  let buffer = '';
-  let done = false;
-
-  function parseEvent(event: string): string | null {
-    const dataLines = event.split('\n').filter((line) => line.startsWith('data:'));
-    if (dataLines.length === 0) return null;
-    const data = dataLines
-      .map((line) => line.slice(5).trimStart())
-      .join('\n')
-      .trim();
-    if (!data) return null;
-    if (data === '[DONE]') {
-      done = true;
-      return null;
-    }
-    try {
-      const json = JSON.parse(data) as {
-        type?: unknown;
-        delta?: unknown;
-        choices?: { delta?: { content?: unknown }; text?: unknown }[];
-      };
-      // OpenAI Responses API 流式事件：response.output_text.delta / response.completed
-      if (json.type === 'response.completed' || json.type === 'response.done') {
-        done = true;
-        return null;
-      }
-      if (json.type === 'response.output_text.delta') {
-        return typeof json.delta === 'string' ? json.delta : null;
-      }
-      const choice = json.choices?.[0];
-      const delta = choice?.delta?.content ?? choice?.text;
-      return typeof delta === 'string' ? delta : null;
-    } catch {
-      // 供应商偶尔会夹非 JSON 的心跳/注释行，跳过即可
-      return null;
-    }
-  }
-
-  function drain(final: boolean): string[] {
-    const out: string[] = [];
-    let idx: number;
-    while ((idx = buffer.indexOf('\n\n')) >= 0) {
-      const event = buffer.slice(0, idx);
-      buffer = buffer.slice(idx + 2);
-      const delta = parseEvent(event);
-      if (delta) out.push(delta);
-      if (done) {
-        buffer = '';
-        return out;
-      }
-    }
-    if (final && buffer.trim()) {
-      const delta = parseEvent(buffer);
-      if (delta) out.push(delta);
-      buffer = '';
-    }
-    return out;
-  }
-
-  return {
-    push(chunk: string): string[] {
-      if (done) return [];
-      // \r 在 SSE 里没有语义，直接去掉，兼容 CRLF
-      buffer += chunk.replace(/\r/g, '');
-      return drain(false);
-    },
-    flush(): string[] {
-      return done ? [] : drain(true);
-    },
-  };
+export function createSseDeltaParser(): SseDeltaParser {
+  return createBaseSseDeltaParser(extractText);
 }
 
 function composeSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal {
@@ -141,10 +68,30 @@ export async function* streamChat(
       const text = await resp.text().catch(() => '');
       throw new Error(describeHttpError(resp.status, text));
     }
+    let yielded = 0;
+    let rawFallback = '';
+    const MAX_RAW_FALLBACK = 2_000_000;
+    const emit = function* (deltas: string[]): Generator<string, void, void> {
+      for (const delta of deltas) {
+        if (!delta) continue;
+        yielded += 1;
+        rawFallback = '';
+        yield delta;
+      }
+    };
+
     if (!resp.body) {
       const text = await resp.text();
-      for (const delta of parser.push(text)) yield delta;
-      for (const delta of parser.flush()) yield delta;
+      yield* emit(parser.push(text));
+      yield* emit(parser.flush());
+      if (yielded === 0 && text.trim()) {
+        try {
+          const parsed = extractText(JSON.parse(text));
+          if (parsed) yield parsed;
+        } catch {
+          /* 非 JSON，忽略 */
+        }
+      }
       return;
     }
     const reader = resp.body.getReader();
@@ -153,9 +100,28 @@ export async function* streamChat(
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
-        for (const delta of parser.push(decoder.decode(value, { stream: true }))) yield delta;
+        const chunk = decoder.decode(value, { stream: true });
+        if (yielded === 0 && rawFallback.length < MAX_RAW_FALLBACK) {
+          rawFallback += chunk;
+        }
+        yield* emit(parser.push(chunk));
       }
-      for (const delta of parser.flush()) yield delta;
+      const tail = decoder.decode();
+      if (tail) {
+        if (yielded === 0 && rawFallback.length < MAX_RAW_FALLBACK) {
+          rawFallback += tail;
+        }
+        yield* emit(parser.push(tail));
+      }
+      yield* emit(parser.flush());
+      if (yielded === 0 && rawFallback.trim()) {
+        try {
+          const parsed = extractText(JSON.parse(rawFallback));
+          if (parsed) yield parsed;
+        } catch {
+          /* 非 JSON，忽略 */
+        }
+      }
     } finally {
       try {
         reader.releaseLock();

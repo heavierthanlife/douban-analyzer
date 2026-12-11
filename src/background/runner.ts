@@ -158,7 +158,11 @@ export function makeChatFn(
           text += delta;
           onDelta(delta);
         }
-        return { text, latencyMs: 0 };
+        if (text.trim()) return { text, latencyMs: 0 };
+        // 流结束但一个有效字节都没收到（例如中转站流式空包）：退回普通请求兜底
+        return sendChat({ ...request, stream: false } as never, fetchImpl, {
+          timeoutMs: llmTimeoutMs,
+        });
       } catch (err) {
         // 已经吐出部分文本时不再回退（重跑会重复计费且可能拿到不同结果）
         if (text.length > 0) throw err;
