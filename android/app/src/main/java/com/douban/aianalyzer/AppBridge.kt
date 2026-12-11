@@ -385,7 +385,7 @@ class JsBridgeEndpoint(
     fun setKeepAlive(active: Boolean, text: String) = host.setKeepAlive(active, text)
 
     @JavascriptInterface
-    fun getAppVersion(): String = "3.8.0"
+    fun getAppVersion(): String = "0.1-beta"
 
     @JavascriptInterface
     fun getResponsiveMode(): Boolean = host.isResponsiveMode
