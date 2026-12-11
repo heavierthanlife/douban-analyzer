@@ -28,6 +28,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 
 /**
@@ -51,7 +52,9 @@ class BridgeHost(
 
     private val activeCalls = ConcurrentHashMap<String, Call>()
     private val portSource = ConcurrentHashMap<String, String>()
+    private val pendingToEngine = ConcurrentLinkedQueue<String>()
 
+    @Volatile var engineReady: Boolean = false
     @Volatile var mainWebView: WebView? = null
     @Volatile var detailWebView: WebView? = null
     @Volatile var optionsWebView: WebView? = null
@@ -132,9 +135,25 @@ class BridgeHost(
         }
     }
 
+    private fun dispatchToEngine(jsCall: String) {
+        if (engineReady && engineWebView != null) {
+            evalJs(engineWebView, jsCall)
+        } else {
+            pendingToEngine.add(jsCall)
+        }
+    }
+
+    fun markEngineReady() {
+        engineReady = true
+        while (true) {
+            val call = pendingToEngine.poll() ?: break
+            evalJs(engineWebView, call)
+        }
+    }
+
     fun sendToEngine(envelopeJson: String) {
         val q = JSONObject.quote(envelopeJson)
-        evalJs(engineWebView, "window.__daAppCallbacks?.onMessage?.($q);")
+        dispatchToEngine("window.__daAppCallbacks?.onMessage?.($q);")
     }
 
     fun sendToClient(tabId: String, envelopeJson: String) {
@@ -146,21 +165,28 @@ class BridgeHost(
         portSource[portId] = source
         val qId = JSONObject.quote(portId)
         val qName = JSONObject.quote(name)
-        evalJs(engineWebView, "window.__daAppCallbacks?.onPortOpen?.($qId, $qName);")
+        dispatchToEngine("window.__daAppCallbacks?.onPortOpen?.($qId, $qName);")
     }
 
     fun portPost(portId: String, from: String, msgJson: String) {
-        val targetRole = if (from == "engine") portSource[portId] ?: "main" else "engine"
         val qId = JSONObject.quote(portId)
         val qMsg = JSONObject.quote(msgJson)
-        evalJs(webViewFor(targetRole), "window.__daAppCallbacks?.onPortMessage?.($qId, $qMsg);")
+        if (from == "engine") {
+            val targetRole = portSource[portId] ?: "main"
+            evalJs(webViewFor(targetRole), "window.__daAppCallbacks?.onPortMessage?.($qId, $qMsg);")
+        } else {
+            dispatchToEngine("window.__daAppCallbacks?.onPortMessage?.($qId, $qMsg);")
+        }
     }
 
     fun portClose(portId: String, from: String) {
         val source = portSource.remove(portId) ?: "main"
-        val targetRole = if (from == "engine") source else "engine"
         val qId = JSONObject.quote(portId)
-        evalJs(webViewFor(targetRole), "window.__daAppCallbacks?.onPortDisconnect?.($qId);")
+        if (from == "engine") {
+            evalJs(webViewFor(source), "window.__daAppCallbacks?.onPortDisconnect?.($qId);")
+        } else {
+            dispatchToEngine("window.__daAppCallbacks?.onPortDisconnect?.($qId);")
+        }
     }
 
     fun httpStart(
@@ -417,4 +443,7 @@ class JsBridgeEndpoint(
 
     @JavascriptInterface
     fun setDarkMode(dark: Boolean) = host.applyDarkModeFromJs(dark)
+
+    @JavascriptInterface
+    fun markEngineReady() = host.markEngineReady()
 }

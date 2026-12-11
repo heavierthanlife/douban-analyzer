@@ -1831,9 +1831,39 @@ async function renderStatus(): Promise<void> {
 
 // ───────────────────────── 启动 ─────────────────────────
 
+async function loadInitialConfig(): Promise<ConfigV2> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    try {
+      const res = await Promise.race([
+        send<{ config: ConfigV2 }>({ type: 'config:get' }),
+        new Promise<never>((_, rej) => window.setTimeout(() => rej(new Error('后台尚未响应')), 2500)),
+      ]);
+      if (res?.config) return res.config;
+    } catch (err) {
+      lastErr = err;
+      await new Promise((r) => window.setTimeout(r, 250));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('读取设置超时');
+}
+
 async function init(): Promise<void> {
-  const res = await send<{ config: ConfigV2 }>({ type: 'config:get' });
-  state.config = res.config;
+  // 先把左边 49 家供应商列表画出来，避免后台冷启动期间一整块白屏
+  renderProviderList();
+  try {
+    state.config = await loadInitialConfig();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const saved = $('saved-list');
+    saved.innerHTML = `<span class="result-fail">读取失败：${escapeHtml(msg)}</span> <button id="cfg-retry" style="margin-left:8px">重试</button>`;
+    document.getElementById('cfg-retry')?.addEventListener('click', () => {
+      saved.innerHTML = '<span class="hint">读取中…</span>';
+      void init();
+    });
+    select('deepseek');
+    return;
+  }
 
   const stored = (await chrome.storage.local.get(['recentProviders', 'darkMode'])) as {
     recentProviders?: string[];

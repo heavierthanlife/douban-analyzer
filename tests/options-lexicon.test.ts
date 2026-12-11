@@ -56,6 +56,7 @@ function boot(
   overrides: Record<string, unknown> = {},
   /** 本地存储预置：默认「已看过上手向导」，免得每个用例都弹一遍浮层 */
   storage: Record<string, unknown> = { onboardingSeenAt: 1 },
+  failFirstConfigGets = 0,
 ): Harness {
   const html = readFileSync('src/pages/options.html', 'utf8').replace(
     /<script[^>]*><\/script>/g,
@@ -125,7 +126,13 @@ function boot(
         sent.push(msg);
         const type = String(msg['type']);
         const groupId = String(msg['groupId'] ?? '');
-        if (type === 'config:get') return { ok: true, config };
+        if (type === 'config:get') {
+          if (failFirstConfigGets > 0) {
+            failFirstConfigGets -= 1;
+            return { ok: false, error: '后台初始化中' };
+          }
+          return { ok: true, config };
+        }
         if (type === 'config:set') {
           Object.assign(config, msg['patch'] ?? {});
           return { ok: true, config };
@@ -743,5 +750,19 @@ describe('教程中心：三套教程各在各的页面', () => {
 
   it('免费预设提示本身不含任何凭据', () => {
     expect(FREE_PRESET_NOTE).not.toMatch(/sk-|github_pat_|Bearer\s+\w/);
+  });
+});
+
+describe('设置页冷启动兜底：先渲染列表 + 自动重试恢复', () => {
+  it('后台前两次 config:get 尚未就绪时，先画出供应商列表并自动重试成功', async () => {
+    const h = boot({}, { onboardingSeenAt: 1 }, 2);
+    // 刚启动时左边供应商列表已立刻出现，不再是一片空白
+    expect(h.window.document.querySelectorAll('.pv-item').length).toBeGreaterThan(20);
+    // 等两次 250ms 重试走完
+    await wait(650);
+    const detailText = h.window.document.getElementById('pv-detail')?.textContent ?? '';
+    expect(detailText).toContain('DeepSeek');
+    expect(detailText).toContain('测试连接');
+    expect(h.window.document.getElementById('saved-list')?.textContent).not.toContain('读取中');
   });
 });

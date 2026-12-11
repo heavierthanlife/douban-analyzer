@@ -39,6 +39,7 @@ export interface AndroidBridgeApi {
   getDarkMode?(): boolean;
   getNativeUiMode?(): boolean;
   setNativeUiMode?(on: boolean): void;
+  markEngineReady?(): void;
 }
 
 declare global {

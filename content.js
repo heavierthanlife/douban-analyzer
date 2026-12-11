@@ -3948,7 +3948,9 @@
     document.addEventListener("keydown", onKey, true);
     opts.mount.appendChild(root);
     render();
-    requestAnimationFrame?.(() => !closed && place());
+    if (typeof globalThis.requestAnimationFrame === "function") {
+      globalThis.requestAnimationFrame(() => !closed && place());
+    }
     return { close, index: () => index };
   }
 
