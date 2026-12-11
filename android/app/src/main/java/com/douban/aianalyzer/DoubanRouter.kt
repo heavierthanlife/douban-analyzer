@@ -82,9 +82,21 @@ object DoubanRouter {
             path.startsWith("/misc/sorry")
     }
 
-    fun isAccountsHost(url: String): Boolean {
-        val host = Uri.parse(url).host?.lowercase() ?: return false
-        return host == "accounts.douban.com"
+    /**
+     * 仅登录/注册/找回密码页切 Mobile UA（保留官方好用的移动竖屏登录页）；
+     * accounts.douban.com/passport/setting 等账号设置页必须继续用桌面 UA，
+     * 否则会被豆瓣降级成“用 App 打开看更多精彩内容”那一行字。
+     */
+    fun isLoginPage(url: String): Boolean {
+        val uri = Uri.parse(url)
+        val host = uri.host?.lowercase() ?: return false
+        if (host != "accounts.douban.com") return false
+        val path = (uri.path ?: "").lowercase()
+        return path.startsWith("/passport/login") ||
+            path.startsWith("/accounts/login") ||
+            path.startsWith("/passport/register") ||
+            path.startsWith("/accounts/register") ||
+            path.startsWith("/passport/get_password")
     }
 
     fun isDoubanHost(url: String): Boolean {
