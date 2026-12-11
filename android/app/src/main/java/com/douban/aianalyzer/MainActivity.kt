@@ -365,7 +365,7 @@ class MainActivity : AppCompatActivity() {
                             loadDoubanUrl(view, inner)
                         }
                     } else {
-                        Toast.makeText(this, "这个链接只能在豆瓣 App 里打开", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@MainActivity, "这个链接只能在豆瓣 App 里打开", Toast.LENGTH_SHORT).show()
                     }
                     return true
                 }
