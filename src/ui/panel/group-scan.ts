@@ -135,10 +135,74 @@ export function extractTopicPostDate(doc: Document = document): string {
   return '';
 }
 
-/** 当前页的小组 id */
-export function currentGroupId(): string {
-  const m = window.location.pathname.match(/^\/group\/(\d+)/);
-  return m?.[1] ?? '';
+/** 豆瓣 /group/<slug>/ 下不是具体小组的保留子路由 */
+const RESERVED_GROUP_PATHS = new Set([
+  'topic',
+  'search',
+  'mine',
+  'explore',
+  'people',
+  'all',
+  'new_topic',
+  'invitation',
+  'join',
+  'about',
+  'manage',
+  'rec',
+  'rss',
+]);
+
+/**
+ * 判断 URL 是否是一个豆瓣小组主页/讨论列表页（兼容数字 ID 和字母个性域名）。
+ * 注意排除 /group/topic/、/group/search、/group/mine 等保留路由。
+ */
+export function matchGroupSlug(urlOrPath: string): string {
+  let pathname = urlOrPath;
+  try {
+    if (/^https?:\/\//i.test(urlOrPath)) pathname = new URL(urlOrPath).pathname;
+  } catch {
+    /* 按原始串匹配 */
+  }
+  const m = pathname.match(/^\/group\/([a-zA-Z0-9_-]+)(?:\/(?:discussion)?)?(?:\/|$)/);
+  const slug = m?.[1] ?? '';
+  if (!slug || RESERVED_GROUP_PATHS.has(slug.toLowerCase())) return '';
+  return slug;
+}
+
+/**
+ * 当前页的小组 id：
+ *  - 数字 URL（/group/728481/）直接返回 728481
+ *  - 个性域名 URL（/group/blabla/）优先从 DOM 提取真实数字 ID（供 rexxar 接口和词典共用），
+ *    拿不到数字 ID 时退回 slug 本身（仍可挂载面板并通过 DOM 抓帖、按 slug 存词典）
+ */
+export function currentGroupId(doc: Document = document, pathname: string = window.location.pathname): string {
+  const numeric = pathname.match(/^\/group\/(\d+)/);
+  if (numeric?.[1]) return numeric[1];
+
+  const slug = matchGroupSlug(pathname);
+  if (!slug) return '';
+
+  // 个性域名小组页常在 meta / 链接 / 属性里带着真实数字 group_id
+  const mobileAgent = doc.querySelector('meta[name="mobile-agent"]')?.getAttribute('content') ?? '';
+  const ma = mobileAgent.match(/\/group\/(\d+)/);
+  if (ma?.[1]) return ma[1];
+
+  const alt = doc.querySelector('link[rel="alternate"]')?.getAttribute('href') ?? '';
+  const altMatch = alt.match(/\/group\/(\d+)/);
+  if (altMatch?.[1]) return altMatch[1];
+
+  const gidAttr = doc.querySelector('[data-gid], [data-group-id]');
+  const attrVal = gidAttr?.getAttribute('data-gid') ?? gidAttr?.getAttribute('data-group-id') ?? '';
+  if (/^\d+$/.test(attrVal)) return attrVal;
+
+  const groupLinks = doc.querySelectorAll<HTMLAnchorElement>('a[href*="/group/"]');
+  for (const a of Array.from(groupLinks)) {
+    const href = a.getAttribute('href') ?? '';
+    const gm = href.match(/\/group\/(\d+)(?:\/(?:discussion|join|members|new_topic|search))?(?:\/|$|\?)/);
+    if (gm?.[1]) return gm[1];
+  }
+
+  return slug;
 }
 
 /** 当前页的小组名 */

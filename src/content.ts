@@ -1,5 +1,5 @@
 import { mountPanel, type PanelHandle } from './ui/panel/mount.js';
-import { currentGroupId, currentGroupName, extractTopicPostDate } from './ui/panel/group-scan.js';
+import { currentGroupId, currentGroupName, extractTopicPostDate, matchGroupSlug } from './ui/panel/group-scan.js';
 import { sendMsg } from './ui/panel/task-client.js';
 
 /**
@@ -13,7 +13,6 @@ import { sendMsg } from './ui/panel/task-client.js';
  */
 
 const TOPIC_RE = /douban\.com\/group\/topic\/(\d+)/;
-const GROUP_RE = /douban\.com\/group\/(\d+)/;
 
 type PageKind = { mode: 'topic'; topicId: string; url: string } | { mode: 'group'; url: string } | null;
 
@@ -23,8 +22,7 @@ function currentPage(): PageKind {
   if (topic?.[1]) {
     return { mode: 'topic', topicId: topic[1], url: `https://www.douban.com/group/topic/${topic[1]}/` };
   }
-  const group = href.match(GROUP_RE);
-  if (group?.[1]) {
+  if (/douban\.com\/group\//i.test(href) && matchGroupSlug(href)) {
     return { mode: 'group', url: href };
   }
   return null;

@@ -61,7 +61,24 @@ object DoubanRouter {
         return false
     }
 
-    /** 判断当前 URL 是否落在“核心保留区”（小组 / 私信 / 账号与设置 / 登录） */
+    /**
+     * 构造小组/小组帖子搜索地址，避开混入书影音的全站综合搜索。
+     * - 搜小组：触屏版用 m.douban.com/search/?type=group，桌面版用 cat=1019
+     * - 搜帖子：cat=1013 精确限制在小组话题，不混电影/读书
+     */
+    fun groupSearchUrl(query: String, searchTopics: Boolean, desktopMode: Boolean): String {
+        val enc = Uri.encode(query.trim())
+        if (searchTopics) {
+            return "https://www.douban.com/group/search?cat=1013&q=$enc"
+        }
+        return if (desktopMode) {
+            "https://www.douban.com/group/search?cat=1019&q=$enc"
+        } else {
+            "https://m.douban.com/search/?type=group&query=$enc"
+        }
+    }
+
+    /** 判断当前 URL 是否落在“核心保留区”（小组 / 搜索 / 私信 / 账号与设置 / 登录） */
     fun isCoreZone(url: String): Boolean {
         val uri = Uri.parse(url)
         val host = uri.host?.lowercase() ?: return false
@@ -69,6 +86,7 @@ object DoubanRouter {
         if (host == "accounts.douban.com") return true
         if (host != "www.douban.com" && host != "m.douban.com") return false
         return path.startsWith("/group") ||
+            path.startsWith("/search") ||
             path.startsWith("/doumail") ||
             path.startsWith("/accounts") ||
             path.startsWith("/settings") ||
