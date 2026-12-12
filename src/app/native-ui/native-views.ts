@@ -27,7 +27,6 @@ import {
 } from './douban-actions.js';
 import { describeRequests, findRequest } from './net-spy.js';
 import { recordAction } from './douban-actions.js';
-import { handFileToPageUploader } from './reply-image.js';
 import { realClick, findCommentVoteControl, readOriginalCommentLiked } from './orig-actions.js';
 import { parseGroupFromDoc, parseGroupThreadsFromDoc, type ParsedGroupPage, type ParsedGroupThread } from './group-parser.js';
 import {
@@ -1606,22 +1605,11 @@ function renderTopicShell(
       renderSheet();
 
       void (async () => {
-        // 有图先交给网页自己的上传器：确认挂上了才提交，挂不上就只发文字并说清楚
-        let imageState: 'none' | 'attached' | 'failed' = files.length > 0 ? 'failed' : 'none';
-        if (files.length > 0) {
-          const up = await handFileToPageUploader(files);
-          imageState = up.attached ? 'attached' : 'failed';
-          if (!up.attached) {
-            // 图没挂上又没有文字 → 发出去就是一条空回复，直接取消
-            if (!text) {
-              sending = false;
-              errorText = `图片没上传成功，且没有文字，已取消发送（${up.reason}）`;
-              renderSheet();
-              return;
-            }
-            showMiniToast(shadow, up.reason);
-          }
-        }
+        // 实测（在真实浏览器里用 CDP 抓的）：豆瓣**没有单独的上传接口**，
+        // 图片是随 `add_comment` 一次性以 multipart 提交，字段名就是表单里 file 输入的 name：
+        //   fields: ck=… , rv_comment=… , img=[File …] , start=0
+        // 之前我们发的是 `file`，所以服务端把图丢掉、只剩文字。
+        const imageState: 'none' | 'attached' | 'failed' = files.length > 0 ? 'attached' : 'none';
 
         const res = await submitReply({
           text,
@@ -1641,11 +1629,9 @@ function renderTopicShell(
               ? text
                 ? '已发送（含图片）'
                 : '已发送（只发图片）'
-              : imageState === 'failed'
-                ? '文字已发送，但图片没上传成功'
-                : '已发送',
+              : '已发送',
           );
-          void refreshAfterPost(text);
+          void refreshAfterPost(text, files.length > 0);
           return;
         }
         if (res.kind === 'captcha') {
@@ -1711,7 +1697,7 @@ function renderTopicShell(
    * 发完贴后就地刷新最远那一页（新回复总是加在最后一页）。
    * 顺便核对新楼层里到底有没有图 —— 有图才敢说图发出去了。
    */
-  const refreshAfterPost = async (postedText = ''): Promise<void> => {
+  const refreshAfterPost = async (postedText = '', expectImage = false): Promise<void> => {
     const target = maxStart();
     try {
       const list = await fetchPage(target);
@@ -1719,12 +1705,17 @@ function renderTopicShell(
         pages.set(target, list);
         paint();
       }
-      if (postedText) {
-        const probe = postedText.slice(0, 12);
-        const mine = [...list].reverse().find((c) => c.contentHtml.includes(probe));
-        if (mine && mine.images.length === 0) {
-          showMiniToast(shadow, '提示：刷新后没看到图片，可能只发出去了文字');
-        }
+      if (expectImage) {
+        // 带图发送后必须回读确认：新楼层里真的出现了 <img>。
+        // 有文字就按文字认领那一条；只发图没文字时只能看最新那层是不是我发的。
+        const probe = postedText.trim().slice(0, 12);
+        const reversed = [...list].reverse();
+        const mine = probe
+          ? reversed.find((c) => c.contentHtml.includes(probe))
+          : myUid
+            ? reversed.find((c) => c.authorId === myUid)
+            : reversed[0];
+        showMiniToast(shadow, mine?.images.length ? '图片已随回复发出' : '刷新后没看到图片，这次可能只发出去了文字');
       }
     } catch {
       /* 刷新失败不打断阅读，用户下拉或重进即可 */

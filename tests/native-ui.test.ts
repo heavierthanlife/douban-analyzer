@@ -570,7 +570,7 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
       <form name="comment_form" action="/group/topic/777/add_comment">
         <input type="hidden" name="ck" value="ck_777">
         <textarea name="rv_comment"></textarea>
-        ${withFile ? '<input type="file" name="file" />' : ''}
+        ${withFile ? '<input type="file" name="img" class="img-upload-input" hidden />' : ''}
         <input type="submit" name="submit_btn" value="发送" />
       </form>`;
 
@@ -656,7 +656,7 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(shadow.querySelectorAll('.nu-comment')).toHaveLength(2);
   });
 
-  it('回帖抽屉：传图先交给网页上传器，挂不上就只发文字并如实提示；验证码仍就地输入', async () => {
+  it('回帖抽屉：图片按豆瓣的真实字段 img 随 add_comment 一起提交；验证码仍就地输入', async () => {
     const withCaptcha = talksPage(
       0,
       1,
@@ -687,7 +687,7 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(shadow.querySelector('.nu-captcha-img')?.getAttribute('src')).toContain('captcha');
     expect(shadow.querySelector('[data-r="pick"]')?.textContent).toContain('添加图片');
 
-    // 选一张图（jsdom 没有 DataTransfer，交给页面上传器会立刻失败，于是只发文字）
+    // 选一张图（现在图片直接随表单提交，不再需要页面上传器）
     const fileInput = shadow.querySelector<HTMLInputElement>('input[data-role="file"]')!;
     const file = new File(['fake-png'], 'shot.png', { type: 'image/png' });
     Object.defineProperty(fileInput, 'files', { value: [file], configurable: true });
@@ -701,14 +701,15 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
 
     expect(posts).toHaveLength(1);
     expect(posts[0]?.url).toContain('/group/topic/777/add_comment');
-    // 图没能交给页面上传器 → 不把 file 字段塞进去假装发图
+    // 实测：豆瓣的图片字段叫 img，随 add_comment 一起 multipart 提交（没有单独上传接口）
     const body = posts[0]?.body;
-    if (body instanceof FormData) {
-      expect(body.get('file')).toBeNull();
-      expect(body.get('rv_comment')).toBe('这楼说得对');
-    } else {
-      expect(String(body)).toContain('rv_comment=');
-    }
+    expect(body).toBeInstanceOf(FormData);
+    const fd = body as FormData;
+    // 现场实测：真实表单里的 file 输入 name 就是 img（隐藏的 .img-upload-input）
+    expect(fd.get('img')).toBeInstanceOf(File);
+    expect(fd.get('file')).toBeNull();
+    expect(fd.get('rv_comment')).toBe('这楼说得对');
+    expect(fd.get('ck')).toBe('ck_777');
 
     // 服务端要求换新验证码 → 抽屉仍在，换成新的 captcha-id 再发
     expect(shadow.querySelector('.nu-reply-error')?.textContent).toContain('验证码');
@@ -720,6 +721,40 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     const second = posts[1]?.body;
     const secondText = second instanceof FormData ? String(second.get('captcha-solution')) : new URLSearchParams(String(second)).get('captcha-solution');
     expect(secondText).toBe('zz99');
+    expect(shadow.querySelector('.nu-reply-sheet')).toBeNull();
+  });
+
+  it('回帖抽屉：只选图不打字也能发出去，且回读确认图片真的落在新楼层里', async () => {
+    const withForm = talksPage(0, 1, 1, ['c1'], replyForm(true));
+    // 回读时最后一层是我发的、带一张图（只发图没有文字，只能靠作者认领）
+    const after = talksPage(0, 1, 2, ['c1', 'c2'], `${replyForm(true)}`)
+      .replace('<div class="cmt-content">9楼</div>', '<div class="cmt-content"><img src="https://img9.doubanio.com/view/photo/x.jpg" /></div>');
+
+    const posts: Array<{ url: string; body: BodyInit | null | undefined }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? 'GET').toUpperCase() === 'POST') {
+        posts.push({ url: String(input), body: init?.body });
+        return new Response(after, { status: 200 });
+      }
+      return new Response(posts.length > 0 ? after : withForm, { status: 200 });
+    }) as typeof fetch;
+
+    const { dom, shadow } = bootTopic(withForm, 'https://www.douban.com/group/topic/777/');
+    shadow.querySelector<HTMLElement>('[data-act="open-reply"]')!.click();
+    const fileInput = shadow.querySelector<HTMLInputElement>('input[data-role="file"]')!;
+    const file = new File(['fake-png'], 'only.png', { type: 'image/png' });
+    Object.defineProperty(fileInput, 'files', { value: [file], configurable: true });
+    fileInput.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+
+    shadow.querySelector<HTMLElement>('[data-r="send"]')!.click();
+    await new Promise((r) => setTimeout(r, 80));
+
+    // 有图无字也照发，不会因为「空回复」被拦下
+    expect(posts).toHaveLength(1);
+    const fd = posts[0]?.body as FormData;
+    expect(fd).toBeInstanceOf(FormData);
+    expect(fd.get('img')).toBeInstanceOf(File);
+    expect(fd.get('rv_comment')).toBe('');
     expect(shadow.querySelector('.nu-reply-sheet')).toBeNull();
   });
 
