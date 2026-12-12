@@ -300,7 +300,7 @@ npm install
 npm run build      # 构建到 dist/
 npm run watch      # 边改边构建
 npm run typecheck  # tsc --noEmit
-npm test           # 611 个测试
+npm test           # 786 个测试
 ```
 
 活体自检（只读，不调用模型）：
@@ -311,6 +311,25 @@ node .tmp/live-check.mjs 506773403
 ```
 
 会打印真实楼层的抓取结果、统计、类型判别与分段数。
+
+Android 独立 App（WebView 壳）：
+
+```bash
+npm run build:app   # 产物进 android/app/src/main/assets/web/
+scripts/fetch-apk.sh  # 从 build-apk 分支取最新 APK -> .tmp_apk/app-debug.apk
+```
+
+仓库是私有的，Actions 的 artifact 下载必须带 token；所以 CI 每次构建都会把 APK
+强推到单提交分支 `build-apk`（附 `APK-INFO.txt` 记 sha256 / versionCode / commit），
+取件走已经配好的 SSH，不再依赖任何密钥。脚本会按 `APK-INFO.txt` 校验 sha256。
+
+扩展 zip：
+
+```bash
+scripts/pack-extension.sh   # -> .tmp/douban-ai-analyzer-v<version>.zip
+```
+
+条目时间戳固定，同样的产物永远同样的字节，方便比对"这次和上次装的是不是同一个东西"。
 
 ### 目录
 
@@ -323,7 +342,7 @@ src/
   ui/         面板（Shadow DOM）
   pages/      popup / options
   background/ Service Worker、存储迁移、IndexedDB 历史
-tests/        611 个测试（含用真实 707 层的回归断言与真 HTTP 端到端）
+tests/        786 个测试（含用真实 707 层的回归断言与真 HTTP 端到端）
 fixtures/     脱敏后的真实数据 + 独立计算的 ground truth
 ```
 
