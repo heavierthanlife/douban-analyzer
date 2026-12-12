@@ -321,3 +321,25 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
     expect(shadow.querySelector('[data-act="like-post"]')?.textContent).toContain('19');
   });
 });
+
+describe('收藏控件不能被「赞」的诱饵骗到', () => {
+  it('类名同时带 lnk-fav 的反应按钮（赞/已赞）必须排除', () => {
+    const dom = setDoc(`<!doctype html><html><body><div id="content">
+      <div class="topic-opt">
+        <a class="comment-vote lnk-fav lnk-reaction" href="javascript:void(0);">已赞(1)</a>
+        <a class="collect-btn" href="javascript:void(0);">收藏</a>
+      </div>
+    </div></body></html>`);
+    const el = findCollectControl(dom.window.document);
+    // 必须选中「收藏」，而不是那个 lnk-fav 的赞
+    expect(el?.textContent).toBe('收藏');
+    expect(el?.className).toBe('collect-btn');
+  });
+
+  it('页面上只有赞按钮时返回 null，而不是把赞当成收藏', () => {
+    const dom = setDoc(`<!doctype html><html><body><div id="content">
+      <div class="action-react"><a class="comment-vote lnk-fav lnk-reaction" href="javascript:void(0);">赞</a></div>
+    </div></body></html>`);
+    expect(findCollectControl(dom.window.document)).toBeNull();
+  });
+});

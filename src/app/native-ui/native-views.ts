@@ -991,6 +991,21 @@ const NATIVE_UI_CSS = `
   color: var(--nu-accent-fg);
   font-variant-numeric: tabular-nums;
 }
+.nu-doulist-manual {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.nu-doulist-input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--nu-border);
+  border-radius: 9px;
+  padding: 9px 10px;
+  font: 500 13px/1.2 system-ui, sans-serif;
+  background: var(--nu-card);
+  color: var(--nu-fg);
+}
 .nu-doulist-list {
   display: flex;
   flex-direction: column;
@@ -1900,7 +1915,9 @@ function renderTopicShell(
             <button class="nu-act-btn" data-dlist="cancel">取消</button>
           </div>
           <div class="nu-sheet-body">
-            <div class="nu-doulist-list">
+            ${
+              list.length > 0
+                ? `<div class="nu-doulist-list">
               ${list
                 .map(
                   (d) => `<button class="nu-doulist-row" data-dlist="pick" data-id="${escapeHtml(d.id)}">
@@ -1909,8 +1926,18 @@ function renderTopicShell(
                   </button>`,
                 )
                 .join('')}
+            </div>`
+                : ''
+            }
+            <p class="nu-sheet-hint">${
+              list.length > 0
+                ? '选过一次会记住；想换收藏夹，取消收藏后再点收藏即可。'
+                : '没自动读到你的收藏夹。把你的豆列链接粘在下面也一样能收藏（只需一次，会记住）。'
+            }</p>
+            <div class="nu-doulist-manual">
+              <input class="nu-doulist-input" data-role="doulist-manual" placeholder="粘贴豆列链接或 ID，如 /doulist/12345/" />
+              <button class="nu-act-btn" data-dlist="manual">用这个</button>
             </div>
-            <p class="nu-sheet-hint">选过一次会记住；想换收藏夹，取消收藏后再点收藏即可。</p>
           </div>
         </div>`;
       backdrop.addEventListener('click', (ev) => {
@@ -1922,6 +1949,12 @@ function renderTopicShell(
         const act = el.closest<HTMLElement>('[data-dlist]')?.dataset['dlist'];
         if (act === 'cancel') done(null);
         else if (act === 'pick') done(el.closest<HTMLElement>('[data-id]')?.dataset['id'] ?? null);
+        else if (act === 'manual') {
+          const raw = backdrop.querySelector<HTMLInputElement>('[data-role="doulist-manual"]')?.value ?? '';
+          const id = (raw.match(/(\d{4,})/) ?? [])[1] ?? '';
+          if (id) done(id);
+          else showMiniToast(shadow, '没认出豆列 ID，请粘贴形如 /doulist/12345/ 的链接');
+        }
       });
       shadow.appendChild(backdrop);
       setNativeOverlayLock('sheet', true, () => done(null));
@@ -2200,39 +2233,35 @@ function renderTopicShell(
             }
           }
 
-          // 先看当前页面里有没有（页面上真实的豆列链接 / 内联脚本里的首屏数据）
+          // 1) 当前页面里有没有（真实豆列链接 / 内联脚本首屏数据）
           const inPage = findDoulistsInPage();
           if (inPage.length > 0) recordAction('doulists-in-page', `found=${inPage.length}`);
+          // 2) 再跨页找（iframe 兜底，会等异步渲染）
           const doulists = inPage.length > 0 ? inPage : await fetchUserDoulists();
-          if (doulists.length > 0) {
-            const picked = await pickDoulist(doulists, remembered);
-            if (!picked) return;
-            try {
-              window.localStorage.setItem(DOULIST_KEY, picked);
-            } catch {
-              /* ignore */
-            }
-            const res = await collectTopic(post.topicId, post.ck, true, picked);
-            if (res.ok) {
-              applyCollected(true, res.reason);
-              return;
-            }
-            showMiniToast(shadow, `收藏没成功：${res.reason}`);
-            return;
-          }
 
-          // 拿不到收藏夹列表：如实说明，并且不再拿「上次记住的 id」盲试
-          // （那个 id 可能来自旧的错误列表，盲试只会得到 can't collect to doulist）
+          // 无论有没有列表都打开选择器：没有列表时它可以手动粘贴豆列链接，
+          // 保证「今天就能收藏」，而不是卡在一句错误提示上。
+          const picked = await pickDoulist(doulists, remembered);
+          if (!picked) return;
           try {
-            window.localStorage.removeItem(DOULIST_KEY);
+            window.localStorage.setItem(DOULIST_KEY, picked);
           } catch {
             /* ignore */
           }
-          showMiniToast(
-            shadow,
-            '没拿到你的收藏夹列表：豆瓣的豆列页需要登录才能看，或者你还没有创建豆列。' +
-              '先在网页里建一个豆列并收藏一次，之后 App 就能一键收藏。',
-          );
+          const res = await collectTopic(post.topicId, post.ck, true, picked);
+          if (res.ok) {
+            applyCollected(true, res.reason);
+            return;
+          }
+          // 记住的豆列失效（比如被删）就清掉，别让它一直坏下去
+          if (/can't collect to doulist|doulist/i.test(res.reason)) {
+            try {
+              window.localStorage.removeItem(DOULIST_KEY);
+            } catch {
+              /* ignore */
+            }
+          }
+          showMiniToast(shadow, `收藏没成功：${res.reason}`);
         })().catch((err: unknown) => {
           showMiniToast(shadow, `收藏出错：${err instanceof Error ? err.message : String(err)}`);
         });

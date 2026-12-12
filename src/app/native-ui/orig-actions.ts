@@ -78,15 +78,46 @@ function findByHref(doc: Document, pattern: RegExp): HTMLElement | null {
   return null;
 }
 
-/** 找「收藏」控件：类名 → href → 文字，三路都试 */
+/**
+ * 找「收藏」控件。
+ *
+ * 血泪教训：帖子页的赞按钮类名是 `comment-vote lnk-fav lnk-reaction` ——
+ * 它同时带着 `lnk-fav`，所以按类名第一个命中的是**赞**，我们点了半天「赞」还以为在收藏。
+ * 因此这里**先按文字找**，并且把反应/点赞类控件明确排除。
+ */
+const REACTION_CLASS = /reaction|comment-vote|lnk-vote|lnk-like|upvote|downvote|\blike\b/i;
+
+function isReactionControl(el: HTMLElement): boolean {
+  const cls = typeof el.className === 'string' ? el.className : '';
+  if (REACTION_CLASS.test(cls)) return true;
+  if ((el.textContent ?? '').includes('赞')) return true;
+  return false;
+}
+
 export function findCollectControl(doc: Document = document): HTMLElement | null {
-  const byClass = doc.querySelector<HTMLElement>(
-    '.fav-add, .action-collect .collect-btn, .lnk-fav, .collect_btn, [class*="collect"], [class*="fav-add"], [data-collect]',
-  );
-  if (byClass && outsideOurUi(byClass)) return byClass;
-  const byHref = findByHref(doc, /\/(?:collection|collect|fav)\b/i);
-  if (byHref) return byHref;
-  return findByText(doc, /^(?:收藏|已收藏|取消收藏|加入收藏|收藏到豆列)$/, ['#content', '.topic-opt', '.topic-content', '.action-collect']);
+  // 1) 文字最可靠：「收藏 / 已收藏 / 取消收藏 / 收藏到豆列」
+  const byText = findByText(doc, /^(?:收藏|已收藏|取消收藏|加入收藏|收藏到豆列|收藏至豆列)$/, [
+    '#content',
+    '.topic-opt',
+    '.topic-actions',
+    '.topic-detail',
+    '#wrapper',
+  ]);
+  if (byText && !isReactionControl(byText)) return byText;
+
+  // 2) 类名兜底，但必须不是反应控件
+  for (const el of Array.from(
+    doc.querySelectorAll<HTMLElement>('.fav-add, .action-collect .collect-btn, .lnk-fav, .collect_btn, [data-collect], [class*="collect"]'),
+  )) {
+    if (!outsideOurUi(el)) continue;
+    if (isReactionControl(el)) continue;
+    return el;
+  }
+
+  // 3) href 兜底
+  const byHref = findByHref(doc, /\/(?:collection|collect)\b/i);
+  if (byHref && !isReactionControl(byHref)) return byHref;
+  return null;
 }
 
 /** 找「赞这栋楼」控件 */

@@ -286,7 +286,7 @@ export function countDoulistHints(html: string): { anchors: number; doulistLinks
  * 这两者都在我们自己手里，比跨页抓取稳，所以先试它们。
  */
 export function findDoulistsInPage(doc: Document = document): DoulistEntry[] {
-  const scope = doc.querySelector('#wrapper') ?? doc.body;
+  const scope = doc.body ?? doc.documentElement;
   const out: DoulistEntry[] = [];
   const seen = new Set<string>();
   const push = (id: string, name: string): void => {
@@ -323,6 +323,46 @@ export function findDoulistsInPage(doc: Document = document): DoulistEntry[] {
     if (out.length > 0) return out;
   }
   return out;
+}
+
+/**
+ * 猜「我的豆列」页面地址。
+ *
+ * `/people/<uid>/doulists` 实测是 403/空页，说明那不是真实入口。
+ * 页面自己的导航里很可能就有「我的豆列」链接 —— 有的话直接用它，
+ * 比硬拼 URL 靠谱；没有再多试几种常见形态。
+ */
+export function candidateDoulistUrls(doc: Document = document): string[] {
+  const uid = currentUserId(doc);
+  const urls: string[] = [];
+  const push = (url: string): void => {
+    if (!url || urls.includes(url)) return;
+    urls.push(url);
+  };
+
+  // 1) 页面里真实存在的「豆列」入口（导航 / 账号菜单 / 侧栏）
+  for (const a of Array.from(doc.querySelectorAll<HTMLAnchorElement>('a[href]'))) {
+    const href = a.getAttribute('href') ?? '';
+    if (a.closest('#douban-ai-analyzer-host, #da-native-root')) continue;
+    if (!/doulist/i.test(href)) continue;
+    if (/\/doulist\/\d+/.test(href)) continue; // 具体豆列，不是「我的列表」
+    const text = (a.textContent ?? '').replace(/\s+/g, '');
+    if (!/豆列|收藏/i.test(text)) continue;
+    try {
+      push(new URL(href, 'https://www.douban.com/').toString());
+    } catch {
+      /* ignore */
+    }
+  }
+
+  if (uid) {
+    push(`https://www.douban.com/people/${encodeURIComponent(uid)}/doulists`);
+    push(`https://www.douban.com/people/${encodeURIComponent(uid)}/doulist`);
+    push(`https://www.douban.com/doulist/people/${encodeURIComponent(uid)}/`);
+    push(`https://m.douban.com/people/${encodeURIComponent(uid)}/doulists`);
+  }
+  push('https://www.douban.com/doulist/');
+  return urls;
 }
 
 /** 诊断用：收藏控件到底长什么样（下一轮日志能直接看出该点谁） */
@@ -368,12 +408,7 @@ export async function fetchUserDoulists(doc: Document = document): Promise<Douli
 
 /** 从「我的豆列」页面解析（只认自己页面上的豆列，绝不把推荐/关注列表当成你的） */
 export async function fetchUserDoulistsFromPages(doc: Document = document): Promise<DoulistEntry[]> {
-  const uid = currentUserId(doc);
-  const urls = [
-    ...(uid ? [`https://www.douban.com/people/${encodeURIComponent(uid)}/doulists`] : []),
-    ...(uid ? [`https://www.douban.com/people/${encodeURIComponent(uid)}/doulist/`] : []),
-  ];
-  if (urls.length === 0) return [];
+  const urls = candidateDoulistUrls(doc).filter((u) => !/\/doulist\/?$/.test(u));
 
   // 1) 普通 fetch
   for (const url of urls) {
