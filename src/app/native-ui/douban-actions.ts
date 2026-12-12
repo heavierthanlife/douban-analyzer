@@ -228,23 +228,110 @@ export function parseDoulists(html: string): DoulistEntry[] {
   if (!Ctor) return [];
   const out: DoulistEntry[] = [];
   const seen = new Set<string>();
+
+  const push = (id: string, name: string): void => {
+    const clean = name.replace(/\s+/g, ' ').trim();
+    if (!id || !clean || seen.has(id)) return;
+    if (/^(?:创建豆列|新建豆列|全部豆列|更多|>>|关注|推荐)$/.test(clean)) return;
+    seen.add(id);
+    out.push({ id, name: clean.slice(0, 40) });
+  };
+
   try {
     const doc = new Ctor().parseFromString(html, 'text/html');
+
+    // 1) 标准链接
     for (const a of Array.from(doc.querySelectorAll<HTMLAnchorElement>('a[href*="/doulist/"]'))) {
       const href = a.getAttribute('href') ?? '';
       const m = /\/doulist\/(\d+)/.exec(href);
-      const id = m?.[1] ?? '';
-      const name = (a.textContent ?? '').replace(/\s+/g, ' ').trim();
-      if (!id || !name || seen.has(id)) continue;
-      // 跳过「创建豆列 / 全部豆列」这类入口
-      if (/^(?:创建豆列|新建豆列|全部豆列|更多|>>)$/.test(name)) continue;
-      seen.add(id);
-      out.push({ id, name: name.slice(0, 40) });
+      if (!m?.[1]) continue;
+      push(m[1], a.getAttribute('title') || a.textContent || '');
+    }
+
+    // 2) 带 data 属性的条目（新版列表有时把 id 放属性里）
+    for (const el of Array.from(doc.querySelectorAll<HTMLElement>('[data-doulist-id], [data-id][class*="doulist"], [class*="doulist"] [data-id]'))) {
+      const id = el.getAttribute('data-doulist-id') || el.getAttribute('data-id') || '';
+      if (!/^\d+$/.test(id)) continue;
+      push(id, el.getAttribute('title') || el.textContent || '');
+    }
+
+    // 3) 页面里内嵌的 JSON（React 首屏数据）里也常有 doulist id + name
+    for (const script of Array.from(doc.querySelectorAll('script'))) {
+      const code = script.textContent ?? '';
+      if (!code || code.length > 2_000_000) continue;
+      const re = /"id"\s*:\s*"?(\d{5,})"?[^{}]{0,120}?"name"\s*:\s*"([^"]{1,40})"/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(code)) !== null) {
+        if (m[1] && m[2]) push(m[1], m[2]);
+      }
     }
   } catch {
-    return [];
+    return out.slice(0, 50);
   }
   return out.slice(0, 50);
+}
+
+/** 诊断用：这个页面里到底有多少「豆列链接」/「链接」 */
+export function countDoulistHints(html: string): { anchors: number; doulistLinks: number } {
+  const doulistLinks = (html.match(/\/doulist\/\d+/g) ?? []).length;
+  const anchors = (html.match(/<a\s/gi) ?? []).length;
+  return { anchors, doulistLinks };
+}
+
+/**
+ * 直接从「当前页面」里找收藏夹。
+ *
+ * 豆瓣的收藏夹选择器有两个可能来源：一是页面里已经渲染好的链接，
+ * 二是内联脚本里的首屏 JSON（很多弹层就是拿这段数据渲染的）。
+ * 这两者都在我们自己手里，比跨页抓取稳，所以先试它们。
+ */
+export function findDoulistsInPage(doc: Document = document): DoulistEntry[] {
+  const scope = doc.querySelector('#wrapper') ?? doc.body;
+  const out: DoulistEntry[] = [];
+  const seen = new Set<string>();
+  const push = (id: string, name: string): void => {
+    const clean = (name ?? '').replace(/\s+/g, ' ').trim();
+    if (!id || !clean || seen.has(id)) return;
+    if (/^(?:创建豆列|新建豆列|全部豆列|更多|关注|推荐|>>)$/.test(clean)) return;
+    seen.add(id);
+    out.push({ id, name: clean.slice(0, 40) });
+  };
+
+  if (!scope) return out;
+
+  // 1) 页面上真实存在的豆列链接
+  for (const a of Array.from(scope.querySelectorAll<HTMLAnchorElement>('a[href*="/doulist/"]'))) {
+    const m = /\/doulist\/(\d+)/.exec(a.getAttribute('href') ?? '');
+    if (m?.[1]) push(m[1], a.getAttribute('title') || a.textContent || '');
+  }
+  if (out.length > 0) return out;
+
+  // 2) 内联脚本里的首屏数据
+  for (const script of Array.from(doc.querySelectorAll('script'))) {
+    const code = script.textContent ?? '';
+    if (!code || code.length > 1_500_000) continue;
+    if (!/doulist/i.test(code)) continue;
+    const re = /"id"\s*:\s*"?(\d{5,})"?[^{}]{0,160}?"name"\s*:\s*"([^"]{1,40})"/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(code)) !== null) {
+      if (m[1] && m[2]) push(m[1], m[2]);
+    }
+    const re2 = /\/doulist\/(\d+)\/[^"']*["'][^>]{0,80}>([^<]{1,40})</g;
+    while ((m = re2.exec(code)) !== null) {
+      if (m[1] && m[2]) push(m[1], m[2]);
+    }
+    if (out.length > 0) return out;
+  }
+  return out;
+}
+
+/** 诊断用：收藏控件到底长什么样（下一轮日志能直接看出该点谁） */
+export function describeControl(el: HTMLElement | null): string {
+  if (!el) return 'none';
+  const cls = typeof el.className === 'string' ? el.className : '';
+  const href = el.getAttribute('href') ?? '';
+  const text = (el.textContent ?? '').replace(/\s+/g, '').slice(0, 16);
+  return `<${el.tagName.toLowerCase()} class="${cls.slice(0, 40)}" href="${href.slice(0, 60)}">${text}`;
 }
 
 /** 拉取「我的收藏夹」：优先个人豆列页，失败再试豆列首页 */
@@ -305,10 +392,17 @@ export async function fetchUserDoulistsFromPages(doc: Document = document): Prom
   try {
     const { fetchHtmlViaIframe } = await import('./page-fetch.js');
     for (const url of urls) {
-      const html = await fetchHtmlViaIframe(url, 6000);
-      recordAction(`IFRAME ${url}`, html ? `len=${html.length}` : 'null');
-      if (!html) continue;
+      const html = await fetchHtmlViaIframe(url, 6000, 700);
+      if (!html) {
+        recordAction(`IFRAME ${url}`, 'null');
+        continue;
+      }
       const list = parseDoulists(html);
+      const hints = countDoulistHints(html);
+      recordAction(
+        `IFRAME ${url}`,
+        `len=${html.length} anchors=${hints.anchors} doulistLinks=${hints.doulistLinks} parsed=${list.length}`,
+      );
       if (list.length > 0) return list;
     }
   } catch {

@@ -10,7 +10,7 @@
 
 const IFRAME_CLASS = 'da-hidden-fetch-frame';
 
-export function fetchHtmlViaIframe(url: string, timeoutMs = 6000): Promise<string | null> {
+export function fetchHtmlViaIframe(url: string, timeoutMs = 6000, settleMs = 600): Promise<string | null> {
   return new Promise((resolve) => {
     if (typeof document === 'undefined') {
       resolve(null);
@@ -37,14 +37,22 @@ export function fetchHtmlViaIframe(url: string, timeoutMs = 6000): Promise<strin
 
     const timer = window.setTimeout(() => finish(null), Math.max(500, timeoutMs));
     iframe.onload = () => {
-      try {
-        const doc = iframe.contentDocument;
-        const html = doc?.documentElement?.outerHTML ?? null;
-        // 有些拦截页只有一行字，交给上层判断
-        finish(html && html.length > 200 ? html : null);
-      } catch {
-        finish(null);
-      }
+      // 豆瓣很多列表是 onload 之后再异步渲染的，立刻读会读到空壳；
+      // 等一小会儿再序列化，拿到的是渲染后的 DOM。
+      window.setTimeout(() => {
+        try {
+          const doc = iframe.contentDocument;
+          if (!doc) {
+            finish(null);
+            return;
+          }
+          const html = doc.documentElement?.outerHTML ?? doc.body?.innerHTML ?? null;
+          // 有些拦截页只有一行字，交给上层判断
+          finish(html && html.length > 200 ? html : null);
+        } catch {
+          finish(null);
+        }
+      }, Math.max(0, settleMs));
     };
     iframe.onerror = () => finish(null);
     try {

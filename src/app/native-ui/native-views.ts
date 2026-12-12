@@ -12,7 +12,9 @@ import { attachPullToPrev } from '../pull-pager.js';
 import {
   clearActionLog,
   collectTopic,
+  describeControl,
   fetchUserDoulists,
+  findDoulistsInPage,
   likeTopic,
   readActionLog,
   readTopicActionState,
@@ -2177,7 +2179,10 @@ function renderTopicShell(
           if (control) {
             realClick(control);
             await new Promise((r) => window.setTimeout(r, 700));
-            recordAction('collect-dom', describeRequests(1800).join(' | ') || '(页面没发请求)');
+            recordAction(
+              'collect-dom',
+              `el=${describeControl(control)} reqs=${describeRequests(1800).join(' | ') || '(页面没发请求)'}`,
+            );
             // 先看「页面里本来就有、刚被显示出来」的收藏夹弹层（实测这种最常见）
             const existing = adoptCollectDialog();
             const dialog = existing ?? (await watchForPageDialog(1800));
@@ -2195,7 +2200,10 @@ function renderTopicShell(
             }
           }
 
-          const doulists = await fetchUserDoulists();
+          // 先看当前页面里有没有（页面上真实的豆列链接 / 内联脚本里的首屏数据）
+          const inPage = findDoulistsInPage();
+          if (inPage.length > 0) recordAction('doulists-in-page', `found=${inPage.length}`);
+          const doulists = inPage.length > 0 ? inPage : await fetchUserDoulists();
           if (doulists.length > 0) {
             const picked = await pickDoulist(doulists, remembered);
             if (!picked) return;
@@ -2213,17 +2221,17 @@ function renderTopicShell(
             return;
           }
 
-          // 实在拿不到收藏夹列表：带着上次用过的豆列再试一次，仍然失败就如实说
-          const res = await collectTopic(post.topicId, post.ck, true, remembered);
-          if (res.ok) {
-            applyCollected(true, res.reason);
-            return;
+          // 拿不到收藏夹列表：如实说明，并且不再拿「上次记住的 id」盲试
+          // （那个 id 可能来自旧的错误列表，盲试只会得到 can't collect to doulist）
+          try {
+            window.localStorage.removeItem(DOULIST_KEY);
+          } catch {
+            /* ignore */
           }
           showMiniToast(
             shadow,
-            remembered
-              ? `收藏没成功：${res.reason}`
-              : '没拿到你的收藏夹列表（豆瓣返回 403），先到网页收藏一次并选个收藏夹，之后 App 会记住',
+            '没拿到你的收藏夹列表：豆瓣的豆列页需要登录才能看，或者你还没有创建豆列。' +
+              '先在网页里建一个豆列并收藏一次，之后 App 就能一键收藏。',
           );
         })().catch((err: unknown) => {
           showMiniToast(shadow, `收藏出错：${err instanceof Error ? err.message : String(err)}`);
