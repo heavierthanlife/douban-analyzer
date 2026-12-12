@@ -249,7 +249,39 @@ export function parseDoulists(html: string): DoulistEntry[] {
 }
 
 /** 拉取「我的收藏夹」：优先个人豆列页，失败再试豆列首页 */
+/**
+ * 拉收藏夹列表（三路兜底）。
+ *
+ * 实测 `/people/<uid>/doulists` 会 403（豆瓣对非浏览器抓取很严），
+ * 所以优先从「页面自己请求过的选收藏夹接口」里学：点一次收藏 → 侦察器记下那个 URL →
+ * 我们再 fetch 一次，从返回的 HTML 里解析豆列。
+ */
 export async function fetchUserDoulists(doc: Document = document): Promise<DoulistEntry[]> {
+  // 1) 侦察器学到的「选收藏夹」接口
+  try {
+    const { takeRequests } = await import('./net-spy.js');
+    const learned = takeRequests(6000).filter(
+      (e) => e.method === 'GET' && /collection|doulist/i.test(e.url) && /douban\.com/.test(e.url),
+    );
+    for (const entry of learned.reverse()) {
+      try {
+        const resp = await fetch(entry.url, { credentials: 'include' });
+        recordAction(`GET ${entry.url}`, String(resp.status));
+        if (!resp.ok) continue;
+        const list = parseDoulists(await resp.text());
+        if (list.length > 0) return list;
+      } catch {
+        /* 换下一条 */
+      }
+    }
+  } catch {
+    /* 侦察器不可用时继续走页面解析 */
+  }
+  return fetchUserDoulistsFromPages(doc);
+}
+
+/** 从「我的豆列」页面解析（兜底路线） */
+export async function fetchUserDoulistsFromPages(doc: Document = document): Promise<DoulistEntry[]> {
   const uid = currentUserId(doc);
   const urls = [
     ...(uid ? [`https://www.douban.com/people/${encodeURIComponent(uid)}/doulists`] : []),

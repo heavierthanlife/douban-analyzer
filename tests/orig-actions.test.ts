@@ -231,6 +231,15 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
   }
 
   const settle = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+  /** 轮询等待某个条件成立（新的动作流程里有 DOM 点击 + 观察窗口，时间不固定） */
+  const waitFor = async (pred: () => boolean, timeoutMs = 5000): Promise<boolean> => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (pred()) return true;
+      await settle(100);
+    }
+    return pred();
+  };
 
   it('楼层赞：走 /comment/<cid>/vote，赞数回读后更新', async () => {
     const state = { collected: false, reactions: 0, reacted: false, voted: 3 };
@@ -238,7 +247,7 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
     const shadow = boot();
 
     shadow.querySelector<HTMLElement>('[data-act="vote-comment"]')!.click();
-    await settle();
+    await settle(1100);
 
     expect(
       calls.some((c) => c === 'POST https://m.douban.com/rexxar/api/v2/group/topic/999/comment/777888/vote'),
@@ -248,11 +257,12 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
     expect(btn?.className).toContain('on');
     expect(btn?.textContent).toContain('4');
 
-    // 再点一次是取消：走 /unvote
+    // 再点一次是取消：走 /unvote（同样先点页面、等 700ms 再回落到接口）
     btn!.click();
-    await settle();
     expect(
-      calls.some((c) => c === 'POST https://m.douban.com/rexxar/api/v2/group/topic/999/comment/777888/unvote'),
+      await waitFor(() =>
+        calls.some((c) => c === 'POST https://m.douban.com/rexxar/api/v2/group/topic/999/comment/777888/unvote'),
+      ),
     ).toBe(true);
     expect(state.voted).toBe(3);
   });
@@ -279,14 +289,14 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
     const shadow = boot();
 
     shadow.querySelector<HTMLElement>('[data-act="fav-post"]')!.click();
-    await settle(120);
+    expect(await waitFor(() => shadow.querySelectorAll('.nu-doulist-row').length > 0, 6000)).toBe(true);
     // 弹出收藏夹选择器
     const rows = shadow.querySelectorAll('.nu-doulist-row');
     expect(rows).toHaveLength(2);
     expect(rows[0]?.textContent).toContain('看剧记录');
 
     (rows[0] as HTMLElement).click();
-    await settle(200);
+    expect(await waitFor(() => calls.some((c) => c.endsWith('/group/topic/999/collect')), 4000)).toBe(true);
 
     const collectCall = calls.find((c) => c.startsWith('POST') && c.endsWith('/group/topic/999/collect'));
     expect(collectCall).toBeTruthy();
@@ -295,8 +305,7 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
 
     // 再点一次 = 取消收藏
     shadow.querySelector<HTMLElement>('[data-act="fav-post"]')!.click();
-    await settle(300);
-    expect(calls.some((c) => c.endsWith('/group/topic/999/uncollect'))).toBe(true);
+    expect(await waitFor(() => calls.some((c) => c.endsWith('/group/topic/999/uncollect')), 6000)).toBe(true);
     expect(state.collected).toBe(false);
     expect(shadow.querySelector('[data-act="fav-post"]')?.textContent).not.toContain('已藏');
   });

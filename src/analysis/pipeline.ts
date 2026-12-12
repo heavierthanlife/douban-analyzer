@@ -16,7 +16,7 @@ import { computeStats } from '../data/stats.js';
 import { maskAuthors, normalizeComments } from '../data/normalizer.js';
 import type { DoubanClient, AllCommentsOptions } from '../data/douban-client.js';
 import { classifyMode } from './mode.js';
-import { planIncremental } from './incremental.js';
+import { mergeIncrementalResult, planIncremental } from './incremental.js';
 import {
   buildAliasPrompt,
   collectAliasCandidates,
@@ -800,6 +800,22 @@ export async function runAnalysis(opts: RunAnalysisOptions): Promise<RunAnalysis
       digestedPoints,
     );
     if (clusters && clusters.length > 0) result = { ...result, opinionClusters: clusters };
+  }
+
+  /**
+   * 增量结果必须**叠加**在旧结论上，而不是替换。
+   *
+   * 增量只把新楼层送进模型，模型给出的只是这几层的结论；直接覆盖历史就把
+   * 原来几百层的分析丢掉了（用户实测到的就是这个）。这里按权重合并：
+   * 旧结论作底稿，新话题/新引证/新热评增量叠加。
+   */
+  if (plan.isIncremental && previous?.result) {
+    const merged = mergeIncrementalResult(
+      previous.result as unknown as Parameters<typeof mergeIncrementalResult>[0],
+      result as unknown as Parameters<typeof mergeIncrementalResult>[1],
+      { added: plan.added, previousTotal: previous.total ?? 0, maxTopics: settings.maxTopics },
+    );
+    result = { ...result, ...(merged as unknown as Partial<typeof result>) } as typeof result;
   }
 
   const topLiked = [...comments]
