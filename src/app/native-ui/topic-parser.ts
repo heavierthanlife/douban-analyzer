@@ -48,6 +48,8 @@ export interface ParsedTopicComment {
   isLiked: boolean;
   quoteAuthor: string;
   quoteText: string;
+  /** 豆瓣把这条折叠了（内容可能还在，只是默认收起） */
+  isFolded?: boolean;
 }
 
 export interface ParsedTopicPage {
@@ -229,7 +231,14 @@ export function parseCommentsFromDoc(
     const likes = parseIntSafe(voteEl?.textContent);
     const isLiked = Boolean(voteEl?.classList.contains('voted') || voteEl?.classList.contains('active') || /已赞/.test(voteEl?.textContent ?? ''));
 
-    const isOp = Boolean(
+    // 折叠标记：类名 / 折叠提示文案都认（豆瓣折叠后内容仍在，只是默认收起）
+  const folded =
+    /fold/i.test(li.className || '') ||
+    /fold/i.test(li.getAttribute('class') || '') ||
+    Boolean(li.querySelector('.folded-tip, .comment-folded, [class*="folded"]')) ||
+    /(?:该回复已被折叠|已折叠|折叠)/.test(cleanText(li.querySelector('.folded-tip, .reply-content')?.textContent).slice(0, 40));
+
+  const isOp = Boolean(
       li.querySelector('.topic-author-icon, .author-tag') ||
         (opAuthorId && authorId && opAuthorId === authorId) ||
         (!opAuthorId && opAuthorName && authorName === opAuthorName),
@@ -250,6 +259,7 @@ export function parseCommentsFromDoc(
       isLiked,
       quoteAuthor,
       quoteText,
+      ...(folded ? { isFolded: true } : {}),
     });
   });
 

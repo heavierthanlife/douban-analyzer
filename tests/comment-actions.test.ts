@@ -1,0 +1,101 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { JSDOM } from 'jsdom';
+import { deleteOwnComment, readCommentState } from '../src/app/native-ui/douban-actions.js';
+import { parseCommentsFromDoc } from '../src/app/native-ui/topic-parser.js';
+
+const origFetch = globalThis.fetch;
+const origWindow = globalThis.window;
+const origDocument = globalThis.document;
+
+afterEach(() => {
+  globalThis.fetch = origFetch;
+  (globalThis as unknown as { window: unknown }).window = origWindow;
+  (globalThis as unknown as { document: unknown }).document = origDocument;
+});
+
+function bootDom(): void {
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://www.douban.com/group/topic/9/' });
+  (globalThis as unknown as { window: unknown }).window = dom.window;
+  (globalThis as unknown as { document: unknown }).document = dom.window.document;
+}
+
+describe('删除自己的回复', () => {
+  it('打到 dbapi 记录的 remove_comment 端点（带 cid/ck），并用回读 is_deleted 确认', async () => {
+    bootDom();
+    const calls: Array<{ url: string; body: string }> = [];
+    let deleted = false;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const body = String(init?.body ?? '');
+      calls.push({ url, body });
+      if (url.includes('/comment/777888') && (init?.method ?? 'GET') === 'GET') {
+        return new Response(JSON.stringify({ comment: { id: '777888', vote_count: 0, is_deleted: deleted } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/remove_comment')) {
+        deleted = true;
+        return new Response('<html>ok</html>', { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as typeof fetch;
+
+    const res = await deleteOwnComment('999', 'comment-777888', 'ck1');
+    expect(res.ok).toBe(true);
+
+    const remove = calls.find((c) => c.url.includes('/remove_comment'));
+    expect(remove?.url).toContain('https://www.douban.com/j/group/topic/999/remove_comment');
+    // cid 只留数字（容忍 comment- 前缀），并带上 ck
+    expect(remove?.url).toContain('cid=777888');
+    expect(remove?.body).toContain('cid=777888');
+    expect(remove?.body).toContain('ck=ck1');
+    expect(remove?.body).toContain('submit=');
+  });
+
+  it('返回 200 但回读还在 → 判失败（不假装删掉）', async () => {
+    bootDom();
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/comment/777888') && (init?.method ?? 'GET') === 'GET') {
+        return new Response(JSON.stringify({ comment: { id: '777888', is_deleted: false } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+
+    const res = await deleteOwnComment('999', '777888', 'ck1');
+    expect(res.ok).toBe(false);
+    expect(res.reason).toContain('没有确认删除');
+  });
+
+  it('真值里 is_deleted 为真时 readCommentState 能读出来', async () => {
+    bootDom();
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ comment: { id: '1', is_deleted: true, vote_count: 0 } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+    expect((await readCommentState('999', '1')).isDeleted).toBe(true);
+  });
+});
+
+describe('折叠评论的识别', () => {
+  it('带 folded 类名或折叠提示的楼层会被标记 isFolded', () => {
+    const dom = new JSDOM(`<!doctype html><html><body><div id="content"><ul id="comments">
+      <li class="comment-item folded" data-cid="a1"><div class="reply-doc"><h4><a href="/people/u/">u</a></h4>
+        <p class="reply-content">被折叠的内容</p></div></li>
+      <li class="comment-item" data-cid="a2"><div class="reply-doc"><h4><a href="/people/u/">u</a></h4>
+        <div class="folded-tip">该回复已被折叠</div>
+        <p class="reply-content">正文</p></div></li>
+      <li class="comment-item" data-cid="a3"><div class="reply-doc"><h4><a href="/people/u/">u</a></h4>
+        <p class="reply-content">正常回复</p></div></li>
+    </ul></div></body></html>`);
+    const list = parseCommentsFromDoc(dom.window.document, 0, 'op', 'op', 'https://www.douban.com/group/topic/9/');
+    expect(list[0]?.isFolded).toBe(true);
+    expect(list[1]?.isFolded).toBe(true);
+    expect(list[2]?.isFolded).toBeUndefined();
+  });
+});

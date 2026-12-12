@@ -186,6 +186,7 @@ function sanitizeComment(raw: unknown): ParsedTopicComment | null {
     isLiked: Boolean(obj.isLiked),
     quoteAuthor: typeof obj.quoteAuthor === 'string' ? obj.quoteAuthor : '',
     quoteText: typeof obj.quoteText === 'string' ? obj.quoteText : '',
+    ...(obj.isFolded ? { isFolded: true } : {}),
   };
 }
 
