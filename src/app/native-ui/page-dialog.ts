@@ -138,6 +138,34 @@ export function watchForPageDialog(timeoutMs = 1200): Promise<HTMLElement | null
   });
 }
 
+/**
+ * 找「收藏夹 / 豆列」这类**已经存在于页面里、只是刚被显示出来**的弹层。
+ *
+ * 实测：点收藏之后页面**一个网络请求都不发**（日志里是 `(页面没发请求)`），
+ * 说明收藏夹弹层是服务端预渲染在页面里、点一下只切显示状态。
+ * 只监听「新增节点」是抓不到它的，所以这里改成主动扫描。
+ */
+export function findCollectDialog(doc: Document = document): HTMLElement | null {
+  const scope = doc.querySelector('#wrapper') ?? doc.body;
+  if (!scope) return null;
+  for (const el of Array.from(scope.querySelectorAll<HTMLElement>(CANDIDATE))) {
+    if (el.closest('#douban-ai-analyzer-host, #da-quick-nav-host, #da-native-root')) continue;
+    const text = (el.textContent ?? '').replace(/\s+/g, '');
+    // 必须真的是「选收藏夹 / 豆列」的界面，避免把普通区块搬上来
+    if (!/收藏夹|豆列|收藏到/.test(text)) continue;
+    if (!el.querySelector('a[href*="/doulist/"], button, input[type="checkbox"], input[type="radio"]')) continue;
+    return el;
+  }
+  return null;
+}
+
+/** 把一个已存在的弹层接到界面上（暴露给收藏流程用） */
+export function adoptCollectDialog(doc: Document = document): HTMLElement | null {
+  const dialog = findCollectDialog(doc);
+  if (!dialog) return null;
+  return adopt(dialog);
+}
+
 /** 测试用：清掉所有已承接的弹层样式与标记 */
 export function resetAdoptedDialogs(): void {
   for (const el of Array.from(document.querySelectorAll(`.${DIALOG_CLASS}`))) {

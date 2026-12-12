@@ -182,6 +182,8 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
     voted: number;
   }
   const calls: string[] = [];
+  /** 只有这条候选写接口会真的改赞数（模拟「正解只有一个」） */
+  let acceptedVoteUrl = '';
 
   /** 造一个豆瓣 rexxar 假服务：GET 读状态、POST 改状态，语义与真接口一致 */
   function mockRexxar(state: FakeState): void {
@@ -196,8 +198,8 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
             { status: 200, headers: { 'Content-Type': 'application/json' } },
           );
         }
-        if (/\/comment\/[^/]+$/.test(url)) {
-          return new Response(JSON.stringify({ vote_count: state.voted, is_voted: state.voted > 0 }), {
+        if (/\/group\/topic\/\d+\/comment\/[^/]+$/.test(url)) {
+          return new Response(JSON.stringify({ comment: { id: '777888', vote_count: state.voted } }), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
           });
@@ -214,8 +216,11 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
         state.reactions = Math.max(0, state.reactions - (state.reacted ? 1 : 0));
         state.reacted = false;
       }
-      else if (/\/vote$/.test(url)) state.voted += 1;
-      else if (/\/unvote$/.test(url)) state.voted = Math.max(0, state.voted - 1);
+      else if (/\/vote$/.test(url)) {
+        if (url === acceptedVoteUrl) state.voted += 1;
+      } else if (/\/unvote$/.test(url)) {
+        if (url === acceptedVoteUrl.replace(/\/vote$/, '/unvote')) state.voted = Math.max(0, state.voted - 1);
+      }
       return new Response(JSON.stringify({ r: 0 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }) as typeof fetch;
   }
@@ -241,30 +246,24 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
     return pred();
   };
 
-  it('楼层赞：走 /comment/<cid>/vote，赞数回读后更新', async () => {
+  it('楼层赞：页面没反应时按候选接口逐个试，命中后赞数 +1', async () => {
     const state = { collected: false, reactions: 0, reacted: false, voted: 3 };
     mockRexxar(state);
+    acceptedVoteUrl = 'https://www.douban.com/j/group/topic/999/comment/777888/vote';
     const shadow = boot();
 
     shadow.querySelector<HTMLElement>('[data-act="vote-comment"]')!.click();
     await settle(1100);
 
-    expect(
-      calls.some((c) => c === 'POST https://m.douban.com/rexxar/api/v2/group/topic/999/comment/777888/vote'),
-    ).toBe(true);
+    expect(calls.some((c) => c === `POST ${acceptedVoteUrl}`)).toBe(true);
     expect(state.voted).toBe(4);
     const btn = shadow.querySelector<HTMLElement>('[data-act="vote-comment"]');
     expect(btn?.className).toContain('on');
     expect(btn?.textContent).toContain('4');
 
-    // 再点一次是取消：走 /unvote（同样先点页面、等 700ms 再回落到接口）
+    // 再点一次是取消：候选里的 /unvote 命中
     btn!.click();
-    expect(
-      await waitFor(() =>
-        calls.some((c) => c === 'POST https://m.douban.com/rexxar/api/v2/group/topic/999/comment/777888/unvote'),
-      ),
-    ).toBe(true);
-    expect(state.voted).toBe(3);
+    expect(await waitFor(() => state.voted === 3, 6000)).toBe(true);
   });
 
   it('收藏：先选收藏夹，再带 doulist_id 收藏；再点一次取消', async () => {

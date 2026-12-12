@@ -349,34 +349,95 @@ export interface CommentVoteResult {
   liked: boolean | null;
 }
 
+/** 单条楼层的真值（这个接口实测 200 可用，是点赞唯一可靠的裁判） */
+export interface CommentState {
+  exists: boolean;
+  voteCount: number | null;
+}
+
+export async function readCommentState(topicId: string, cid: string): Promise<CommentState> {
+  const id = numericId(cid);
+  const json = await rexxarGet(`/group/topic/${topicId}/comment/${id}`);
+  if (!json) return { exists: false, voteCount: null };
+  const comment = asRecord(json['comment'] ?? json);
+  const count = Number(comment['vote_count'] ?? comment['likes'] ?? Number.NaN);
+  return { exists: true, voteCount: Number.isFinite(count) ? count : null };
+}
+
 /**
  * 楼层赞 / 取消。
  *
- * 实测（用户端真实日志 + 本机探测）：
- *   `/rexxar/api/v2/comment/<cid>/vote`      → 404 traversal_error（这个路由根本不存在）
- *   `/rexxar/api/v2/group/topic/<tid>/comment/<cid>/vote` → 400 comment not found（路由存在）
- * 所以必须走**话题内嵌**的路径，取消同理走 `/unvote`。
+ * 试错记录（都是实测，不是猜）：
+ *   POST /rexxar/api/v2/comment/<cid>/vote                     → 400 invalid_request（路由不对）
+ *   POST /rexxar/api/v2/group/topic/<tid>/comment/<cid>/vote    → 404 traversal_error（不存在）
+ * 但 `GET /rexxar/api/v2/group/topic/<tid>/comment/<cid>` 是 **200**，能读到 vote_count。
+ *
+ * 所以策略是：**用能读到的真值当裁判，把候选写接口逐个试**，
+ * 只有赞数真的朝目标方向变了才算成功。写接口猜错也不会骗人。
  */
+export function commentVoteCandidates(topicId: string, cid: string, want: boolean): string[] {
+  const id = numericId(cid);
+  const action = want ? 'vote' : 'unvote';
+  const www = 'https://www.douban.com';
+  const rex = 'https://m.douban.com/rexxar/api/v2';
+  return [
+    `${www}/j/group/topic/${topicId}/comment/${id}/${action}`,
+    `${www}/j/group/comment/${id}/${action}`,
+    `${www}/j/comment/${id}/${action}`,
+    `${www}/group/topic/${topicId}/comment/${id}/${action}`,
+    `${rex}/comment/${id}/${action}`,
+  ];
+}
+
 export async function voteComment(
   topicId: string,
   cid: string,
   ck: string,
   want: boolean,
 ): Promise<CommentVoteResult> {
-  const id = numericId(cid);
-  const base = `/group/topic/${topicId}/comment/${id}`;
-  const post = await rexxarPost(`${base}/${want ? 'vote' : 'unvote'}`, ck);
-  if (post.ok) {
-    const parsed = (() => {
+  const before = await readCommentState(topicId, cid);
+  let lastMsg = '';
+
+  for (const url of commentVoteCandidates(topicId, cid, want)) {
+    let status = 0;
+    try {
+      const body = new URLSearchParams();
+      if (ck) body.set('ck', ck);
+      const resp = await fetch(url, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json, text/plain, */*' },
+        body: body.toString(),
+      });
+      status = resp.status;
+      const text = await resp.text();
+      let msg = '';
       try {
-        const json = asRecord(JSON.parse(post.body));
-        const count = Number(json['vote_count'] ?? json['count'] ?? Number.NaN);
-        return Number.isFinite(count) ? count : null;
+        const json = asRecord(JSON.parse(text));
+        msg = String(json['msg'] ?? '');
       } catch {
-        return null;
+        msg = text.slice(0, 60).replace(/<[^>]+>/g, ' ').trim();
       }
-    })();
-    return { ok: true, reason: '', voteCount: parsed, liked: want };
+      recordAction(`POST ${url}`, `${status} ${msg}`.trim());
+      if (!resp.ok) {
+        lastMsg = msg || `HTTP ${status}`;
+        continue;
+      }
+    } catch (err) {
+      recordAction(`POST ${url}`, `network-error ${err instanceof Error ? err.message : String(err)}`);
+      continue;
+    }
+
+    // 关键：只认「赞数真的朝目标方向变了」
+    const after = await readCommentState(topicId, cid);
+    if (before.voteCount !== null && after.voteCount !== null) {
+      const delta = after.voteCount - before.voteCount;
+      if (want ? delta > 0 : delta < 0) {
+        return { ok: true, reason: '', voteCount: after.voteCount, liked: want };
+      }
+    }
+    lastMsg = status === 200 ? '接口返回成功但赞数没变' : lastMsg;
   }
-  return { ok: false, reason: post.msg || '豆瓣没有确认这次点赞', voteCount: null, liked: null };
+
+  return { ok: false, reason: lastMsg || '豆瓣没有确认这次点赞', voteCount: before.voteCount, liked: null };
 }
