@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { resetAdoptedDialogs, watchForPageDialog } from '../src/app/native-ui/page-dialog.js';
+import { adoptCollectDialog, resetAdoptedDialogs, watchForPageDialog } from '../src/app/native-ui/page-dialog.js';
 import { handFileToPageUploader } from '../src/app/native-ui/reply-image.js';
 
 const origWindow = globalThis.window;
@@ -213,6 +213,37 @@ describe('发图：file 输入被藏起来时先点「图片」按钮再上传',
     const result = await handFileToPageUploader([new File(['x'], 'b.png', { type: 'image/png' })], doc, 1500);
     expect(result.attached).toBe(true);
     expect(result.fieldNames).toContain('photo_id');
+  });
+});
+
+describe('收藏夹弹层：豆瓣是「预渲染 + 只切显示」，不发任何请求', () => {
+  it('页面里本来就有的收藏夹弹层会被接到界面上（不再等新节点）', () => {
+    const dom = boot(`<!doctype html><html><body><div id="content"><div id="wrapper">
+      <div class="collect-dialog" style="display:none">
+        <h3>收藏到豆列</h3>
+        <ul>
+          <li><a href="/doulist/555/">看剧记录</a></li>
+          <li><a href="/doulist/777/">综艺吐槽</a></li>
+        </ul>
+        <button>确定</button>
+      </div>
+    </div></div></body></html>`);
+    const doc = dom.window.document;
+
+    const adopted = adoptCollectDialog(doc);
+    expect(adopted).toBeTruthy();
+    expect(doc.body.contains(adopted!)).toBe(true);
+    expect(adopted!.classList.contains('da-adopted-dialog')).toBe(true);
+    expect(adopted!.textContent).toContain('收藏到豆列');
+
+    resetAdoptedDialogs();
+  });
+
+  it('普通区块里出现「收藏」两个字不会被误当成弹层搬上来', () => {
+    const dom = boot(`<!doctype html><html><body><div id="content"><div id="wrapper">
+      <div class="topic-opt"><a class="lnk-fav">收藏</a></div>
+    </div></div></body></html>`);
+    expect(adoptCollectDialog(dom.window.document)).toBeNull();
   });
 });
 

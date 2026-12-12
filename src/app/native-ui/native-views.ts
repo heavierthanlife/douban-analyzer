@@ -19,7 +19,7 @@ import {
   voteComment,
   type DoulistEntry,
 } from './douban-actions.js';
-import { watchForPageDialog } from './page-dialog.js';
+import { adoptCollectDialog, watchForPageDialog } from './page-dialog.js';
 import { describeRequests, findRequest } from './net-spy.js';
 import { recordAction } from './douban-actions.js';
 import { handFileToPageUploader } from './reply-image.js';
@@ -2029,6 +2029,11 @@ function renderTopicShell(
 
         void (async () => {
           const origBtn = findCommentVoteControl(cid);
+          if (!origBtn) {
+            // 常见情况：滚到后面的分页楼层，这些楼层是抓下来的、不在当前 DOM 里，
+            // 页面上根本没有可点的按钮 —— 直接走接口，别在这里卡住。
+            recordAction('vote-dom-miss', `cid=${cid} 当前 DOM 里没有这一层（多页阅读的常态）`);
+          }
           if (origBtn) {
             const beforeCount = countOf(origBtn);
             realClick(origBtn);
@@ -2173,7 +2178,9 @@ function renderTopicShell(
             realClick(control);
             await new Promise((r) => window.setTimeout(r, 700));
             recordAction('collect-dom', describeRequests(1800).join(' | ') || '(页面没发请求)');
-            const dialog = await watchForPageDialog(2200);
+            // 先看「页面里本来就有、刚被显示出来」的收藏夹弹层（实测这种最常见）
+            const existing = adoptCollectDialog();
+            const dialog = existing ?? (await watchForPageDialog(1800));
             if (dialog) {
               showMiniToast(shadow, '请在弹窗里选择收藏夹');
               for (let i = 0; i < 12; i += 1) {

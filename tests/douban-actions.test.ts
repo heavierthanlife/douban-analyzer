@@ -22,7 +22,7 @@ interface Call {
  * 造一个假的 rexxar：状态存在 `state` 里，POST 改状态，GET 读状态。
  * 用真接口的语义（is_collected / reactions_count / vote_count）来模拟。
  */
-function fakeRexxar(init: { collected?: boolean; reactions?: number; voted?: number; acceptPost?: boolean }) {
+function fakeRexxar(init: { collected?: boolean; reactions?: number; voted?: number; acceptPost?: boolean; commentVoteUrl?: string }) {
   const state = {
     collected: init.collected ?? false,
     reactions: init.reactions ?? 0,
@@ -30,6 +30,7 @@ function fakeRexxar(init: { collected?: boolean; reactions?: number; voted?: num
     reacted: false,
     voted: init.voted ?? 0,
     acceptPost: init.acceptPost ?? true,
+    commentVoteUrl: init.commentVoteUrl ?? '',
   };
   const calls: Call[] = [];
 
@@ -44,6 +45,13 @@ function fakeRexxar(init: { collected?: boolean; reactions?: number; voted?: num
           JSON.stringify({ is_collected: state.collected, reactions_count: state.reactions, reaction_type: state.reacted ? 1 : 0 }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
+      }
+      // 评论真值：GET /rexxar/api/v2/group/topic/<tid>/comment/<cid>
+      if (/\/group\/topic\/\d+\/comment\/[^/]+$/.test(url)) {
+        return new Response(JSON.stringify({ comment: { id: '777888', vote_count: state.voted } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
       }
       if (/\/comment\/[^/]+$/.test(url)) {
         return new Response(JSON.stringify({ vote_count: state.voted, is_voted: state.voted > 0 }), {
@@ -78,9 +86,17 @@ function fakeRexxar(init: { collected?: boolean; reactions?: number; voted?: num
         state.reacted = true;
       }
     } else if (/\/vote$/.test(url)) {
-      state.voted += 1;
+      // 只有被指定的那条候选真的生效
+      if (state.commentVoteUrl && url === state.commentVoteUrl) state.voted += 1;
+      else if (!state.commentVoteUrl) {
+        return new Response(JSON.stringify({ r: 1 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
     } else if (/\/unvote$/.test(url)) {
-      state.voted = Math.max(0, state.voted - 1);
+      if (state.commentVoteUrl && url === state.commentVoteUrl.replace('/vote', '/unvote')) {
+        state.voted = Math.max(0, state.voted - 1);
+      } else if (!state.commentVoteUrl) {
+        return new Response(JSON.stringify({ r: 1 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
     } else {
       return new Response(JSON.stringify({ code: 404, msg: 'traversal_error' }), { status: 404 });
     }
@@ -168,18 +184,26 @@ describe('赞 / 收藏 走豆瓣 rexxar 接口，且回读真值校验', () => {
     expect(res.reason).toBeTruthy();
   });
 
-  it('楼层赞：/comment/<cid>/vote 与 /unvote，赞数回读校验', async () => {
-    const fake = fakeRexxar({ voted: 3 });
+  it('楼层赞：候选写接口逐个试，只有评论真值的赞数变了才算成功', async () => {
+    // 只有第一条候选真的生效；其余返回 200 但什么都不改 —— 用来验证「不假装成功」
+    const accepted = 'https://www.douban.com/j/group/topic/999/comment/777888/vote';
+    const fake = fakeRexxar({ voted: 3, commentVoteUrl: accepted });
     const up = await voteComment('999', '777888', 'ck1', true);
     expect(up.ok).toBe(true);
     expect(up.voteCount).toBe(4);
-    // 必须走话题内嵌路径（/comment/<id>/vote 实测是 404）
-    expect(fake.calls.some((c) => c.url.endsWith('/group/topic/999/comment/777888/vote'))).toBe(true);
+    expect(fake.calls.some((c) => c.url === accepted)).toBe(true);
 
     const down = await voteComment('999', '777888', 'ck1', false);
     expect(down.ok).toBe(true);
     expect(down.voteCount).toBe(3);
-    expect(fake.calls.some((c) => c.url.endsWith('/group/topic/999/comment/777888/unvote'))).toBe(true);
+  });
+
+  it('候选接口返回 200 但赞数没变 → 判失败（绝不假装）', async () => {
+    const fake = fakeRexxar({ voted: 3 });
+    const res = await voteComment('999', '777888', 'ck1', true);
+    expect(res.ok).toBe(false);
+    expect(res.reason).toBeTruthy();
+    expect(fake.state.voted).toBe(3);
   });
 
   it('真值读不到时不猜状态', async () => {
