@@ -3,6 +3,7 @@ import { installDoubanCleaner } from './douban-clean.js';
 import { installNativeViews } from './native-ui/native-views.js';
 import { installOriginalPullPager } from './original-pull-pager.js';
 import { installNetworkSpy } from './native-ui/net-spy.js';
+import { installThirdPartyLinkPrompt } from './native-ui/third-party-links.js';
 
 declare global {
   interface Window {
@@ -22,6 +23,8 @@ async function bootClient(): Promise<void> {
   installAppShim('client');
   // 先装侦察器：后面「楼层赞 / 选收藏夹」要靠它学到豆瓣页面真正请求的接口
   installNetworkSpy();
+  // 第三方链接：不在 App 内跳转/另开，先问一句再交给系统浏览器
+  installThirdPartyLinkPrompt();
   installDoubanCleaner();
 
   // 等 shim 与面板宿就绪后再接管准原生视图，确保 AI 入口按钮完美融合不闪烁

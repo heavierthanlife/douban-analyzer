@@ -40,7 +40,8 @@ class BridgeHost(
     private val onDarkModeChanged: (dark: Boolean) -> Unit,
     private val onNativeUiChanged: (on: Boolean) -> Unit,
     private val onContentReady: (layer: String) -> Unit,
-    private val onOpenInApp: (url: String) -> Unit
+    private val onOpenInApp: (url: String) -> Unit,
+    private val onOpenExternal: (url: String) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val prefs: SharedPreferences =
@@ -86,6 +87,11 @@ class BridgeHost(
             "utility" -> utilityOverlayOpen = open
             else -> mainOverlayOpen = open
         }
+    }
+
+    fun openExternal(url: String) {
+        if (url.isBlank()) return
+        mainHandler.post { onOpenExternal(url) }
     }
 
     fun openInApp(url: String) {
@@ -498,6 +504,10 @@ class JsBridgeEndpoint(
     /** 设置页里点「打开豆列」：交给 App 内的详情层展示 */
     @JavascriptInterface
     fun openInApp(url: String) = host.openInApp(url)
+
+    /** 第三方链接确认后用系统默认浏览器打开 */
+    @JavascriptInterface
+    fun openExternal(url: String) = host.openExternal(url)
 
     @JavascriptInterface
     fun markEngineReady() = host.markEngineReady()
