@@ -758,6 +758,36 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(shadow.querySelector('.nu-reply-sheet')).toBeNull();
   });
 
+  it('回帖抽屉：页面里没有 file 输入时，图片仍然落到豆瓣认的 img 字段', async () => {
+    // 老代码在这种情况下退回 file，服务端直接把图丢掉 —— 必须退回 img
+    const withForm = talksPage(0, 1, 1, ['c1'], replyForm(false));
+    const posts: Array<BodyInit | null | undefined> = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? 'GET').toUpperCase() === 'POST') {
+        posts.push(init?.body);
+        return new Response(talksPage(0, 1, 1, ['c1'], replyForm(false)), { status: 200 });
+      }
+      return new Response(withForm, { status: 200 });
+    }) as typeof fetch;
+
+    const { dom, shadow } = bootTopic(withForm, 'https://www.douban.com/group/topic/777/');
+    shadow.querySelector<HTMLElement>('[data-act="open-reply"]')!.click();
+    const fileInput = shadow.querySelector<HTMLInputElement>('input[data-role="file"]')!;
+    const file = new File(['fake-png'], 'noform.png', { type: 'image/png' });
+    Object.defineProperty(fileInput, 'files', { value: [file], configurable: true });
+    fileInput.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+
+    shadow.querySelector<HTMLTextAreaElement>('.nu-reply-textarea')!.value = '没有 file 输入';
+    shadow.querySelector<HTMLElement>('[data-r="send"]')!.click();
+    await new Promise((r) => setTimeout(r, 80));
+
+    expect(posts).toHaveLength(1);
+    const fd = posts[0] as FormData;
+    expect(fd).toBeInstanceOf(FormData);
+    expect(fd.get('img')).toBeInstanceOf(File);
+    expect(fd.get('file')).toBeNull();
+  });
+
   it('整座楼都缓存过之后，重进楼层仍在、可上下无缝滚动', async () => {
     const page1 = talksPage(0, 1, 2, ['a1', 'a2'], replyForm(true));
     const page2 = talksPage(100, 2, 2, ['b1'], replyForm(true));

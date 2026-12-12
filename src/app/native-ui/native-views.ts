@@ -1775,9 +1775,10 @@ function renderTopicShell(
       if (payload.files.length > 0) {
         const fd = new FormData();
         for (const [k, v] of fields) fd.set(k, v);
-        // 图片字段名沿用原页面自己的 file 输入，猜错就退回豆瓣惯用的 file
+        // 图片字段名沿用原页面自己的 file 输入；拿不到表单就退回豆瓣实测的 img
+        // （以前退回 file，服务端不认，图被静默丢掉只剩文字）
         const fileField =
-          form?.querySelector<HTMLInputElement>('input[type="file"]')?.getAttribute('name')?.trim() || 'file';
+          form?.querySelector<HTMLInputElement>('input[type="file"]')?.getAttribute('name')?.trim() || 'img';
         for (const f of payload.files) fd.append(fileField, f, f.name || 'image.jpg');
         body = fd;
       } else {
