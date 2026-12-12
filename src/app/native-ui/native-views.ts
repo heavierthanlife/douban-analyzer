@@ -396,6 +396,13 @@ const NATIVE_UI_CSS = `
   font: 600 13.5px/1 system-ui, sans-serif;
   cursor: pointer;
 }
+.nu-load-more[disabled] { opacity: 0.6; }
+.nu-list-end {
+  text-align: center;
+  color: var(--nu-muted);
+  font: 500 12px/1.6 system-ui, sans-serif;
+  padding: 14px 0 8px;
+}
 .nu-bottom-bar {
   position: fixed;
   left: 0;
@@ -2716,6 +2723,97 @@ function renderGroupShell(
     return '<span class="nu-read-pill read" title="看过了，没有新回复">已读</span>';
   };
 
+  /** 一条帖子卡片（翻页追加时复用同一份 HTML，避免两处渲染走样） */
+  const cardHtml = (t: ParsedGroupThread): string => `
+          <a class="nu-thread-card" href="${escapeHtml(t.url)}" data-gact="open-thread" data-tid="${escapeHtml(t.topicId)}" data-replies="${t.replies}">
+            <div class="nu-thread-title">
+              ${t.isTop ? '<span class="nu-tag top">置顶</span>' : ''}
+              ${t.isElite ? '<span class="nu-tag elite">精</span>' : ''}
+              ${escapeHtml(t.title)}
+            </div>
+            <div class="nu-thread-meta">
+              <span class="nu-thread-author">${escapeHtml(t.authorName || '组员')}${t.lastReply ? ` · ${escapeHtml(t.lastReply)}` : ''}</span>
+              <span class="nu-reply-pill">${t.replies > 0 ? `${t.replies} 回复` : '0 回复'}</span>
+              ${readPill(t.topicId, t.replies)}
+            </div>
+          </a>`;
+
+  const footHtml = (): string => {
+    if (loadingMore) return '<button class="nu-load-more" data-gact="load-more" disabled>正在加载更多帖子…</button>';
+    if (!nextPageUrl) return `<div class="nu-list-end">已经到底了 · 共 ${threads.length} 条</div>`;
+    return `<button class="nu-load-more" data-gact="load-more">加载更多帖子（已显示 ${threads.length} 条）</button>`;
+  };
+
+  const refreshFoot = (): void => {
+    const foot = wrap.querySelector('.nu-list-foot');
+    if (foot) foot.innerHTML = footHtml();
+  };
+
+  /** 只往列表尾巴上追加，不重绘整页 —— 否则滚动位置会被拉回顶部 */
+  const appendCards = (fresh: ParsedGroupThread[]): void => {
+    const list = wrap.querySelector('.nu-thread-list');
+    if (!list || fresh.length === 0) return;
+    list.insertAdjacentHTML('beforeend', fresh.map(cardHtml).join(''));
+  };
+
+  let emptyPages = 0;
+
+  /**
+   * 往后翻一页。豆丁页脚只给数字页码、不给 next 链接，
+   * 早期实现因此永远停在第一页（每页 30 条之后再也翻不到）。
+   */
+  const loadMore = (): void => {
+    if (!nextPageUrl || loadingMore) return;
+    loadingMore = true;
+    refreshFoot();
+    const targetUrl = nextPageUrl;
+    void fetch(targetUrl, { credentials: 'include' })
+      .then((r) => r.text())
+      .then((html) => {
+        const doc = parseHtml(html);
+        const page = parseGroupFromDoc(doc, targetUrl);
+        const more = page?.threads ?? parseGroupThreadsFromDoc(doc, targetUrl);
+        const seen = new Set(threads.map((x) => x.topicId));
+        const fresh = more.filter((x) => !seen.has(x.topicId));
+        for (const x of fresh) threads.push(x);
+        nextPageUrl = page ? page.nextPageUrl : null;
+        appendCards(fresh);
+        // 这一页全是置顶老帖（没有新内容）时，接着翻下一页，但别无限翻
+        if (fresh.length === 0 && nextPageUrl) {
+          emptyPages += 1;
+          loadingMore = false;
+          if (emptyPages <= 3) loadMore();
+          return;
+        }
+        emptyPages = 0;
+      })
+      .catch(() => {
+        nextPageUrl = null;
+        showMiniToast(shadow, '加载更多失败，稍后再试');
+      })
+      .finally(() => {
+        loadingMore = false;
+        refreshFoot();
+        armAutoLoad();
+      });
+  };
+
+  /** 滚到列表底部就自动翻页；不支持 IntersectionObserver 时保留按钮手动点 */
+  let observer: IntersectionObserver | null = null;
+  const armAutoLoad = (): void => {
+    if (typeof IntersectionObserver === 'undefined') return;
+    observer?.disconnect();
+    const btn = wrap.querySelector<HTMLElement>('[data-gact="load-more"]');
+    if (!btn) return;
+    observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) loadMore();
+      },
+      { rootMargin: '320px 0px' },
+    );
+    observer.observe(btn);
+  };
+
   const paint = (): void => {
     const h = initial.header;
     const darkIcon = wrap.classList.contains('dark') ? '☀️' : '🌙';
@@ -2752,33 +2850,8 @@ function renderGroupShell(
         <button class="nu-chip" data-gact="orig">原网页</button>
       </div>
 
-      <div class="nu-thread-list">
-        ${threads
-          .map(
-            (t) => `
-          <a class="nu-thread-card" href="${escapeHtml(t.url)}" data-gact="open-thread" data-tid="${escapeHtml(t.topicId)}" data-replies="${t.replies}">
-            <div class="nu-thread-title">
-              ${t.isTop ? '<span class="nu-tag top">置顶</span>' : ''}
-              ${t.isElite ? '<span class="nu-tag elite">精</span>' : ''}
-              ${escapeHtml(t.title)}
-            </div>
-            <div class="nu-thread-meta">
-              <span class="nu-thread-author">${escapeHtml(t.authorName || '组员')}${t.lastReply ? ` · ${escapeHtml(t.lastReply)}` : ''}</span>
-              <span class="nu-reply-pill">${t.replies > 0 ? `${t.replies} 回复` : '0 回复'}</span>
-              ${readPill(t.topicId, t.replies)}
-            </div>
-          </a>`,
-          )
-          .join('')}
-      </div>
-
-      ${
-        nextPageUrl
-          ? `<button class="nu-load-more" data-gact="load-more" ${loadingMore ? 'disabled' : ''}>${
-              loadingMore ? '正在加载更多帖子…' : '加载更多帖子'
-            }</button>`
-          : ''
-      }
+      <div class="nu-thread-list">${threads.map(cardHtml).join('')}</div>
+      <div class="nu-list-foot">${footHtml()}</div>
     `;
   };
 
@@ -2805,29 +2878,13 @@ function renderGroupShell(
         reads = markTopicRead(tid, replies, Date.now(), reads);
       }
       return;
-    } else if (act === 'load-more' && nextPageUrl && !loadingMore) {
-      loadingMore = true;
-      paint();
-      const targetUrl = nextPageUrl;
-      void fetch(targetUrl, { credentials: 'include' })
-        .then((r) => r.text())
-        .then((html) => {
-          const doc = parseHtml(html);
-          const more = parseGroupThreadsFromDoc(doc, targetUrl);
-          const seen = new Set(threads.map((t) => t.topicId));
-          for (const t of more) if (!seen.has(t.topicId)) threads.push(t);
-          const nextHref = doc.querySelector<HTMLAnchorElement>('.paginator .next a[href]')?.getAttribute('href');
-          nextPageUrl = nextHref ? new URL(nextHref, targetUrl).toString() : null;
-        })
-        .catch(() => showMiniToast(shadow, '加载失败'))
-        .finally(() => {
-          loadingMore = false;
-          paint();
-        });
+    } else if (act === 'load-more') {
+      loadMore();
     }
   });
 
   paint();
+  armAutoLoad();
   return {
     setDark: (dark: boolean) => {
       wrap.classList.toggle('dark', dark);

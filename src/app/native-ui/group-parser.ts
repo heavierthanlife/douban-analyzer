@@ -34,6 +34,73 @@ function clean(s: string | null | undefined): string {
   return (s ?? '').replace(/\s+/g, ' ').trim();
 }
 
+/**
+ * 小组页的「下一页」。
+ *
+ * 老代码只认 `.paginator .next a[href]`，可豆瓣现在**不给 next 链接**了 ——
+ * 页脚只有一串数字（1 2 3 … N），于是 nextPageUrl 永远是 null，
+ * App 里每个组都只剩首页那 30 条，后面的帖子根本翻不到。
+ *
+ * 这里按三步推：
+ *  1. 有 `.next a` 就用它（老页面/其他版式）；
+ *  2. 否则在页码链接里挑「比当前 start 大的最小值」；
+ *  3. 只剩总页数时，用本页条数当步长算下一页。
+ */
+function deriveNextPageUrl(doc: Document, currentUrl: string, perPage: number): string | null {
+  const abs = (href: string | null | undefined): string | null => {
+    if (!href) return null;
+    try {
+      return new URL(href, currentUrl).toString();
+    } catch {
+      return null;
+    }
+  };
+  let currentStart = 0;
+  try {
+    currentStart = Number(new URL(currentUrl).searchParams.get('start') ?? '0') || 0;
+  } catch {
+    currentStart = 0;
+  }
+
+  const explicit = abs(
+    doc.querySelector<HTMLAnchorElement>('.paginator .next a[href], .pagination .next a[href], a.next[href]')?.getAttribute('href'),
+  );
+  if (explicit) return explicit;
+
+  const scope = doc.querySelector('.paginator, .pagination') ?? doc;
+  let best: { url: string; start: number } | null = null;
+  for (const a of Array.from(scope.querySelectorAll<HTMLAnchorElement>('a[href]'))) {
+    const url = abs(a.getAttribute('href'));
+    if (!url) continue;
+    let start: number;
+    try {
+      const raw = new URL(url).searchParams.get('start');
+      start = raw === null ? 0 : Number(raw);
+    } catch {
+      continue;
+    }
+    if (!Number.isFinite(start) || start <= currentStart) continue;
+    if (!best || start < best.start) best = { url, start };
+  }
+  if (best) return best.url;
+
+  // 3) 页码只给了总页数：当前页 + 1
+  const total = Number(doc.querySelector<HTMLElement>('.paginator .thispage')?.dataset?.['totalPage'] ?? '');
+  if (total > 0 && perPage > 0) {
+    const currentPage = Math.floor(currentStart / perPage) + 1;
+    if (currentPage < total) {
+      try {
+        const next = new URL(currentUrl);
+        next.searchParams.set('start', String(currentStart + perPage));
+        return next.toString();
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
 export function parseGroupThreadsFromDoc(doc: Document, baseHref = 'https://www.douban.com/'): ParsedGroupThread[] {
   const out: ParsedGroupThread[] = [];
   const seen = new Set<string>();
@@ -168,8 +235,7 @@ export function parseGroupFromDoc(doc: Document, currentUrl: string): ParsedGrou
     }
   }
 
-  const nextHref = doc.querySelector<HTMLAnchorElement>('.paginator .next a[href]')?.getAttribute('href');
-  const nextPageUrl = nextHref ? new URL(nextHref, currentUrl).toString() : null;
+  const nextPageUrl = deriveNextPageUrl(doc, currentUrl, threads.length);
 
   return {
     isSpecificGroup,

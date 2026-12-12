@@ -136,6 +136,42 @@ describe('准原生解析器：帖子 & 小组', () => {
     expect(group!.threads[1]?.replies).toBe(210);
     expect(group!.nextPageUrl).toBe('https://www.douban.com/group/728481/?start=25');
   });
+
+  it('parseGroupFromDoc：豆瓣只给数字页码（没有 .next a）时也能推出下一页', () => {
+    // 现场抓到的真实页脚：<span class="thispage" data-total-page="684">1</span> 加一串 <?start=30>2</a>
+    const pager = (current: number, total: number, extra: string): string =>
+      `<div class="paginator"><span class="prev">&lt;前页</span><span class="thispage" data-total-page="${total}">${current}</span>${extra}</div>`;
+    const row = (id: string): string =>
+      `<tr><td class="title"><a href="/group/topic/${id}/">帖子${id}</a></td><td><a href="/people/a/">甲</a></td><td>3</td><td class="time">12-11</td></tr>`;
+
+    // 第 1 页：只有「2 3 …」这类数字链接，挑最小的那个
+    const page1 = new JSDOM(
+      `<html><body><div id="group-info"><h1>音综讨论组</h1></div><table class="olt">${row('1')}</table>
+       ${pager(1, 684, '<a href="?start=30">2</a><a href="?start=60">3</a><a href="?start=20490">683</a>')}</body></html>`,
+      { url: 'https://www.douban.com/group/728481/' },
+    );
+    expect(parseGroupFromDoc(page1.window.document, 'https://www.douban.com/group/728481/')!.nextPageUrl).toBe(
+      'https://www.douban.com/group/728481/?start=30',
+    );
+
+    // 第 2 页：要给的是 60，而不是又回到 30
+    const page2 = new JSDOM(
+      `<html><body><div id="group-info"><h1>音综讨论组</h1></div><table class="olt">${row('2')}</table>
+       ${pager(2, 684, '<a href="?start=0">1</a><a href="?start=30">2</a><a href="?start=60">3</a>')}</body></html>`,
+      { url: 'https://www.douban.com/group/728481/?start=30' },
+    );
+    expect(parseGroupFromDoc(page2.window.document, 'https://www.douban.com/group/728481/?start=30')!.nextPageUrl).toBe(
+      'https://www.douban.com/group/728481/?start=60',
+    );
+
+    // 最后一页：没有更大的 start，也没有总页数可用 → 不再翻
+    const last = new JSDOM(
+      `<html><body><div id="group-info"><h1>音综讨论组</h1></div><table class="olt">${row('3')}</table>
+       ${pager(2, 2, '<a href="?start=0">1</a>')}</body></html>`,
+      { url: 'https://www.douban.com/group/728481/?start=30' },
+    );
+    expect(parseGroupFromDoc(last.window.document, 'https://www.douban.com/group/728481/?start=30')!.nextPageUrl).toBeNull();
+  });
 });
 
 describe('准原生视图交互：过滤、倒序、融合 AI 入口、切回原网页、大图灯箱', () => {
@@ -593,6 +629,45 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     const shadow = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
     return { dom, shadow };
   }
+
+  it('小组首页：数字页码也能翻页，按钮把后续帖子追加进来且不重绘已加载的', async () => {
+    const row = (id: string, title: string): string =>
+      `<tr><td class="title"><a href="/group/topic/${id}/">${title}</a></td><td><a href="/people/a/">甲</a></td><td>3</td><td class="time">12-11</td></tr>`;
+    const page1 = `<html><body>
+      <div id="group-info"><h1>音综讨论组</h1><span class="member-num">34000人</span></div>
+      <table class="olt"><tr class="th"><td>讨论</td></tr>${row('101', '首页帖子A')}${row('102', '首页帖子B')}</table>
+      <div class="paginator"><span class="prev">&lt;前页</span><span class="thispage" data-total-page="2">1</span><a href="?start=30">2</a></div>
+    </body></html>`;
+    const page2 = `<html><body>
+      <div id="group-info"><h1>音综讨论组</h1></div>
+      <table class="olt"><tr class="th"><td>讨论</td></tr>${row('201', '第二页帖子C')}</table>
+      <div class="paginator"><span class="prev">&lt;前页</span><span class="thispage" data-total-page="2">2</span><a href="?start=0">1</a></div>
+    </body></html>`;
+
+    const fetched: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      fetched.push(String(input));
+      return new Response(page2, { status: 200 });
+    }) as typeof fetch;
+
+    const { shadow } = bootTopic(page1, 'https://www.douban.com/group/728481/');
+    expect(shadow.textContent).toContain('首页帖子A');
+    const btn = shadow.querySelector<HTMLElement>('[data-gact="load-more"]');
+    expect(btn).toBeTruthy();
+    expect(btn!.textContent).toContain('加载更多帖子');
+
+    btn!.click();
+    await new Promise((r) => setTimeout(r, 80));
+
+    expect(fetched).toEqual(['https://www.douban.com/group/728481/?start=30']);
+    expect(shadow.textContent).toContain('第二页帖子C');
+    // 追加而不是重绘：原来的帖子还在
+    expect(shadow.textContent).toContain('首页帖子A');
+    expect(shadow.textContent).toContain('首页帖子B');
+    // 到最后一页：按钮消失，改成明确的到底提示
+    expect(shadow.querySelector('[data-gact="load-more"]')).toBeNull();
+    expect(shadow.textContent).toContain('已经到底了');
+  });
 
   it('第 2 页打开时，点「加载第 1 页」会把上一页拼到最前面，楼层连成一条线', async () => {
     const page2 = talksPage(100, 2, 3, ['p2a', 'p2b'], replyForm(true));
