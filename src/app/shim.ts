@@ -464,7 +464,7 @@ export function installAppShim(role: ShimRole, bridgeInput?: AndroidBridgeApi): 
   const fakeChrome = {
     runtime: {
       lastError: null as { message: string } | null,
-      getManifest: () => ({ version, name: '豆瓣小组 AI' }),
+      getManifest: () => ({ version, name: '音综组摸鱼器' }),
       getURL: (path: string) => `https://appassets.androidplatform.net/web/${path.replace(/^\/+/, '')}`,
       openOptionsPage: async () => {
         bridge.openOptions('');
@@ -561,7 +561,7 @@ export function installAppShim(role: ShimRole, bridgeInput?: AndroidBridgeApi): 
     },
     notifications: {
       create: async (opts: { title?: string; message?: string }) => {
-        bridge.notify(opts.title ?? '豆瓣小组 AI', opts.message ?? '');
+        bridge.notify(opts.title ?? '音综组摸鱼器', opts.message ?? '');
         return '1';
       },
     },
