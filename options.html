@@ -624,6 +624,19 @@
       </section>
 
       <section class="card">
+        <h2>我的豆列</h2>
+        <p class="hint" style="margin: 0 0 8px">
+          这里的列表来自你在帖子页点「收藏」时读到的数据（豆瓣的 <code>available_doulists</code> 接口）。
+          豆列内容与改名仍然以豆瓣网页为准；在帖子页收藏一次即可刷新这份列表。
+        </p>
+        <div id="doulist-list" class="hint">读取中…</div>
+        <div class="row" style="margin-top: 10px">
+          <button id="doulist-refresh">重新读取缓存</button>
+          <button id="doulist-clear">清空本地记录</button>
+        </div>
+      </section>
+
+      <section class="card">
         <h2>状态</h2>
         <div id="status-body" class="hint">读取中…</div>
       </section>

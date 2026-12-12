@@ -12,25 +12,21 @@ import { attachPullToPrev } from '../pull-pager.js';
 import {
   clearActionLog,
   collectTopic,
-  describeControl,
+  fetchAvailableDoulists,
   fetchUserDoulists,
   findDoulistsInPage,
+  loadCachedDoulists,
+  saveCachedDoulists,
   likeTopic,
   readActionLog,
   readTopicActionState,
   voteComment,
   type DoulistEntry,
 } from './douban-actions.js';
-import { adoptCollectDialog, watchForPageDialog } from './page-dialog.js';
 import { describeRequests, findRequest } from './net-spy.js';
 import { recordAction } from './douban-actions.js';
 import { handFileToPageUploader } from './reply-image.js';
-import {
-  findCollectControl,
-  realClick,
-  findCommentVoteControl,
-  readOriginalCommentLiked,
-} from './orig-actions.js';
+import { realClick, findCommentVoteControl, readOriginalCommentLiked } from './orig-actions.js';
 import { parseGroupFromDoc, parseGroupThreadsFromDoc, type ParsedGroupPage, type ParsedGroupThread } from './group-parser.js';
 import {
   parseCommentsFromDoc,
@@ -1934,10 +1930,14 @@ function renderTopicShell(
                 ? '选过一次会记住；想换收藏夹，取消收藏后再点收藏即可。'
                 : '没自动读到你的收藏夹。把你的豆列链接粘在下面也一样能收藏（只需一次，会记住）。'
             }</p>
-            <div class="nu-doulist-manual">
-              <input class="nu-doulist-input" data-role="doulist-manual" placeholder="粘贴豆列链接或 ID，如 /doulist/12345/" />
-              <button class="nu-act-btn" data-dlist="manual">用这个</button>
-            </div>
+            ${
+              list.length === 0
+                ? `<div class="nu-doulist-manual">
+                     <input class="nu-doulist-input" data-role="doulist-manual" placeholder="粘贴豆列链接或 ID，如 /doulist/12345/" />
+                     <button class="nu-act-btn" data-dlist="manual">用这个</button>
+                   </div>`
+                : ''
+            }
           </div>
         </div>`;
       backdrop.addEventListener('click', (ev) => {
@@ -2206,41 +2206,28 @@ function renderTopicShell(
             }
           })();
 
-          // 先点一次原页面的收藏：豆瓣会自己去拉「选收藏夹」的数据，
-          // 侦察器记下那个 URL，我们再复用（比猜接口靠得住）
-          const control = findCollectControl();
-          if (control) {
-            realClick(control);
-            await new Promise((r) => window.setTimeout(r, 700));
-            recordAction(
-              'collect-dom',
-              `el=${describeControl(control)} reqs=${describeRequests(1800).join(' | ') || '(页面没发请求)'}`,
-            );
-            // 先看「页面里本来就有、刚被显示出来」的收藏夹弹层（实测这种最常见）
-            const existing = adoptCollectDialog();
-            const dialog = existing ?? (await watchForPageDialog(1800));
-            if (dialog) {
-              showMiniToast(shadow, '请在弹窗里选择收藏夹');
-              for (let i = 0; i < 12; i += 1) {
-                await new Promise((r) => window.setTimeout(r, 1000));
-                if (!document.body.contains(dialog)) {
-                  const s = await readTopicActionState(post.topicId);
-                  if (s && s.isCollected !== post.isCollected) applyCollected(s.isCollected);
-                  return;
-                }
-              }
-              return;
+          // 豆瓣页面自己点收藏时请求的就是 available_doulists（日志实锤 200），
+          // 我们直接复用它拿收藏夹列表；不再点页面按钮、也不承接网页弹层
+          // （那个弹层在选完豆列后会再弹“收藏理由”，点不掉）。
+          let doulists: DoulistEntry[] = await fetchAvailableDoulists(post.topicId, post.ck);
+          if (doulists.length === 0) doulists = await loadCachedDoulists();
+          if (doulists.length > 0) recordAction('doulists-available', `found=${doulists.length}`);
+
+          if (doulists.length === 0) {
+            // 兜底 1：当前页面里已有的豆列链接 / 内联脚本首屏数据
+            const inPage = findDoulistsInPage();
+            if (inPage.length > 0) {
+              doulists = inPage;
+              recordAction('doulists-in-page', `found=${inPage.length}`);
             }
           }
+          if (doulists.length === 0) {
+            // 兜底 2：跨页抓（iframe，等异步渲染）
+            doulists = await fetchUserDoulists();
+          }
+          if (doulists.length > 0) void saveCachedDoulists(doulists, post.topicId);
 
-          // 1) 当前页面里有没有（真实豆列链接 / 内联脚本首屏数据）
-          const inPage = findDoulistsInPage();
-          if (inPage.length > 0) recordAction('doulists-in-page', `found=${inPage.length}`);
-          // 2) 再跨页找（iframe 兜底，会等异步渲染）
-          const doulists = inPage.length > 0 ? inPage : await fetchUserDoulists();
-
-          // 无论有没有列表都打开选择器：没有列表时它可以手动粘贴豆列链接，
-          // 保证「今天就能收藏」，而不是卡在一句错误提示上。
+          // 有列表就直接选；没列表时选择器会出示手动粘贴入口（保证当天能收藏）
           const picked = await pickDoulist(doulists, remembered);
           if (!picked) return;
           try {

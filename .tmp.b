@@ -1,1 +1,1 @@
-{"request": "GET \/rexxar\/v2\/user\/1000", "msg": "invalid_request_1284", "code": 1287, "localized_message": ""}
+{"request": "GET \/rexxar\/v2\/doulist\/37905338", "msg": "invalid_request_1284", "code": 1287, "localized_message": ""}
