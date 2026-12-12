@@ -12,6 +12,9 @@ on:
       - 'esbuild.mjs'
       - '.github/workflows/build-apk.yml'
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -56,3 +59,28 @@ jobs:
           name: douban-group-ai-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
+
+      # artifact 下载需要仓库 token，而 git 分支用现成的 SSH 就能拉。
+      # 每次构建都把最新的 APK 强制推到单提交分支 build-apk，取件不再依赖任何密钥。
+      - name: Publish APK to build-apk branch
+        if: success()
+        run: |
+          set -euo pipefail
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          VER=$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' android/app/build.gradle.kts | head -1)
+          OUT=$(mktemp -d)
+          cp "$APK" "$OUT/douban-group-ai-debug.apk"
+          {
+            echo "sha256=$(sha256sum "$APK" | awk '{print $1}')"
+            echo "versionCode=$VER"
+            echo "commit=$GITHUB_SHA"
+            echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } > "$OUT/APK-INFO.txt"
+          cd "$OUT"
+          git init -q
+          git checkout -q -b build-apk
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add douban-group-ai-debug.apk APK-INFO.txt
+          git commit -q -m "apk v$VER ($GITHUB_SHA)"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" HEAD:build-apk
