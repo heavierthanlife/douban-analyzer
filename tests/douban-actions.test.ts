@@ -73,6 +73,13 @@ function fakeRexxar(init: { collected?: boolean; reactions?: number; voted?: num
       state.collected = true;
     } else if (/\/uncollect$/.test(url)) {
       state.collected = false;
+    } else if (/\/comment\/[^/]+\/react$/.test(url)) {
+      // 实测：楼层赞就是这个接口（和楼赞同一套反应系统），参数同样是 reaction_type
+      if (!body.includes('reaction_type=')) {
+        return new Response(JSON.stringify({ code: 400, msg: 'required_parameter_is_missing' }), { status: 400 });
+      }
+      if (body.includes('reaction_type=0')) state.voted = Math.max(0, state.voted - 1);
+      else state.voted += 1;
     } else if (/\/react$/.test(url)) {
       // 实测：必须带 reaction_type，空 body 会 required_parameter_is_missing
       if (!body.includes('reaction_type=')) {
@@ -184,22 +191,26 @@ describe('赞 / 收藏 走豆瓣 rexxar 接口，且回读真值校验', () => {
     expect(res.reason).toBeTruthy();
   });
 
-  it('楼层赞：候选写接口逐个试，只有评论真值的赞数变了才算成功', async () => {
-    // 只有第一条候选真的生效；其余返回 200 但什么都不改 —— 用来验证「不假装成功」
-    const accepted = 'https://www.douban.com/j/group/topic/999/comment/777888/vote';
-    const fake = fakeRexxar({ voted: 3, commentVoteUrl: accepted });
+  it('楼层赞：打到 comment/react 且必须带 reaction_type，赞数回读校验', async () => {
+    const fake = fakeRexxar({ voted: 3 });
     const up = await voteComment('999', '777888', 'ck1', true);
     expect(up.ok).toBe(true);
     expect(up.voteCount).toBe(4);
-    expect(fake.calls.some((c) => c.url === accepted)).toBe(true);
+    const call = fake.calls.find((c) => c.url.endsWith('/group/topic/999/comment/777888/react'));
+    expect(call).toBeTruthy();
+    expect(call?.body).toContain('reaction_type=1');
 
     const down = await voteComment('999', '777888', 'ck1', false);
     expect(down.ok).toBe(true);
     expect(down.voteCount).toBe(3);
+    expect(
+      fake.calls.some((c) => c.url.endsWith('/group/topic/999/comment/777888/react') && c.body.includes('reaction_type=0')),
+    ).toBe(true);
   });
 
-  it('候选接口返回 200 但赞数没变 → 判失败（绝不假装）', async () => {
-    const fake = fakeRexxar({ voted: 3 });
+  it('接口说成功但赞数没变 → 判失败（绝不假装）', async () => {
+    // acceptPost=false 时所有写接口都 403；赞数不会变
+    const fake = fakeRexxar({ voted: 3, acceptPost: false });
     const res = await voteComment('999', '777888', 'ck1', true);
     expect(res.ok).toBe(false);
     expect(res.reason).toBeTruthy();
