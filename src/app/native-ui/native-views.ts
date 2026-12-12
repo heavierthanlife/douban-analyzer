@@ -12,6 +12,8 @@ import { attachPullToPrev } from '../pull-pager.js';
 import {
   clearActionLog,
   collectTopic,
+  currentUserId,
+  deleteOwnComment,
   fetchAvailableDoulists,
   fetchUserDoulists,
   findDoulistsInPage,
@@ -987,6 +989,25 @@ const NATIVE_UI_CSS = `
   color: var(--nu-accent-fg);
   font-variant-numeric: tabular-nums;
 }
+.nu-folded-tip {
+  margin: 4px 0 2px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--nu-quote-bg);
+  border: 1px dashed var(--nu-border);
+  color: var(--nu-muted);
+  font: 500 11.5px/1.4 system-ui, sans-serif;
+  cursor: pointer;
+}
+.nu-cmenu-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.nu-doulist-row.danger {
+  color: #e5534b;
+  border-color: rgba(229, 83, 75, 0.4);
+}
 .nu-doulist-manual {
   display: flex;
   gap: 8px;
@@ -1197,6 +1218,8 @@ function renderTopicShell(
   let loadingPrev = false;
   let restoreFloor = 0;
   let savedFloorTimer: number | null = null;
+  /** 被折叠但用户点开看过的楼层 */
+  const unfolded = new Set<string>();
 
   // ---------- 缓存：先把「上次看过的页」铺回来，能无缝上下刷 ----------
   const cachedTopic = readCachedTopic(post.topicId);
@@ -1318,7 +1341,16 @@ function renderTopicShell(
                   </div>`
                 : ''
             }
-            <div class="nu-comment-body">${c.contentHtml}</div>
+            ${
+              c.isFolded
+                ? `<div class="nu-folded-tip" data-act="unfold" data-cid="${escapeHtml(c.cid)}">${
+                    unfolded.has(c.cid) ? '已折叠的回复（点击收起）' : '该回复已被折叠 · 点击展开'
+                  }</div>`
+                : ''
+            }
+            <div class="nu-comment-body" data-role="comment-body" data-cid="${escapeHtml(c.cid)}" ${
+              c.isFolded && !unfolded.has(c.cid) ? 'style="display:none"' : ''
+            }>${c.contentHtml}</div>
           </div>`;
 
     wrap.innerHTML = `
@@ -1537,7 +1569,7 @@ function renderTopicShell(
         }
         ${errorText ? `<div class="nu-reply-error">${escapeHtml(errorText)}</div>` : ''}
         <div class="nu-reply-foot">
-          <button class="nu-act-btn" data-r="pick">🖼️ 添加图片</button>
+          <button class="nu-act-btn" data-r="pick">🖼️ 添加图片（限 1 张）</button>
           <input type="file" accept="image/*" multiple data-role="file" style="display:none" />
           <button class="nu-primary" data-r="send" ${sending ? 'disabled' : ''}>${sending ? '发送中…' : '发送'}</button>
         </div>
@@ -1652,7 +1684,8 @@ function renderTopicShell(
       const input = ev.target as HTMLInputElement;
       if (input.getAttribute('data-role') !== 'file') return;
       const picked = Array.from(input.files ?? []);
-      files = [...files, ...picked].slice(0, 9);
+      // 豆瓣规则：楼层回复只能带 1 张图（主楼才可以复数）
+      files = [...files, ...picked].slice(0, 1);
       input.value = '';
       renderSheet();
     });
@@ -2022,6 +2055,14 @@ function renderTopicShell(
       case 'hot-top5':
         openHotSheet();
         break;
+      case 'unfold': {
+        const cid = actEl.dataset['cid'] ?? '';
+        if (!cid) break;
+        if (unfolded.has(cid)) unfolded.delete(cid);
+        else unfolded.add(cid);
+        paint();
+        break;
+      }
       case 'page-pick':
         openPageSheet();
         break;
@@ -2295,6 +2336,116 @@ function renderTopicShell(
       }
     }
   });
+
+  // ---------- 长按自己的楼层：可删除 ----------
+  const myUid = currentUserId();
+  let pressTimer: number | null = null;
+  let pressStart: { x: number; y: number } | null = null;
+
+  const cancelPress = (): void => {
+    if (pressTimer !== null) {
+      window.clearTimeout(pressTimer);
+      pressTimer = null;
+    }
+    pressStart = null;
+  };
+
+  const openCommentMenu = (cid: string): void => {
+    const item = flatComments().find((c) => c.cid === cid);
+    if (!item) return;
+    const mine = Boolean(myUid) && item.authorId === myUid;
+    shadow.querySelector('.nu-sheet-backdrop')?.remove();
+    const backdrop = document.createElement('div');
+    backdrop.className = 'nu-sheet-backdrop';
+    const close = (): void => {
+      backdrop.remove();
+      setNativeOverlayLock('sheet', false);
+    };
+    backdrop.innerHTML = `
+      <div class="nu-sheet">
+        <div class="nu-sheet-head">
+          <span>#${item.floor} ${escapeHtml(item.authorName)}</span>
+          <button class="nu-act-btn" data-cmenu="close">关闭</button>
+        </div>
+        <div class="nu-sheet-body">
+          <div class="nu-cmenu-actions">
+            <button class="nu-doulist-row" data-cmenu="copy">复制楼层正文</button>
+            ${
+              mine
+                ? '<button class="nu-doulist-row danger" data-cmenu="delete" data-cid="' + escapeHtml(cid) + '">删除这条回复</button>'
+                : ''
+            }
+          </div>
+          ${mine ? '' : '<p class="nu-sheet-hint">只有你自己发的回复可以删除。</p>'}
+        </div>
+      </div>`;
+    backdrop.addEventListener('click', (ev) => {
+      const el = ev.target as HTMLElement;
+      if (el === backdrop) {
+        close();
+        return;
+      }
+      const act = el.closest<HTMLElement>('[data-cmenu]')?.dataset['cmenu'];
+      if (act === 'close') close();
+      else if (act === 'copy') {
+        const text = item.contentHtml.replace(/<[^>]+>/g, '').trim();
+        void navigator.clipboard
+          ?.writeText(text)
+          .then(() => showMiniToast(shadow, '已复制'))
+          .catch(() => showMiniToast(shadow, '这个环境不支持复制'));
+        close();
+      } else if (act === 'delete') {
+        const target = el.closest<HTMLElement>('[data-cid]')?.dataset['cid'] ?? '';
+        close();
+        void deleteOwnComment(post.topicId, target, post.ck).then((res) => {
+          if (res.ok) {
+            for (const [start, list] of pages) {
+              pages.set(start, list.filter((c) => c.cid !== target));
+            }
+            paint();
+            showMiniToast(shadow, '已删除');
+            // 顺带刷新最后一页，保证服务端状态与本地一致
+            void refreshAfterPost();
+            return;
+          }
+          showMiniToast(shadow, `删除没成功：${res.reason}`);
+        });
+      }
+    });
+    shadow.appendChild(backdrop);
+    setNativeOverlayLock('sheet', true, close);
+  };
+
+  wrap.addEventListener(
+    'touchstart',
+    (ev) => {
+      const el = (ev.target as HTMLElement).closest<HTMLElement>('.nu-comment[data-cid]');
+      if (!el) return;
+      const cid = el.dataset['cid'] ?? '';
+      if (!cid) return;
+      const touch = (ev as TouchEvent).touches[0];
+      pressStart = { x: touch?.clientX ?? 0, y: touch?.clientY ?? 0 };
+      cancelPress();
+      pressTimer = window.setTimeout(() => {
+        pressTimer = null;
+        openCommentMenu(cid);
+      }, 520);
+    },
+    { passive: true },
+  );
+  wrap.addEventListener(
+    'touchmove',
+    (ev) => {
+      if (pressTimer === null || !pressStart) return;
+      const touch = (ev as TouchEvent).touches[0];
+      if (!touch) return;
+      if (Math.abs(touch.clientX - pressStart.x) > 12 || Math.abs(touch.clientY - pressStart.y) > 12) cancelPress();
+    },
+    { passive: true },
+  );
+  wrap.addEventListener('touchend', cancelPress, { passive: true });
+  wrap.addEventListener('touchcancel', cancelPress, { passive: true });
+  window.addEventListener('pagehide', cancelPress);
 
   // 点链接离开本楼前先把「读到第几层」落到缓存里，回来直接跳回这一层
   wrap.addEventListener(
@@ -2767,6 +2918,7 @@ function renderMyGroupsShell(
                 .join('') || '<div class="nu-action-row"><span>还没有记录</span></div>'
             }</div>
             <div class="nu-sheet-foot">
+              <button class="nu-act-btn" data-cact="snapshot">记录最近请求</button>
               <button class="nu-act-btn" data-cact="copy-log">复制动作日志</button>
               <button class="nu-act-btn" data-cact="clear-log">清空日志</button>
             </div>
@@ -2797,6 +2949,12 @@ function renderMyGroupsShell(
         clearTopicCache();
         renderBody();
         showMiniToast(shadow, '阅读缓存已清空');
+      } else if (cact === 'snapshot') {
+        // 抓最近 60 秒内页面发的豆瓣请求（用来学「原网页发图」到底打了哪个接口）
+        const recent = describeRequests(60_000);
+        for (const line of recent.slice(-12)) recordAction('snapshot', line);
+        renderBody();
+        showMiniToast(shadow, recent.length > 0 ? `已记录 ${Math.min(recent.length, 12)} 条请求` : '最近 60 秒没有豆瓣请求');
       } else if (cact === 'clear-log') {
         clearActionLog();
         renderBody();

@@ -23,6 +23,8 @@ export interface PageUploadResult {
   form: HTMLFormElement | null;
 }
 
+import { recordAction } from './douban-actions.js';
+
 const IMAGE_FIELD = /photo|image|pic|file|upload|attachment|img/i;
 const IMAGE_URL = /doubanio\.com|\.(?:jpg|jpeg|png|gif|webp)(?:$|\?)/i;
 
@@ -146,6 +148,7 @@ export async function handFileToPageUploader(
     const fresh = now.filter(([k, v]) => !before.some(([bk, bv]) => bk === k && bv === v));
     const looksUploaded = fresh.some(([, v]) => IMAGE_URL.test(v) || /^\d{5,}$/.test(v));
     if (fresh.length > 0 && looksUploaded) {
+      recordAction('image-attach', `attached fields=${fresh.map(([k]) => k).join(',')}`);
       return { attached: true, fieldNames: fresh.map(([k]) => k), reason: '', form };
     }
     // 有的上传器把图直接插进回复区
@@ -160,6 +163,7 @@ export async function handFileToPageUploader(
     }
   }
 
+  recordAction('image-attach', `failed uploader=${uploader.name || '(no-name)'} fields=${before.length}`);
   return {
     attached: false,
     fieldNames: [],

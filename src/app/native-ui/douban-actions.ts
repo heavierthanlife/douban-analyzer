@@ -561,12 +561,13 @@ export interface CommentState {
   exists: boolean;
   voteCount: number | null;
   reactionType: number | null;
+  isDeleted: boolean;
 }
 
 export async function readCommentState(topicId: string, cid: string): Promise<CommentState> {
   const id = numericId(cid);
   const json = await rexxarGet(`/group/topic/${topicId}/comment/${id}`);
-  if (!json) return { exists: false, voteCount: null, reactionType: null };
+  if (!json) return { exists: false, voteCount: null, reactionType: null, isDeleted: false };
   const comment = asRecord(json['comment'] ?? json);
   const count = Number(comment['vote_count'] ?? comment['likes'] ?? Number.NaN);
   const reaction = Number(comment['reaction_type'] ?? Number.NaN);
@@ -574,6 +575,7 @@ export async function readCommentState(topicId: string, cid: string): Promise<Co
     exists: true,
     voteCount: Number.isFinite(count) ? count : null,
     reactionType: Number.isFinite(reaction) ? reaction : null,
+    isDeleted: Boolean(comment['is_deleted']),
   };
 }
 
@@ -622,4 +624,61 @@ export async function voteComment(
     voteCount: after.voteCount ?? before.voteCount,
     liked: null,
   };
+}
+
+/**
+ * 删除自己发的楼层。
+ *
+ * 端点来自第三方客户端 dbapi（`API_GROUP_REMOVE_COMMENT`）：
+ *   POST https://www.douban.com/j/group/topic/<tid>/remove_comment?cid=<cid>
+ *   form: cid / ck / reason=0 / other / submit=确定
+ * 如果返回里出现 `douban_admin`，说明得走管理员入口：
+ *   POST https://www.douban.com/group/topic/<tid>/remove_comment
+ *
+ * 删除后**回读评论真值**（`is_deleted`）确认，绝不凭 200 就说删了。
+ */
+export async function deleteOwnComment(
+  topicId: string,
+  cid: string,
+  ck: string,
+): Promise<{ ok: boolean; reason: string }> {
+  const id = numericId(cid);
+  const params = new URLSearchParams({ cid: id });
+  const form = (): URLSearchParams => {
+    const body = new URLSearchParams();
+    body.set('cid', id);
+    if (ck) body.set('ck', ck);
+    body.set('reason', '0');
+    body.set('other', '');
+    body.set('submit', '确定');
+    return body;
+  };
+
+  const attempt = async (base: string): Promise<{ ok: boolean; msg: string; admin: boolean }> => {
+    try {
+      const resp = await fetch(`${base}?${params.toString()}`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form().toString(),
+      });
+      const text = await resp.text();
+      recordAction(`POST ${base}?cid=${id}`, `${resp.status} ${text.slice(0, 80).replace(/\s+/g, ' ')}`);
+      return { ok: resp.ok, msg: text.slice(0, 160), admin: /douban_admin/i.test(text) };
+    } catch (err) {
+      recordAction(`POST ${base}?cid=${id}`, `network-error ${err instanceof Error ? err.message : String(err)}`);
+      return { ok: false, msg: err instanceof Error ? err.message : String(err), admin: false };
+    }
+  };
+
+  let res = await attempt(`https://www.douban.com/j/group/topic/${topicId}/remove_comment`);
+  if (res.admin) {
+    res = await attempt(`https://www.douban.com/group/topic/${topicId}/remove_comment`);
+  }
+
+  const state = await readCommentState(topicId, id);
+  if (state.isDeleted || !state.exists) return { ok: true, reason: '' };
+
+  if (!res.ok) return { ok: false, reason: res.msg || '豆瓣拒绝了删除请求' };
+  return { ok: false, reason: '豆瓣没有确认删除（回读仍然存在）' };
 }
