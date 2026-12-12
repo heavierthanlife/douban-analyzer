@@ -38,7 +38,7 @@ describe('删除自己的回复', () => {
       }
       if (url.includes('/remove_comment')) {
         deleted = true;
-        return new Response('<html>ok</html>', { status: 200 });
+        return new Response('{"r":0}', { status: 200 });
       }
       return new Response('{}', { status: 404 });
     }) as typeof fetch;
@@ -55,7 +55,43 @@ describe('删除自己的回复', () => {
     expect(remove?.body).toContain('submit=');
   });
 
-  it('返回 200 但回读还在 → 判失败（不假装删掉）', async () => {
+  it('豆瓣明确回 {"r":0} 就算成功 —— 哪怕评论真值还在缓存里显示存在', async () => {
+    bootDom();
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/comment/777888') && (init?.method ?? 'GET') === 'GET') {
+        // 模拟服务端缓存滞后：刚删完回读仍然说没删
+        return new Response(JSON.stringify({ comment: { id: '777888', is_deleted: false } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('{"r":0}', { status: 200 });
+    }) as typeof fetch;
+
+    const res = await deleteOwnComment('999', '777888', 'ck1');
+    expect(res.ok).toBe(true);
+  });
+
+  it('回 {"r":1,"msg":"回复不存在"} 也算成功（本来就不在了）', async () => {
+    bootDom();
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/comment/777888') && (init?.method ?? 'GET') === 'GET') {
+        return new Response(JSON.stringify({ comment: { id: '777888', is_deleted: true } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ r: 1, msg: '回复不存在' }), { status: 200 });
+    }) as typeof fetch;
+
+    const res = await deleteOwnComment('999', '777888', 'ck1');
+    expect(res.ok).toBe(true);
+    expect(res.alreadyGone).toBe(true);
+  });
+
+  it('豆瓣拒绝且回读仍在 → 才算失败', async () => {
     bootDom();
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -65,12 +101,12 @@ describe('删除自己的回复', () => {
           headers: { 'Content-Type': 'application/json' },
         });
       }
-      return new Response('ok', { status: 200 });
+      return new Response(JSON.stringify({ r: 1, msg: '没有权限' }), { status: 200 });
     }) as typeof fetch;
 
     const res = await deleteOwnComment('999', '777888', 'ck1');
     expect(res.ok).toBe(false);
-    expect(res.reason).toContain('没有确认删除');
+    expect(res.reason).toBeTruthy();
   });
 
   it('真值里 is_deleted 为真时 readCommentState 能读出来', async () => {

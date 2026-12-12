@@ -2430,12 +2430,14 @@ function renderTopicShell(
         close();
         void deleteOwnComment(post.topicId, target, post.ck).then((res) => {
           if (res.ok) {
+            // 立刻从本地列表摘掉并重绘：不等服务端缓存，界面马上就有反馈
             for (const [start, list] of pages) {
-              pages.set(start, list.filter((c) => c.cid !== target));
+              const kept = list.filter((c) => c.cid !== target);
+              if (kept.length !== list.length) pages.set(start, kept);
             }
             paint();
-            showMiniToast(shadow, '已删除');
-            // 顺带刷新最后一页，保证服务端状态与本地一致
+            showMiniToast(shadow, res.alreadyGone ? '这条回复已经不在了' : '已删除');
+            // 后台再对一次服务端（有缓存滞后也不影响界面）
             void refreshAfterPost();
             return;
           }
