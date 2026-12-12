@@ -30,6 +30,41 @@ export function openInDefaultBrowser(url: string): void {
   }
 }
 
+function isDoubanHost(host: string): boolean {
+  return host === 'douban.com' || host.endsWith('.douban.com');
+}
+
+/**
+ * 拆豆瓣自己的外链跳板：`/link2/?url=<编码地址>`。
+ * 帖子正文里的站外链接大多被包成这样，点下去先到豆瓣中转页、再 302 出站 ——
+ * 必须在点击时就认出来，否则页面已经跳走了。
+ */
+export function unwrapDoubanExternal(href: string): string | null {
+  try {
+    const u = new URL(href, typeof location !== 'undefined' ? location.href : 'https://www.douban.com/');
+    if (!isDoubanHost(u.host.toLowerCase())) return null;
+    const path = u.pathname.toLowerCase();
+    const redirector =
+      path.startsWith('/link2') || path.startsWith('/link/') || path.startsWith('/j/url') || path.startsWith('/redirect');
+    if (!redirector) return null;
+    const raw = u.searchParams.get('url') ?? u.searchParams.get('target') ?? u.searchParams.get('to');
+    if (!raw) return null;
+    let target = raw;
+    try {
+      target = decodeURIComponent(raw);
+    } catch {
+      /* 保持原样 */
+    }
+    target = target.trim();
+    if (!/^https?:\/\//i.test(target)) return null;
+    const inner = new URL(target);
+    if (isDoubanHost(inner.host.toLowerCase())) return null;
+    return target;
+  } catch {
+    return null;
+  }
+}
+
 function hostOf(url: string): string {
   try {
     return new URL(url).host;
@@ -116,4 +151,47 @@ export function installThirdPartyLinkPrompt(): void {
       if (ok) openInDefaultBrowser(target);
     });
   };
+}
+
+/**
+ * 拦截页面里的站外链接（桌面扩展用；App 内由原生层接管）。
+ *
+ * 捕获阶段拦下非豆瓣链接：不转页、不另开，先弹确认；
+ * 确认后用新标签页打开，取消则完全无操作。
+ */
+export function installThirdPartyLinkInterceptor(): void {
+  const win = window as unknown as { __daThirdPartyIntercepted?: boolean };
+  if (win.__daThirdPartyIntercepted) return;
+  win.__daThirdPartyIntercepted = true;
+
+  document.addEventListener(
+    'click',
+    (ev) => {
+      if (ev.defaultPrevented) return;
+      const targetEl = ev.target as HTMLElement | null;
+      if (!targetEl) return;
+      if (targetEl.closest('#douban-ai-analyzer-host, #da-native-root, #da-quick-nav-host')) return;
+      const link = targetEl.closest<HTMLAnchorElement>('a[href]');
+      if (!link) return;
+      const href = link.getAttribute('href') ?? '';
+      if (!/^https?:\/\//i.test(href)) return;
+
+      // 外链跳板优先：/link2/?url=… 的真实目标才是要问的那个地址
+      const unwrapped = unwrapDoubanExternal(href);
+      const target = unwrapped ?? href;
+      if (!unwrapped) {
+        try {
+          if (isDoubanHost(new URL(href).host.toLowerCase())) return;
+        } catch {
+          return;
+        }
+      }
+      ev.preventDefault();
+      ev.stopPropagation();
+      void showThirdPartyPrompt(target).then((ok) => {
+        if (ok) openInDefaultBrowser(target);
+      });
+    },
+    true,
+  );
 }
