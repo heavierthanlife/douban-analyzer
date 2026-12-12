@@ -157,3 +157,45 @@ describe('「记录最近请求」要合并原生层观察到的写请求', () =
     expect(lines.join('\n')).toContain('/j/group/topic/9/upload');
   });
 });
+
+describe('认出「我」的多路兜底', () => {
+  it('顶栏没有账号入口时，用 /group/mine 的重定向地址认出 uid', async () => {
+    const dom = new JSDOM('<!doctype html><html><body><div id="content"></div></body></html>', {
+      url: 'https://www.douban.com/group/topic/9/',
+    });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+    const seen: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      seen.push(url);
+      // 豆瓣把 /group/mine 302 到 /group/people/<uid>/joins
+      return new Response('ok', { status: 200, headers: {} }) as Response;
+    }) as typeof fetch;
+    // jsdom 的 Response 没有 url，这里补一个
+    globalThis.fetch = (async () => {
+      const res = new Response('ok', { status: 200 });
+      Object.defineProperty(res, 'url', { value: 'https://www.douban.com/group/people/888777/joins' });
+      return res;
+    }) as typeof fetch;
+
+    const { resolveMyUid } = await import('../src/app/native-ui/douban-actions.js');
+    expect(await resolveMyUid(dom.window.document)).toBe('888777');
+  });
+
+  it('全都拿不到时返回空，调用方据此放行删除并由豆瓣裁决', async () => {
+    const dom = new JSDOM('<!doctype html><html><body><div id="content"></div></body></html>', {
+      url: 'https://www.douban.com/group/topic/9/',
+    });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+    try {
+      dom.window.localStorage.clear();
+    } catch {
+      /* ignore */
+    }
+    globalThis.fetch = (async () => new Response('nope', { status: 500 })) as typeof fetch;
+    const { resolveMyUid } = await import('../src/app/native-ui/douban-actions.js');
+    expect(await resolveMyUid(dom.window.document)).toBe('');
+  });
+});
