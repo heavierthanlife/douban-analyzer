@@ -100,3 +100,41 @@ describe('第三方链接：先问一句，确认后才用系统浏览器打开'
     expect(openSpy).toHaveBeenCalledWith('https://example.org/x', '_blank', 'noopener,noreferrer');
   });
 });
+
+describe('豆瓣外链跳板 /link2/?url=… 必须按第三方处理', () => {
+  it('拦截器把 /link2 中转里的真实站外目标交给确认框', async () => {
+    const dom = new JSDOM(
+      `<!doctype html><html><body><div id="content">
+        <a id="wrapped" href="https://www.douban.com/link2/?url=https%3A%2F%2Fwww.xiaohongshu.com%2Fexplore%2F9&amp;query=x">站外</a>
+        <a id="inner" href="/group/topic/123/">站内</a>
+      </div></body></html>`,
+      { url: 'https://www.douban.com/group/topic/9/' },
+    );
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+    const opened: string[] = [];
+    (dom.window as unknown as { __DA_ANDROID__?: unknown }).__DA_ANDROID__ = { openExternal: (u: string) => opened.push(u) };
+
+    const { installThirdPartyLinkInterceptor } = await import('../src/app/native-ui/third-party-links.js');
+    installThirdPartyLinkInterceptor();
+
+    const ev = new dom.window.MouseEvent('click', { bubbles: true, cancelable: true });
+    dom.window.document.getElementById('wrapped')!.dispatchEvent(ev);
+    // 被拦下，不转页
+    expect(ev.defaultPrevented).toBe(true);
+    const overlay = dom.window.document.querySelector('[data-da="third-party-link"]');
+    expect(overlay).toBeTruthy();
+    // 弹框里显示的是**真实目标**（小红书的域名），不是豆瓣中转页
+    expect(overlay?.textContent).toContain('xiaohongshu.com');
+
+    (dom.window.document.querySelector('[data-act="open"]') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 20));
+    // 打开的是解码后的真实外链，而不是豆瓣中转页
+    expect(opened[0]).toContain('xiaohongshu.com');
+
+    // 豆瓣站内链接不拦
+    const innerEv = new dom.window.MouseEvent('click', { bubbles: true, cancelable: true });
+    dom.window.document.getElementById('inner')!.dispatchEvent(innerEv);
+    expect(innerEv.defaultPrevented).toBe(false);
+  });
+});

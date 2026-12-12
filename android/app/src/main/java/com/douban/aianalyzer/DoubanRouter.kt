@@ -90,6 +90,38 @@ object DoubanRouter {
         return null
     }
 
+    /**
+     * 拆豆瓣自己的「外链跳板」。
+     *
+     * 帖子正文里的站外链接常被豆瓣包成 `https://www.douban.com/link2/?url=<编码后的地址>`，
+     * 点下去先跳到豆瓣的中转页、再 302 到目标站 —— 服务端 302 不经过 shouldOverrideUrlLoading，
+     * 于是第三方页面就在 App 内打开了（用户看到的「外链还是老样子」就是这个）。
+     * 这里把真实目标拆出来，交给上层按「第三方链接」处理。
+     */
+    fun unwrapExternalUrl(url: String): String? {
+        val uri = Uri.parse(url)
+        val host = uri.host?.lowercase() ?: return null
+        if (!isDoubanHost(url)) return null
+        val path = (uri.path ?: "").lowercase()
+        val looksLikeRedirector =
+            path.startsWith("/link2") || path.startsWith("/link/") || path.startsWith("/j/url") ||
+                path.startsWith("/redirect") || host == "link.douban.com"
+        if (!looksLikeRedirector) return null
+        val raw = uri.getQueryParameter("url")
+            ?: uri.getQueryParameter("target")
+            ?: uri.getQueryParameter("to")
+            ?: return null
+        val decoded = try {
+            java.net.URLDecoder.decode(raw, "UTF-8")
+        } catch (_: Exception) {
+            raw
+        }
+        val target = decoded.trim()
+        if (!target.startsWith("http://", true) && !target.startsWith("https://", true)) return null
+        if (isDoubanHost(target)) return null
+        return target
+    }
+
     /** 屏蔽下载官方 App 或跳端 scheme */
     fun isBlockedAppRedirect(url: String): Boolean {
         val lower = url.lowercase()

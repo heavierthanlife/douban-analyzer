@@ -360,6 +360,13 @@ class MainActivity : AppCompatActivity() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (!request.isForMainFrame) return false
                 val url = request.url.toString()
+                // 先拆豆瓣的外链跳板：/link2/?url=… 这类中转必须按第三方处理，
+                // 否则会先跳到豆瓣中转页、再被服务端 302 到站外（那时拦截已经来不及）
+                val external = DoubanRouter.unwrapExternalUrl(url)
+                if (external != null) {
+                    promptThirdPartyLink(view, external)
+                    return true
+                }
                 if (DoubanRouter.isBlockedAppRedirect(url)) {
                     // douban:// / doubanapp/dispatch?uri=... 能还原就直接在 App 内打开
                     val resolved = DoubanRouter.resolveAppUrl(url)
@@ -977,16 +984,15 @@ class MainActivity : AppCompatActivity() {
         lastThirdPartyPrompt = url
         lastThirdPartyAt = now
 
-        val hasJs = view.url?.startsWith("https://www.douban.com") == true ||
-            view.url?.startsWith("https://m.douban.com") == true ||
-            view.url?.startsWith("https://accounts.douban.com") == true
-        if (hasJs) {
-            view.evaluateJavascript("window.__daThirdPartyLink?.(${org.json.JSONObject.quote(url)});", null)
-            return
+        // 一律用原生对话框：不再依赖页面里的 JS（页面没注入时就会「什么都没发生」）
+        val host = try {
+            Uri.parse(url).host ?: url
+        } catch (_: Exception) {
+            url
         }
         AlertDialog.Builder(this)
             .setTitle("探测到第三方链接")
-            .setMessage(url)
+            .setMessage(host + "\n\n" + url)
             .setPositiveButton("用浏览器打开") { _, _ -> openExternal(url) }
             .setNegativeButton("取消", null)
             .show()

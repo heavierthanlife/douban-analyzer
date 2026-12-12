@@ -1,5 +1,6 @@
 import { mountPanel, type PanelHandle } from './ui/panel/mount.js';
 import { installBackHandler } from './app/overlay-lock.js';
+import { installThirdPartyLinkInterceptor, installThirdPartyLinkPrompt } from './app/native-ui/third-party-links.js';
 import { currentGroupId, currentGroupName, extractTopicPostDate, matchGroupSlug } from './ui/panel/group-scan.js';
 import { sendMsg } from './ui/panel/task-client.js';
 
@@ -62,6 +63,12 @@ ensureMounted();
 
 // 原生返回键的第一站：先关掉顶层浮层（回复抽屉 / 灯箱 / 抽屉 / 引用卡片），没有可关的才让网页回退
 installBackHandler();
+
+// 桌面扩展：点站外链接先确认，再交给浏览器新标签打开（App 内由原生层接管，避免双弹框）
+if (typeof (window as unknown as { __DA_ANDROID__?: unknown }).__DA_ANDROID__ === 'undefined') {
+  installThirdPartyLinkPrompt();
+  installThirdPartyLinkInterceptor();
+}
 
 // 供 App 准原生界面上的「🤖 AI 总结 / 批量分析」按钮直接拉起面板
 (window as unknown as { __daOpenPanel?: (tab?: 'panel' | 'history' | 'batch' | 'lexicon') => void }).__daOpenPanel = (

@@ -7480,6 +7480,155 @@
     };
   }
 
+  // src/app/native-ui/third-party-links.ts
+  var PROMPT_ROLE = "third-party-link";
+  function openInDefaultBrowser(url) {
+    const bridge = window.__DA_ANDROID__;
+    if (bridge?.openExternal) {
+      try {
+        bridge.openExternal(url);
+        return;
+      } catch {
+      }
+    }
+    try {
+      window.open(url, "_blank", "noopener,noreferrer");
+    } catch {
+    }
+  }
+  function isDoubanHost(host) {
+    return host === "douban.com" || host.endsWith(".douban.com");
+  }
+  function unwrapDoubanExternal(href) {
+    try {
+      const u = new URL(href, typeof location !== "undefined" ? location.href : "https://www.douban.com/");
+      if (!isDoubanHost(u.host.toLowerCase())) return null;
+      const path = u.pathname.toLowerCase();
+      const redirector = path.startsWith("/link2") || path.startsWith("/link/") || path.startsWith("/j/url") || path.startsWith("/redirect");
+      if (!redirector) return null;
+      const raw = u.searchParams.get("url") ?? u.searchParams.get("target") ?? u.searchParams.get("to");
+      if (!raw) return null;
+      let target = raw;
+      try {
+        target = decodeURIComponent(raw);
+      } catch {
+      }
+      target = target.trim();
+      if (!/^https?:\/\//i.test(target)) return null;
+      const inner = new URL(target);
+      if (isDoubanHost(inner.host.toLowerCase())) return null;
+      return target;
+    } catch {
+      return null;
+    }
+  }
+  function hostOf(url) {
+    try {
+      return new URL(url).host;
+    } catch {
+      return url;
+    }
+  }
+  function showThirdPartyPrompt(url) {
+    document.querySelector(`[data-da="${PROMPT_ROLE}"]`)?.remove();
+    return new Promise((resolve) => {
+      const backdrop = document.createElement("div");
+      backdrop.dataset["da"] = PROMPT_ROLE;
+      backdrop.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.42);display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box;font:14px/1.5 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+      backdrop.innerHTML = `
+      <div role="dialog" aria-modal="true" style="
+        width:100%;max-width:360px;background:#fff;color:#1f2328;border-radius:14px;
+        box-shadow:0 16px 48px rgba(0,0,0,.32);padding:16px;box-sizing:border-box">
+        <div style="font-weight:700;font-size:15px;margin-bottom:6px">\u63A2\u6D4B\u5230\u7B2C\u4E09\u65B9\u94FE\u63A5</div>
+        <div style="color:#6b7770;font-size:12.5px;word-break:break-all;margin-bottom:14px">${hostOf(url)}</div>
+        <div style="display:flex;gap:8px;justify-content:flex-end">
+          <button data-act="cancel" style="
+            flex:0 0 auto;padding:9px 16px;border-radius:9px;border:1px solid #e3e6ea;
+            background:transparent;color:#6b7770;font:600 13px/1 system-ui,sans-serif">\u53D6\u6D88</button>
+          <button data-act="open" style="
+            flex:0 0 auto;padding:9px 16px;border-radius:9px;border:1px solid #00b51d;
+            background:#00b51d;color:#fff;font:700 13px/1 system-ui,sans-serif">\u7528\u6D4F\u89C8\u5668\u6253\u5F00</button>
+        </div>
+      </div>`;
+      const dark = document.documentElement.classList.contains("da-app-dark");
+      const card = backdrop.firstElementChild;
+      if (card && dark) {
+        card.style.background = "#1b1f24";
+        card.style.color = "#e6e8eb";
+        const sub = card.children[1];
+        if (sub) sub.style.color = "#9aa4af";
+      }
+      const finish = (ok) => {
+        backdrop.remove();
+        document.removeEventListener("keydown", onKey, true);
+        resolve(ok);
+      };
+      const onKey = (ev) => {
+        const key = ev.key;
+        if (key === "Escape") {
+          ev.stopPropagation();
+          finish(false);
+        }
+      };
+      backdrop.addEventListener("click", (ev) => {
+        const target = ev.target;
+        if (target === backdrop) {
+          finish(false);
+          return;
+        }
+        const act = target.closest("[data-act]")?.dataset["act"];
+        if (act === "cancel") finish(false);
+        else if (act === "open") finish(true);
+      });
+      document.addEventListener("keydown", onKey, true);
+      (document.body || document.documentElement).appendChild(backdrop);
+    });
+  }
+  function installThirdPartyLinkPrompt() {
+    const win = window;
+    if (win.__daThirdPartyLink) return;
+    win.__daThirdPartyLink = (url) => {
+      const target = (url ?? "").trim();
+      if (!/^https?:\/\//i.test(target)) return;
+      void showThirdPartyPrompt(target).then((ok) => {
+        if (ok) openInDefaultBrowser(target);
+      });
+    };
+  }
+  function installThirdPartyLinkInterceptor() {
+    const win = window;
+    if (win.__daThirdPartyIntercepted) return;
+    win.__daThirdPartyIntercepted = true;
+    document.addEventListener(
+      "click",
+      (ev) => {
+        if (ev.defaultPrevented) return;
+        const targetEl = ev.target;
+        if (!targetEl) return;
+        if (targetEl.closest("#douban-ai-analyzer-host, #da-native-root, #da-quick-nav-host")) return;
+        const link = targetEl.closest("a[href]");
+        if (!link) return;
+        const href = link.getAttribute("href") ?? "";
+        if (!/^https?:\/\//i.test(href)) return;
+        const unwrapped = unwrapDoubanExternal(href);
+        const target = unwrapped ?? href;
+        if (!unwrapped) {
+          try {
+            if (isDoubanHost(new URL(href).host.toLowerCase())) return;
+          } catch {
+            return;
+          }
+        }
+        ev.preventDefault();
+        ev.stopPropagation();
+        void showThirdPartyPrompt(target).then((ok) => {
+          if (ok) openInDefaultBrowser(target);
+        });
+      },
+      true
+    );
+  }
+
   // src/content.ts
   var TOPIC_RE = /douban\.com\/group\/topic\/(\d+)/;
   function currentPage() {
@@ -7521,6 +7670,10 @@
   }
   ensureMounted();
   installBackHandler();
+  if (typeof window.__DA_ANDROID__ === "undefined") {
+    installThirdPartyLinkPrompt();
+    installThirdPartyLinkInterceptor();
+  }
   window.__daOpenPanel = (tab = "panel") => {
     ensureMounted();
     handle?.open(tab);
