@@ -20,6 +20,8 @@ import {
   type DoulistEntry,
 } from './douban-actions.js';
 import { watchForPageDialog } from './page-dialog.js';
+import { describeRequests, findRequest } from './net-spy.js';
+import { recordAction } from './douban-actions.js';
 import { handFileToPageUploader } from './reply-image.js';
 import {
   findCollectControl,
@@ -2019,30 +2021,75 @@ function renderTopicShell(
           item.likes = count ?? Math.max(0, item.likes + (liked ? 1 : -1));
           paint();
         };
-        // 1) 接口优先（评论 id 只留数字），成功后有回读校验
-        void voteComment(post.topicId, cid, post.ck, nextLiked).then(async (res) => {
+        const countOf = (el: HTMLElement | null): number | null => {
+          if (!el) return null;
+          const m = (el.textContent ?? '').match(/(\d+)/);
+          return m?.[1] ? Number.parseInt(m[1], 10) : null;
+        };
+
+        void (async () => {
+          const origBtn = findCommentVoteControl(cid);
+          if (origBtn) {
+            const beforeCount = countOf(origBtn);
+            realClick(origBtn);
+            await new Promise((r) => window.setTimeout(r, 700));
+
+            const afterBtn = findCommentVoteControl(cid);
+            const afterCount = countOf(afterBtn);
+            const likesNow = readOriginalCommentLiked(cid);
+            const captured = describeRequests(1600);
+            // 把「点完之后豆瓣自己发了什么请求」记进动作日志，下次就能直接复用接口
+            recordAction(
+              `vote-dom ${cid}`,
+              `before=${beforeCount ?? '-'} after=${afterCount ?? '-'} liked=${String(likesNow)} reqs=${captured.join(' | ') || '(页面没发请求)'}`,
+            );
+
+            if (afterCount !== null && beforeCount !== null && afterCount !== beforeCount) {
+              applyVote(nextLiked, afterCount);
+              return;
+            }
+            // 只认「计数真的变了」；只看类名容易把页面没反应当成成功
+            if (likesNow === nextLiked && afterCount !== null && beforeCount !== null && afterCount !== beforeCount) {
+              applyVote(nextLiked);
+              return;
+            }
+            // 学到了真实接口就直接照着打一次（不再依赖页面点击）
+            const learned = findRequest(
+              (e) => e.method !== 'GET' && e.url.includes(cid) && /vote|like|react/i.test(e.url),
+              3000,
+            );
+            if (learned) {
+              try {
+                const body = new URLSearchParams(learned.body || '');
+                if (post.ck && !body.has('ck')) body.set('ck', post.ck);
+                const resp = await fetch(learned.url, {
+                  method: learned.method,
+                  credentials: 'include',
+                  headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                  body: body.toString(),
+                });
+                recordAction(`vote-replay ${learned.url}`, String(resp.status));
+                if (resp.ok) {
+                  applyVote(nextLiked);
+                  return;
+                }
+              } catch {
+                /* 落到下面的接口兜底 */
+              }
+            }
+          }
+
+          // 最后才试移动接口（实测部分版本可用）
+          const res = await voteComment(post.topicId, cid, post.ck, nextLiked);
           if (res.ok) {
             applyVote(nextLiked, res.voteCount);
             return;
           }
-          // 2) 接口不行 → 点原页面那个按钮（原页面现在保留布局，豆瓣自己的处理能跑）
-          const origBtn = findCommentVoteControl(cid);
-          if (origBtn) {
-            realClick(origBtn);
-            await new Promise((r) => window.setTimeout(r, 420));
-            const verify = await voteComment(post.topicId, cid, post.ck, nextLiked);
-            if (verify.ok) {
-              applyVote(nextLiked, verify.voteCount);
-              return;
-            }
-            const domState = readOriginalCommentLiked(cid);
-            if (domState === nextLiked) {
-              applyVote(nextLiked);
-              return;
-            }
-          }
-          showMiniToast(shadow, `点赞没成功：${res.reason}`);
-        }).catch((err: unknown) => {
+          showMiniToast(
+            shadow,
+            origBtn ? '豆瓣页面没有响应这次点赞（可在「🗄️ 缓存 → 动作日志」看详情）' : '这一层在原页面里找不到按钮',
+          );
+        })().catch((err: unknown) => {
           showMiniToast(shadow, `点赞出错：${err instanceof Error ? err.message : String(err)}`);
         });
         break;
@@ -2118,6 +2165,29 @@ function renderTopicShell(
               return '';
             }
           })();
+
+          // 先点一次原页面的收藏：豆瓣会自己去拉「选收藏夹」的数据，
+          // 侦察器记下那个 URL，我们再复用（比猜接口靠得住）
+          const control = findCollectControl();
+          if (control) {
+            realClick(control);
+            await new Promise((r) => window.setTimeout(r, 700));
+            recordAction('collect-dom', describeRequests(1800).join(' | ') || '(页面没发请求)');
+            const dialog = await watchForPageDialog(2200);
+            if (dialog) {
+              showMiniToast(shadow, '请在弹窗里选择收藏夹');
+              for (let i = 0; i < 12; i += 1) {
+                await new Promise((r) => window.setTimeout(r, 1000));
+                if (!document.body.contains(dialog)) {
+                  const s = await readTopicActionState(post.topicId);
+                  if (s && s.isCollected !== post.isCollected) applyCollected(s.isCollected);
+                  return;
+                }
+              }
+              return;
+            }
+          }
+
           const doulists = await fetchUserDoulists();
           if (doulists.length > 0) {
             const picked = await pickDoulist(doulists, remembered);
@@ -2136,30 +2206,18 @@ function renderTopicShell(
             return;
           }
 
-          // 拿不到豆列列表：先点原页面（可能弹它自己的收藏夹窗）
-          const control = findCollectControl();
-          if (control) {
-            realClick(control);
-            const dialog = await watchForPageDialog(2200);
-            if (dialog) {
-              showMiniToast(shadow, '请在弹窗里选择收藏夹');
-              for (let i = 0; i < 12; i += 1) {
-                await new Promise((r) => window.setTimeout(r, 1000));
-                if (!document.body.contains(dialog)) {
-                  const s = await readTopicActionState(post.topicId);
-                  if (s && s.isCollected !== post.isCollected) applyCollected(s.isCollected);
-                  return;
-                }
-              }
-              return;
-            }
-          }
+          // 实在拿不到收藏夹列表：带着上次用过的豆列再试一次，仍然失败就如实说
           const res = await collectTopic(post.topicId, post.ck, true, remembered);
           if (res.ok) {
             applyCollected(true, res.reason);
             return;
           }
-          showMiniToast(shadow, `收藏没成功：${res.reason}`);
+          showMiniToast(
+            shadow,
+            remembered
+              ? `收藏没成功：${res.reason}`
+              : '没拿到你的收藏夹列表（豆瓣返回 403），先到网页收藏一次并选个收藏夹，之后 App 会记住',
+          );
         })().catch((err: unknown) => {
           showMiniToast(shadow, `收藏出错：${err instanceof Error ? err.message : String(err)}`);
         });
@@ -2273,6 +2331,28 @@ function renderTopicShell(
 
   paint();
   syncPullGestureMode();
+
+  /**
+   * 最后一页永远重抓。
+   *
+   * 楼是按页增长的：新回复都加在**最后一页**，而最后一页往往早就在缓存里了，
+   * 于是「缓存过的楼层都显示、最新的十层不显示」——刷新也只刷新第 1 页。
+   * 这里进楼就在后台把最后一页重新抓一遍并合并，最新楼层立刻补上。
+   */
+  const lastStart = Math.max(0, (totalPages - 1) * pageSize);
+  if (lastStart !== entryStart && pages.has(lastStart)) {
+    void (async () => {
+      try {
+        const fresh = await fetchPage(lastStart);
+        if (fresh.length === 0) return;
+        const had = pages.get(lastStart)?.length ?? 0;
+        pages.set(lastStart, fresh);
+        if (fresh.length !== had) paint();
+      } catch {
+        /* 后台补抓失败不影响阅读，用户下拉即可 */
+      }
+    })();
+  }
 
   /**
    * 收藏/点赞的真值以豆瓣接口为准。

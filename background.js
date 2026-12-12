@@ -2626,6 +2626,92 @@ function planIncremental(all, previousTotal, lastCommentId) {
     note: byTotal.length > 0 ? `\u589E\u91CF\uFF08\u8FD1\u4F3C\uFF09\uFF1A\u951A\u70B9\u7F3A\u5931\uFF0C\u6309\u697C\u5C42\u53F7\u63A8\u65AD\u65B0\u589E ${byTotal.length} \u5C42` : "\u951A\u70B9\u7F3A\u5931\u4E14\u65E0\u65B0\u697C\u5C42\uFF0C\u6309\u5168\u91CF\u5904\u7406"
   };
 }
+function uniqStrings(values, cap = 40) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const v of values) {
+    const key = v.trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(key);
+    if (out.length >= cap) break;
+  }
+  return out;
+}
+function higherHotness(a, b) {
+  const score = (s) => (s.match(/🔥/g)?.length ?? 0) * 10 + (/👍/.test(s) ? 1 : 0);
+  if (!a) return b;
+  if (!b) return a;
+  return score(b) > score(a) ? b : a;
+}
+function mergeIncrementalResult(previous, incoming, opts) {
+  const maxTopics = Math.max(1, opts.maxTopics ?? 12);
+  const byEntity = /* @__PURE__ */ new Map();
+  const keyOf = (entity) => entity.replace(/\s+/g, "").toLowerCase();
+  for (const topic of previous.topics ?? []) {
+    const key = keyOf(topic.entity);
+    if (!key) continue;
+    byEntity.set(key, {
+      ...topic,
+      citations: [...topic.citations ?? []]
+    });
+  }
+  for (const topic of incoming.topics ?? []) {
+    const key = keyOf(topic.entity);
+    if (!key) continue;
+    const old = byEntity.get(key);
+    if (!old) {
+      byEntity.set(key, { ...topic, citations: [...topic.citations ?? []] });
+      continue;
+    }
+    byEntity.set(key, {
+      entity: old.entity || topic.entity,
+      // 描述是「叠加」而不是二选一：旧描述作底，新描述接在后面（相同就不重复）
+      description: (() => {
+        const a = (old.description ?? "").trim();
+        const b = (topic.description ?? "").trim();
+        if (!a) return b;
+        if (!b || a === b || a.includes(b)) return a;
+        return `${a}\uFF1B${b}`.slice(0, 300);
+      })(),
+      hotness: higherHotness(old.hotness, topic.hotness),
+      // 立场冲突时标 mixed，别让增量把旧结论的立场冲掉
+      sentiment: old.sentiment === topic.sentiment ? old.sentiment : "mixed",
+      citations: uniqStrings([...old.citations ?? [], ...topic.citations ?? []])
+    });
+  }
+  const topics = [...byEntity.values()].sort((a, b) => {
+    const score = (t) => (t.hotness.match(/🔥/g)?.length ?? 0) * 10 + (t.citations?.length ?? 0);
+    return score(b) - score(a);
+  }).slice(0, maxTopics);
+  const hotById = /* @__PURE__ */ new Map();
+  for (const h of [...previous.hotComments ?? [], ...incoming.hotComments ?? []]) {
+    if (!h || !h.commentId) continue;
+    if (!hotById.has(h.commentId)) hotById.set(h.commentId, h);
+  }
+  const highlightKeys = /* @__PURE__ */ new Set();
+  const highlights = [];
+  for (const h of [...previous.highlights ?? [], ...incoming.highlights ?? []]) {
+    if (!h) continue;
+    const key = `${h.commentId}|${h.label}|${h.quote.slice(0, 24)}`;
+    if (highlightKeys.has(key)) continue;
+    highlightKeys.add(key);
+    highlights.push(h);
+  }
+  const caveats = uniqStrings([
+    ...previous.caveats ?? [],
+    ...incoming.caveats ?? [],
+    `\u589E\u91CF\u5408\u5E76\uFF1A\u5728 ${opts.previousTotal} \u5C42\u65E2\u6709\u7ED3\u8BBA\u4E0A\u53E0\u52A0\u672C\u8F6E\u65B0\u589E ${opts.added} \u5C42`
+  ]);
+  return {
+    // 旧结论是底稿：只有旧的为空时才用新的
+    headline: (previous.headline ?? "").trim() || (incoming.headline ?? ""),
+    topics,
+    hotComments: [...hotById.values()].slice(0, 12),
+    highlights: highlights.slice(0, 12),
+    caveats
+  };
+}
 
 // src/analysis/aliases.ts
 var MIN_LATIN_COUNT = 2;
@@ -4604,6 +4690,14 @@ async function runAnalysis(opts) {
       digestedPoints
     );
     if (clusters && clusters.length > 0) result = { ...result, opinionClusters: clusters };
+  }
+  if (plan.isIncremental && previous?.result) {
+    const merged = mergeIncrementalResult(
+      previous.result,
+      result,
+      { added: plan.added, previousTotal: previous.total ?? 0, maxTopics: settings.maxTopics }
+    );
+    result = { ...result, ...merged };
   }
   const topLiked = [...comments].filter((c) => c.likes > 0).sort((a, b) => b.likes - a.likes).slice(0, 5).map((c) => ({ floor: c.floor, authorName: c.authorName, text: c.text, likes: c.likes }));
   return {
