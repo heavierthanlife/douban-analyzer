@@ -28,6 +28,7 @@ import {
 import { describeRequests, findRequest } from './net-spy.js';
 import { recordAction } from './douban-actions.js';
 import { realClick, findCommentVoteControl, readOriginalCommentLiked } from './orig-actions.js';
+import { DOUBAN_IMAGE_ACCEPT, normalizeReplyImage } from './reply-image.js';
 import { parseGroupFromDoc, parseGroupThreadsFromDoc, type ParsedGroupPage, type ParsedGroupThread } from './group-parser.js';
 import {
   parseCommentsFromDoc,
@@ -1569,7 +1570,7 @@ function renderTopicShell(
         ${errorText ? `<div class="nu-reply-error">${escapeHtml(errorText)}</div>` : ''}
         <div class="nu-reply-foot">
           <button class="nu-act-btn" data-r="pick">🖼️ 添加图片（限 1 张）</button>
-          <input type="file" accept="image/*" multiple data-role="file" style="display:none" />
+          <input type="file" accept="${DOUBAN_IMAGE_ACCEPT}" data-role="file" style="display:none" />
           <button class="nu-primary" data-r="send" ${sending ? 'disabled' : ''}>${sending ? '发送中…' : '发送'}</button>
         </div>
       </div>
@@ -1681,9 +1682,19 @@ function renderTopicShell(
       const input = ev.target as HTMLInputElement;
       if (input.getAttribute('data-role') !== 'file') return;
       const picked = Array.from(input.files ?? []);
-      // 豆瓣规则：楼层回复只能带 1 张图（主楼才可以复数）
-      files = [...files, ...picked].slice(0, 1);
       input.value = '';
+      if (picked.length === 0) return;
+      // 豆瓣规则：楼层回复只能带 1 张图（主楼才可以复数）
+      // 而且服务端只认 jpg/png/gif/bmp —— webp/heic 会被静默丢掉，必须当场拦下
+      const norm = normalizeReplyImage(picked[0]!);
+      if (!norm.ok) {
+        errorText = norm.reason;
+        renderSheet();
+        showMiniToast(shadow, norm.reason);
+        return;
+      }
+      files = [norm.file];
+      errorText = '';
       renderSheet();
     });
 

@@ -3,6 +3,7 @@ param(
   [string]$Url = "",
   [string]$Match = "",
   [string]$Eval = "document.title",
+  [string]$EvalFile = "",
   [int]$WaitMs = 2500,
   [switch]$NewTab
 )
@@ -91,6 +92,11 @@ function Send-Cdp {
     if ($m.id -eq $id) { return $m }
   }
   throw "CDP 超时：$Method"
+}
+
+# 复杂脚本走文件：省掉 PowerShell 参数里的引号地狱，也方便复用
+if ($EvalFile) {
+  $Eval = [IO.File]::ReadAllText($EvalFile, [Text.Encoding]::UTF8)
 }
 
 [void](Send-Cdp 'Runtime.enable')
