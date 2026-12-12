@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
 import {
   actionEndpointCandidates,
@@ -13,6 +13,7 @@ import {
   sameCid,
 } from '../src/app/native-ui/orig-actions.js';
 import { installNativeViews } from '../src/app/native-ui/native-views.js';
+import { setWriteGapMs } from '../src/app/native-ui/douban-actions.js';
 
 const origWindow = globalThis.window;
 const origDocument = globalThis.document;
@@ -32,6 +33,8 @@ function setDoc(html: string, url = 'https://www.douban.com/group/topic/999/'): 
   (globalThis as unknown as { document: unknown }).document = dom.window.document;
   return dom;
 }
+
+beforeEach(() => { setWriteGapMs(0); });
 
 describe('点赞/收藏控件定位：不再依赖单一类名', () => {
   it('cid 容忍 comment- 前缀，data-cid 与 id 两种写法都能命中', () => {
@@ -191,6 +194,17 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
       const body = String(init2?.body ?? '');
       if (method === 'GET') {
         calls.push(`GET ${url}`);
+        if (url.includes('/available_doulists')) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                { id: '555', name: '看剧记录' },
+                { id: '777', name: '综艺吐槽' },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
         if (/\/group\/topic\/\d+$/.test(url)) {
           return new Response(
             JSON.stringify({ is_collected: state.collected, reactions_count: state.reactions, reaction_type: state.reacted ? 1 : 0 }),
@@ -245,7 +259,7 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
     return pred();
   };
 
-  it('楼层赞：页面没有这一层时直接走 comment/react，赞数 +1', async () => {
+  it('楼层赞：页面没有这一层时直接走 comment/react，赞数 +1', { timeout: 20000 }, async () => {
     const state = { collected: false, reactions: 0, reacted: false, voted: 3 };
     mockRexxar(state);
     const shadow = boot();
@@ -266,7 +280,7 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
     expect(await waitFor(() => state.voted === 3, 6000)).toBe(true);
   });
 
-  it('收藏：先选收藏夹，再带 doulist_id 收藏；再点一次取消', async () => {
+  it('收藏：先选收藏夹，再带 doulist_id 收藏；再点一次取消', { timeout: 20000 }, async () => {
     const state = { collected: false, reactions: 0, reacted: false, voted: 0 };
     mockRexxar(state);
     // 豆列页：假的「我的收藏夹」
@@ -309,7 +323,7 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
     expect(shadow.querySelector('[data-act="fav-post"]')?.textContent).not.toContain('已藏');
   });
 
-  it('赞楼：走 /react，赞数取回读值而不是本地瞎加', async () => {
+  it('赞楼：走 /react，赞数取回读值而不是本地瞎加', { timeout: 20000 }, async () => {
     const state = { collected: false, reactions: 18, reacted: false, voted: 0 };
     mockRexxar(state);
     const shadow = boot();

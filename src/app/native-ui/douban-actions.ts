@@ -99,11 +99,31 @@ async function rexxarGet(path: string): Promise<Record<string, unknown> | null> 
   }
 }
 
+/** 两次写操作之间至少隔这么久，避免把人机验证勾出来（测试里可以调到 0） */
+let writeGapMs = 900;
+let lastWriteAt = 0;
+
+export function setWriteGapMs(ms: number): void {
+  writeGapMs = Math.max(0, ms);
+}
+
+async function paceWrites(): Promise<void> {
+  const wait = writeGapMs - (Date.now() - lastWriteAt);
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  lastWriteAt = Date.now();
+}
+
+/** 豆瓣要人机验证时的统一措辞（别让用户以为是我们坏了） */
+export function isCaptchaText(text: string): boolean {
+  return /验证码|captcha|请输入下图|人机验证|too\s+many|请求过于频繁/i.test(text);
+}
+
 async function rexxarPost(
   path: string,
   ck: string,
   extra: Record<string, string> = {},
 ): Promise<{ ok: boolean; code: number; msg: string; body: string }> {
+  await paceWrites();
   try {
     const body = new URLSearchParams();
     if (ck) body.set('ck', ck);
@@ -125,6 +145,10 @@ async function rexxarPost(
     // 没有 msg 字段（例如成功时返回 {"r":0}）就当没有错误信息，别把整个 body 塞进提示
     const rawMsg = json['msg'] ?? json['localized_message'];
     const msg = typeof rawMsg === 'string' && rawMsg ? rawMsg : '';
+    if (isCaptchaText(text)) {
+      recordAction(`POST ${path}`, 'captcha');
+      return { ok: false, code, msg: '豆瓣要求人机验证（去原网页过一次就能解除）', body: '' };
+    }
     const ok = resp.ok && !/need_login|required_parameter_is_missing|traversal_error/.test(msg);
     recordAction(`POST ${path}`, `${resp.status} ${msg} ${JSON.stringify(extra)}`);
     return { ok, code, msg, body: text.slice(0, 200) };
@@ -210,12 +234,26 @@ export interface DoulistEntry {
   name: string;
 }
 
-/** 从页面里认出「我」的 uid（顶栏账号入口） */
+/**
+ * 从页面里认出「我」的 uid。
+ *
+ * 之前的实现是「全页里第一个 /people/ 链接」—— 结果抓到的是**楼主**的作者链接，
+ * 于是「我自己的回复」永远判不成立（长按只出复制）。现在按可信度从高到低：
+ *  1. 顶栏账号入口（`#db-global-nav .nav-user-account` 等）
+ *  2. 顶栏里的任意 /people/ 链接
+ *  3. 都不行就返回空字符串，调用方改用「页面是否给了删除入口」来判归属
+ */
 export function currentUserId(doc: Document = document): string {
-  const links = Array.from(doc.querySelectorAll<HTMLAnchorElement>('a[href*="/people/"]'));
-  for (const a of links) {
-    if (a.closest('#douban-ai-analyzer-host, #da-native-root')) continue;
-    const m = /\/people\/([^/?#]+)/.exec(a.getAttribute('href') ?? '');
+  const navSelectors = [
+    '#db-global-nav .nav-user-account a[href*="/people/"]',
+    '#db-global-nav a[href*="/people/"]',
+    '.nav-user-account a[href*="/people/"]',
+    '#top-nav a[href*="/people/"]',
+    '#db-nav-group a[href*="/people/"]',
+  ];
+  for (const sel of navSelectors) {
+    const a = doc.querySelector<HTMLAnchorElement>(sel);
+    const m = /\/people\/([^/?#]+)/.exec(a?.getAttribute('href') ?? '');
     if (m?.[1] && m[1] !== 'mine') return m[1];
   }
   return '';
@@ -227,7 +265,6 @@ const DOULIST_CACHE_KEY = 'da_doulists_v1';
 export interface CachedDoulists {
   list: DoulistEntry[];
   at: number;
-  /** 拿到这份列表时用的是哪个话题（available_doulists 是按话题查的） */
   topicId?: string;
 }
 
@@ -279,9 +316,8 @@ export async function loadCachedDoulists(): Promise<DoulistEntry[]> {
 }
 
 /**
- * 豆瓣页面自己用的「可选收藏夹」接口 —— 这是被日志实锤的那一个：
+ * 豆瓣页面自己用的「可选收藏夹」接口（日志实锤 200）：
  *   GET /rexxar/api/v2/group/topic/<tid>/available_doulists?start=0&count=10&ck=…
- * 点收藏时页面自己就这么请求（200），我们直接复用它，不再靠抓页面。
  */
 export async function fetchAvailableDoulists(topicId: string, ck: string, count = 30): Promise<DoulistEntry[]> {
   const url = `${REXXAR}/group/topic/${topicId}/available_doulists?start=0&count=${count}${
@@ -291,7 +327,9 @@ export async function fetchAvailableDoulists(topicId: string, ck: string, count 
     const resp = await fetch(url, { credentials: 'include', headers: { Accept: 'application/json' } });
     recordAction(`GET ${url}`, String(resp.status));
     if (!resp.ok) return [];
-    const json = asRecord(await resp.json());
+    const text = await resp.text();
+    if (isCaptchaText(text)) return [];
+    const json = asRecord(JSON.parse(text));
     const items = Array.isArray(json['items']) ? json['items'] : Array.isArray(json['doulists']) ? json['doulists'] : [];
     const out: DoulistEntry[] = [];
     const seen = new Set<string>();
