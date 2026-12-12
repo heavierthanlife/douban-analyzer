@@ -729,16 +729,20 @@ export async function voteComment(
  * 端点来自第三方客户端 dbapi（`API_GROUP_REMOVE_COMMENT`）：
  *   POST https://www.douban.com/j/group/topic/<tid>/remove_comment?cid=<cid>
  *   form: cid / ck / reason=0 / other / submit=确定
- * 如果返回里出现 `douban_admin`，说明得走管理员入口：
- *   POST https://www.douban.com/group/topic/<tid>/remove_comment
+ * 返回里出现 `douban_admin` 时要改走管理员入口。
  *
- * 删除后**回读评论真值**（`is_deleted`）确认，绝不凭 200 就说删了。
+ * 判定成功的依据（这里有坑）：
+ *  - 豆瓣**明确回 `{"r":0}`** 就是删掉了；
+ *  - `{"r":1,"msg":"回复不存在"}` 也说明已经不在了，同样算成功；
+ *  - 评论真值接口有**缓存滞后**，刚删完回读还可能看到 `is_deleted:false`，
+ *    所以**不能**拿它去否定豆瓣自己的明确答复（上一版就是这么误报“没删成功”，
+ *    于是界面不刷新，用户以为要手动刷新才生效）。
  */
 export async function deleteOwnComment(
   topicId: string,
   cid: string,
   ck: string,
-): Promise<{ ok: boolean; reason: string }> {
+): Promise<{ ok: boolean; reason: string; alreadyGone?: boolean }> {
   const id = numericId(cid);
   const params = new URLSearchParams({ cid: id });
   const form = (): URLSearchParams => {
@@ -751,7 +755,9 @@ export async function deleteOwnComment(
     return body;
   };
 
-  const attempt = async (base: string): Promise<{ ok: boolean; msg: string; admin: boolean }> => {
+  const attempt = async (
+    base: string,
+  ): Promise<{ ok: boolean; explicit: boolean; msg: string; admin: boolean; gone: boolean }> => {
     try {
       const resp = await fetch(`${base}?${params.toString()}`, {
         method: 'POST',
@@ -761,10 +767,28 @@ export async function deleteOwnComment(
       });
       const text = await resp.text();
       recordAction(`POST ${base}?cid=${id}`, `${resp.status} ${text.slice(0, 80).replace(/\s+/g, ' ')}`);
-      return { ok: resp.ok, msg: text.slice(0, 160), admin: /douban_admin/i.test(text) };
+
+      let json: Record<string, unknown> = {};
+      try {
+        json = asRecord(JSON.parse(text));
+      } catch {
+        /* 有些入口回 HTML，只认状态码 */
+      }
+      const r = Number(json['r'] ?? Number.NaN);
+      const msg = String(json['msg'] ?? '');
+      const gone = /回复不存在|已被删除|不存在/.test(msg);
+      const explicit = r === 0 || gone;
+      return {
+        ok: resp.ok || explicit,
+        explicit,
+        msg: msg || (resp.ok ? '' : `HTTP ${resp.status}`),
+        admin: /douban_admin/i.test(text),
+        gone,
+      };
     } catch (err) {
-      recordAction(`POST ${base}?cid=${id}`, `network-error ${err instanceof Error ? err.message : String(err)}`);
-      return { ok: false, msg: err instanceof Error ? err.message : String(err), admin: false };
+      const msg = err instanceof Error ? err.message : String(err);
+      recordAction(`POST ${base}?cid=${id}`, `network-error ${msg}`);
+      return { ok: false, explicit: false, msg, admin: false, gone: false };
     }
   };
 
@@ -773,9 +797,11 @@ export async function deleteOwnComment(
     res = await attempt(`https://www.douban.com/group/topic/${topicId}/remove_comment`);
   }
 
+  // 豆瓣自己明确说删掉了（或本来就不存在）→ 立即算成功，别让缓存滞后拖慢界面
+  if (res.explicit) return { ok: true, reason: '', alreadyGone: res.gone };
+
   const state = await readCommentState(topicId, id);
   if (state.isDeleted || !state.exists) return { ok: true, reason: '' };
 
-  if (!res.ok) return { ok: false, reason: res.msg || '豆瓣拒绝了删除请求' };
-  return { ok: false, reason: '豆瓣没有确认删除（回读仍然存在）' };
+  return { ok: false, reason: res.msg || '豆瓣拒绝了删除请求（只有自己发的回复能删）' };
 }
