@@ -182,14 +182,13 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
     voted: number;
   }
   const calls: string[] = [];
-  /** 只有这条候选写接口会真的改赞数（模拟「正解只有一个」） */
-  let acceptedVoteUrl = '';
 
   /** 造一个豆瓣 rexxar 假服务：GET 读状态、POST 改状态，语义与真接口一致 */
   function mockRexxar(state: FakeState): void {
     globalThis.fetch = (async (input: RequestInfo | URL, init2?: RequestInit) => {
       const url = String(input);
       const method = (init2?.method ?? 'GET').toUpperCase();
+      const body = String(init2?.body ?? '');
       if (method === 'GET') {
         calls.push(`GET ${url}`);
         if (/\/group\/topic\/\d+$/.test(url)) {
@@ -209,6 +208,10 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
       calls.push(`POST ${url}`);
       if (/\/collect$/.test(url)) state.collected = true;
       else if (/\/uncollect$/.test(url)) state.collected = false;
+      else if (/\/comment\/[^/]+\/react$/.test(url)) {
+        if (body.includes('reaction_type=0')) state.voted = Math.max(0, state.voted - 1);
+        else state.voted += 1;
+      }
       else if (/\/react$/.test(url)) {
         state.reactions += state.reacted ? 0 : 1;
         state.reacted = true;
@@ -216,11 +219,7 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
         state.reactions = Math.max(0, state.reactions - (state.reacted ? 1 : 0));
         state.reacted = false;
       }
-      else if (/\/vote$/.test(url)) {
-        if (url === acceptedVoteUrl) state.voted += 1;
-      } else if (/\/unvote$/.test(url)) {
-        if (url === acceptedVoteUrl.replace(/\/vote$/, '/unvote')) state.voted = Math.max(0, state.voted - 1);
-      }
+
       return new Response(JSON.stringify({ r: 0 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }) as typeof fetch;
   }
@@ -246,16 +245,17 @@ describe('帖子页三连：赞楼 / 收藏 / 楼层赞 在 App 内真的生效'
     return pred();
   };
 
-  it('楼层赞：页面没反应时按候选接口逐个试，命中后赞数 +1', async () => {
+  it('楼层赞：页面没有这一层时直接走 comment/react，赞数 +1', async () => {
     const state = { collected: false, reactions: 0, reacted: false, voted: 3 };
     mockRexxar(state);
-    acceptedVoteUrl = 'https://www.douban.com/j/group/topic/999/comment/777888/vote';
     const shadow = boot();
 
     shadow.querySelector<HTMLElement>('[data-act="vote-comment"]')!.click();
     await settle(1100);
 
-    expect(calls.some((c) => c === `POST ${acceptedVoteUrl}`)).toBe(true);
+    expect(
+      calls.some((c) => c.includes('/group/topic/999/comment/777888/react')),
+    ).toBe(true);
     expect(state.voted).toBe(4);
     const btn = shadow.querySelector<HTMLElement>('[data-act="vote-comment"]');
     expect(btn?.className).toContain('on');
