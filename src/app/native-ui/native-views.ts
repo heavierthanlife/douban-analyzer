@@ -12,8 +12,8 @@ import { attachPullToPrev } from '../pull-pager.js';
 import {
   clearActionLog,
   collectTopic,
-  currentUserId,
   deleteOwnComment,
+  resolveMyUid,
   fetchAvailableDoulists,
   fetchUserDoulists,
   findDoulistsInPage,
@@ -2349,7 +2349,10 @@ function renderTopicShell(
   });
 
   // ---------- 长按自己的楼层：可删除 ----------
-  const myUid = currentUserId();
+  let myUid = '';
+  void resolveMyUid().then((uid) => {
+    if (uid && uid !== myUid) myUid = uid;
+  });
   let pressTimer: number | null = null;
   let pressStart: { x: number; y: number } | null = null;
 
@@ -2371,7 +2374,13 @@ function renderTopicShell(
     const hasSelfDelete = Boolean(
       probe?.querySelector('a[href*="remove_comment"], .lnk-delete, [class*="delete"], [class*="remove"]'),
     );
-    const mine = (Boolean(myUid) && item.authorId === myUid) || hasSelfDelete;
+    const uidMatched = Boolean(myUid) && Boolean(item.authorId) && item.authorId === myUid;
+    // 认不出「我」是谁的时候不再拦着：菜单照给「删除」，由豆瓣裁决（删别人的会被拒并如实报错）
+    const mine = uidMatched || hasSelfDelete || !myUid;
+    recordAction(
+      'delete-probe',
+      `cid=${cid} myUid=${myUid || '(unknown)'} authorId=${item.authorId || '(none)'} domDelete=${hasSelfDelete} allow=${mine}`,
+    );
     shadow.querySelector('.nu-sheet-backdrop')?.remove();
     const backdrop = document.createElement('div');
     backdrop.className = 'nu-sheet-backdrop';
@@ -2394,7 +2403,11 @@ function renderTopicShell(
                 : ''
             }
           </div>
-          ${mine ? '' : '<p class="nu-sheet-hint">只有你自己发的回复可以删除。</p>'}
+          ${
+            uidMatched || hasSelfDelete
+              ? ''
+              : '<p class="nu-sheet-hint">只有你自己发的回复能删掉；删除失败时豆瓣会给出原因。</p>'
+          }
         </div>
       </div>`;
     backdrop.addEventListener('click', (ev) => {

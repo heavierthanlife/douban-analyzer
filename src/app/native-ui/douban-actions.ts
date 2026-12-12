@@ -259,6 +259,65 @@ export function currentUserId(doc: Document = document): string {
   return '';
 }
 
+const MY_UID_KEY = 'da_my_uid_v1';
+
+/**
+ * 认出「我」的 uid（多路兜底，尽量别失手）。
+ *
+ * 之前的顺序只在顶栏找，顶栏结构一变就失效，于是「我自己的回复」永远判不成立。
+ * 现在按可信度：
+ *  1. 顶栏账号入口；
+ *  2. 当前地址是 /group/people/<uid>/joins（豆瓣自己重定向过去的，那就是我）；
+ *  3. `GET https://www.douban.com/group/mine` 的**重定向后地址**里含 uid
+ *     （`/group/mine` 会 302 到 `/group/people/<uid>/joins`，这是最可靠的自我识别）；
+ *  4. 以上都不行，用上次缓存过的 uid。
+ */
+export async function resolveMyUid(doc: Document = document): Promise<string> {
+  const fromNav = currentUserId(doc);
+  if (fromNav) {
+    try {
+      window.localStorage.setItem(MY_UID_KEY, fromNav);
+    } catch {
+      /* ignore */
+    }
+    return fromNav;
+  }
+
+  const fromPath = /\/group\/people\/([^/?#]+)/.exec(
+    typeof location !== 'undefined' ? location.pathname : '',
+  )?.[1];
+  if (fromPath && fromPath !== 'mine') {
+    try {
+      window.localStorage.setItem(MY_UID_KEY, fromPath);
+    } catch {
+      /* ignore */
+    }
+    return fromPath;
+  }
+
+  try {
+    const resp = await fetch('https://www.douban.com/group/mine', { credentials: 'include' });
+    recordAction('GET /group/mine', `${resp.status} ${resp.url}`);
+    const uid = /\/group\/people\/([^/?#]+)/.exec(resp.url ?? '')?.[1] ?? '';
+    if (uid && uid !== 'mine') {
+      try {
+        window.localStorage.setItem(MY_UID_KEY, uid);
+      } catch {
+        /* ignore */
+      }
+      return uid;
+    }
+  } catch {
+    /* 换缓存 */
+  }
+
+  try {
+    return window.localStorage.getItem(MY_UID_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
 /** 缓存下来的「我的收藏夹」（设置页也要用，所以写进共享存储） */
 const DOULIST_CACHE_KEY = 'da_doulists_v1';
 
