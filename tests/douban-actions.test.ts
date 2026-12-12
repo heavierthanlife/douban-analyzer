@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { collectTopic, likeTopic, readTopicActionState, voteComment } from '../src/app/native-ui/douban-actions.js';
+import { collectTopic, likeTopic, readTopicActionState, setWriteGapMs, voteComment } from '../src/app/native-ui/douban-actions.js';
 
 const origFetch = globalThis.fetch;
 const origWindow = globalThis.window;
@@ -116,6 +116,8 @@ function fakeRexxar(init: { collected?: boolean; reactions?: number; voted?: num
 
   return { state, calls };
 }
+
+beforeEach(() => { setWriteGapMs(0); });
 
 describe('赞 / 收藏 走豆瓣 rexxar 接口，且回读真值校验', () => {
   it('收藏：打得中 /collect，并且 GET 确认 is_collected 变 true 才算成功', async () => {

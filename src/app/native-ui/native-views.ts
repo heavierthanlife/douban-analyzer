@@ -1611,7 +1611,16 @@ function renderTopicShell(
         if (files.length > 0) {
           const up = await handFileToPageUploader(files);
           imageState = up.attached ? 'attached' : 'failed';
-          if (!up.attached) showMiniToast(shadow, up.reason);
+          if (!up.attached) {
+            // 图没挂上又没有文字 → 发出去就是一条空回复，直接取消
+            if (!text) {
+              sending = false;
+              errorText = `图片没上传成功，且没有文字，已取消发送（${up.reason}）`;
+              renderSheet();
+              return;
+            }
+            showMiniToast(shadow, up.reason);
+          }
         }
 
         const res = await submitReply({
@@ -1629,7 +1638,9 @@ function renderTopicShell(
           showMiniToast(
             shadow,
             imageState === 'attached'
-              ? '已发送（含图片）'
+              ? text
+                ? '已发送（含图片）'
+                : '已发送（只发图片）'
               : imageState === 'failed'
                 ? '文字已发送，但图片没上传成功'
                 : '已发送',
@@ -2353,7 +2364,14 @@ function renderTopicShell(
   const openCommentMenu = (cid: string): void => {
     const item = flatComments().find((c) => c.cid === cid);
     if (!item) return;
-    const mine = Boolean(myUid) && item.authorId === myUid;
+    // 归属判定两条路：uid 对上，或者原页面自己给这条评论渲染了「删除」入口
+    const probe = document.querySelector<HTMLElement>(
+      `#comments [data-cid="${cid}"], #comments [id="${cid}"], #comments li[id="comment-${cid}"]`,
+    );
+    const hasSelfDelete = Boolean(
+      probe?.querySelector('a[href*="remove_comment"], .lnk-delete, [class*="delete"], [class*="remove"]'),
+    );
+    const mine = (Boolean(myUid) && item.authorId === myUid) || hasSelfDelete;
     shadow.querySelector('.nu-sheet-backdrop')?.remove();
     const backdrop = document.createElement('div');
     backdrop.className = 'nu-sheet-backdrop';

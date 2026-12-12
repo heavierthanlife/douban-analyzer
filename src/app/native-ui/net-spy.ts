@@ -22,6 +22,7 @@ export interface NetEntry {
 }
 
 const LOG_KEY = '__daNetLog';
+const PERSIST_KEY = 'da_netlog_v1';
 const PATCHED_KEY = '__daNetSpyInstalled';
 const MAX = 40;
 
@@ -32,11 +33,41 @@ type SpyWindow = {
   XMLHttpRequest?: typeof XMLHttpRequest;
 };
 
+let persistTimer: number | null = null;
+
+function persist(log: NetEntry[]): void {
+  if (persistTimer !== null) return;
+  // 攒一下再写，避免每个请求都碰 localStorage
+  persistTimer = window.setTimeout(() => {
+    persistTimer = null;
+    try {
+      window.localStorage.setItem(PERSIST_KEY, JSON.stringify(log.slice(-MAX)));
+    } catch {
+      /* ignore */
+    }
+  }, 400);
+}
+
 function push(entry: NetEntry): void {
   const win = window as unknown as SpyWindow;
   const log = win[LOG_KEY] ?? (win[LOG_KEY] = []);
   log.push(entry);
   if (log.length > MAX) log.splice(0, log.length - MAX);
+  persist(log);
+}
+
+/** 从本地补回上次（甚至上个页面）记录的请求 */
+function hydrate(): NetEntry[] {
+  const win = window as unknown as SpyWindow;
+  if (win[LOG_KEY]?.length) return win[LOG_KEY]!;
+  try {
+    const raw = window.localStorage.getItem(PERSIST_KEY);
+    const parsed = raw ? (JSON.parse(raw) as NetEntry[]) : [];
+    win[LOG_KEY] = Array.isArray(parsed) ? parsed.slice(-MAX) : [];
+  } catch {
+    win[LOG_KEY] = [];
+  }
+  return win[LOG_KEY]!;
 }
 
 function isDouban(url: string): boolean {
@@ -48,6 +79,28 @@ export function installNetworkSpy(): void {
   const win = window as unknown as SpyWindow;
   if (win[PATCHED_KEY]) return;
   win[PATCHED_KEY] = true;
+
+  // 豆瓣的老上传器可能是「隐藏 iframe + form.submit()」，那条路不经过 fetch/XHR，
+  // 所以把 form 提交也记下来（只记 action 和字段名，不记值）
+  const formProto = (win as unknown as { HTMLFormElement?: typeof HTMLFormElement }).HTMLFormElement?.prototype;
+  const originalFormSubmit = formProto?.submit;
+  if (formProto && typeof originalFormSubmit === 'function') {
+    formProto.submit = function (this: HTMLFormElement) {
+      try {
+        const action = this.getAttribute('action') ?? this.action ?? '';
+        if (isDouban(action)) {
+          const fields = Array.from(this.querySelectorAll<HTMLInputElement>('input[name]'))
+            .map((el) => el.name)
+            .slice(0, 12)
+            .join(',');
+          push({ at: Date.now(), method: 'FORM', url: action, body: `fields=${fields}` });
+        }
+      } catch {
+        /* ignore */
+      }
+      return originalFormSubmit.call(this);
+    } as typeof HTMLFormElement.prototype.submit;
+  }
 
   const originalFetch = win.fetch;
   if (typeof originalFetch === 'function') {
@@ -112,8 +165,7 @@ export function installNetworkSpy(): void {
 
 /** 取最近 windowMs 内记录的请求（新的在后） */
 export function takeRequests(windowMs = 2500): NetEntry[] {
-  const win = window as unknown as SpyWindow;
-  const log = win[LOG_KEY] ?? [];
+  const log = hydrate();
   const since = Date.now() - Math.max(0, windowMs);
   return log.filter((e) => e.at >= since);
 }

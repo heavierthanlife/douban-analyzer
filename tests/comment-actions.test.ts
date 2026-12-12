@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { deleteOwnComment, readCommentState } from '../src/app/native-ui/douban-actions.js';
+import { deleteOwnComment, readCommentState, setWriteGapMs } from '../src/app/native-ui/douban-actions.js';
 import { parseCommentsFromDoc } from '../src/app/native-ui/topic-parser.js';
 
 const origFetch = globalThis.fetch;
@@ -18,6 +18,8 @@ function bootDom(): void {
   (globalThis as unknown as { window: unknown }).window = dom.window;
   (globalThis as unknown as { document: unknown }).document = dom.window.document;
 }
+
+beforeEach(() => { setWriteGapMs(0); });
 
 describe('删除自己的回复', () => {
   it('打到 dbapi 记录的 remove_comment 端点（带 cid/ck），并用回读 is_deleted 确认', async () => {
@@ -97,5 +99,28 @@ describe('折叠评论的识别', () => {
     expect(list[0]?.isFolded).toBe(true);
     expect(list[1]?.isFolded).toBe(true);
     expect(list[2]?.isFolded).toBeUndefined();
+  });
+});
+
+describe('认出「我」：不能把楼主当成自己', () => {
+  it('优先取顶栏账号入口，而不是正文里的作者链接', async () => {
+    const dom = new JSDOM(`<!doctype html><html><body>
+      <div id="db-global-nav"><div class="nav-user-account"><a href="https://www.douban.com/people/me123/">我</a></div></div>
+      <div id="content"><div class="topic-content"><a href="/people/op999/">楼主</a></div></div>
+    </body></html>`, { url: 'https://www.douban.com/group/topic/9/' });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+    const { currentUserId } = await import('../src/app/native-ui/douban-actions.js');
+    expect(currentUserId(dom.window.document)).toBe('me123');
+  });
+
+  it('没有顶栏账号入口时返回空（交给「页面是否有删除入口」兜底），绝不返回楼主', async () => {
+    const dom = new JSDOM(`<!doctype html><html><body>
+      <div id="content"><div class="topic-content"><a href="/people/op999/">楼主</a></div></div>
+    </body></html>`, { url: 'https://www.douban.com/group/topic/9/' });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+    const { currentUserId } = await import('../src/app/native-ui/douban-actions.js');
+    expect(currentUserId(dom.window.document)).toBe('');
   });
 });
