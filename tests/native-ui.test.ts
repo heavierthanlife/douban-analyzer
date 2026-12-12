@@ -788,6 +788,47 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(fd.get('file')).toBeNull();
   });
 
+  it('回帖抽屉：webp 当场拦下并说明原因，缺 MIME 的 png 补好类型照发', async () => {
+    const withForm = talksPage(0, 1, 1, ['c1'], replyForm(true));
+    const posts: Array<BodyInit | null | undefined> = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? 'GET').toUpperCase() === 'POST') {
+        posts.push(init?.body);
+        return new Response(withForm, { status: 200 });
+      }
+      return new Response(withForm, { status: 200 });
+    }) as typeof fetch;
+
+    const { dom, shadow } = bootTopic(withForm, 'https://www.douban.com/group/topic/777/');
+    shadow.querySelector<HTMLElement>('[data-act="open-reply"]')!.click();
+    const fileInput = shadow.querySelector<HTMLInputElement>('input[data-role="file"]')!;
+
+    // 1）webp：豆瓣不收，必须当场说清楚，而不是发出去被丢掉
+    const webp = new File(['x'], 'a.webp', { type: 'image/webp' });
+    Object.defineProperty(fileInput, 'files', { value: [webp], configurable: true });
+    fileInput.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    expect(shadow.querySelector('.nu-attach-chip')).toBeNull();
+    expect(shadow.querySelector('.nu-reply-error')?.textContent).toContain('WEBP');
+
+    // 2）没有 MIME 的 png：按扩展名补齐，然后能发出去
+    //    注意：上一步报错重绘过抽屉，旧的 file 输入已经不在 DOM 里，必须重新取
+    const png = new File(['png-bytes'], 'shot.png');
+    expect(png.type).toBe('');
+    const fileInput2 = shadow.querySelector<HTMLInputElement>('input[data-role="file"]')!;
+    Object.defineProperty(fileInput2, 'files', { value: [png], configurable: true });
+    fileInput2.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    expect(shadow.querySelector('.nu-attach-chip')?.textContent).toContain('shot.png');
+
+    shadow.querySelector<HTMLTextAreaElement>('.nu-reply-textarea')!.value = '补好类型再发';
+    shadow.querySelector<HTMLElement>('[data-r="send"]')!.click();
+    await new Promise((r) => setTimeout(r, 80));
+
+    expect(posts).toHaveLength(1);
+    const sent = (posts[0] as FormData).get('img') as File;
+    expect(sent).toBeInstanceOf(File);
+    expect(sent.type).toBe('image/png');
+  });
+
   it('整座楼都缓存过之后，重进楼层仍在、可上下无缝滚动', async () => {
     const page1 = talksPage(0, 1, 2, ['a1', 'a2'], replyForm(true));
     const page2 = talksPage(100, 2, 2, ['b1'], replyForm(true));
