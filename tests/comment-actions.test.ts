@@ -124,3 +124,36 @@ describe('认出「我」：不能把楼主当成自己', () => {
     expect(currentUserId(dom.window.document)).toBe('');
   });
 });
+
+describe('「记录最近请求」要合并原生层观察到的写请求', () => {
+  it('原生桥给出 POST 时会被写进动作日志（页面侦察器抓不到也能拿到）', async () => {
+    const dom = new JSDOM(
+      `<!doctype html><html><body><div id="content"><div class="group-list"><ul>
+        <li><div class="title"><a href="https://www.douban.com/group/111/">吃瓜组</a></div></li>
+      </ul></div></div></body></html>`,
+      { url: 'https://www.douban.com/group/mine' },
+    );
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      storage: { local: { get: async () => ({}), set: async () => undefined, remove: async () => undefined } },
+    };
+    (dom.window as unknown as { __DA_ANDROID__?: unknown }).__DA_ANDROID__ = {
+      recentRequests: () => JSON.stringify(['POST https://www.douban.com/j/group/topic/9/upload']),
+      setOverlayOpen: () => undefined,
+      setPullGesture: () => undefined,
+    };
+
+    const { installNativeViews } = await import('../src/app/native-ui/native-views.js');
+    const { readActionLog, clearActionLog } = await import('../src/app/native-ui/douban-actions.js');
+    clearActionLog();
+    installNativeViews();
+    const shadow = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
+
+    shadow.querySelector<HTMLElement>('[data-mact="cache"]')!.click();
+    (shadow.querySelector('[data-cact="snapshot"]') as HTMLElement | null)?.click();
+
+    const lines = readActionLog().map((e) => `${e.action} ${e.detail}`);
+    expect(lines.join('\n')).toContain('/j/group/topic/9/upload');
+  });
+});

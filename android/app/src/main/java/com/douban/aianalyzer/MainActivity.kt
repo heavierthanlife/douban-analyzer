@@ -441,6 +441,22 @@ class MainActivity : AppCompatActivity() {
                 return true
             }
 
+            /**
+             * 观察所有子请求：把 douban 域名的 POST/PUT 记下来。
+             *
+             * 为什么要在这层记：网页里的上传器可能跑在 iframe / worker 里，
+             * JS 侧包 fetch/XHR 抓不到；WebView 的请求拦截则一定能看到。
+             * 只记方法与 URL，不碰请求体和响应体。
+             */
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val method = request.method?.uppercase() ?: "GET"
+                val target = request.url?.toString() ?: ""
+                if ((method == "POST" || method == "PUT" || method == "PATCH") && DoubanRouter.isDoubanHost(target)) {
+                    bridgeHost.recordNetRequest(method, target)
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, url, favicon)
                 bridgeHost.setOverlayOpen(layer, false)

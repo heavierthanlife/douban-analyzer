@@ -2968,11 +2968,26 @@ function renderMyGroupsShell(
         renderBody();
         showMiniToast(shadow, '阅读缓存已清空');
       } else if (cact === 'snapshot') {
-        // 抓最近 60 秒内页面发的豆瓣请求（用来学「原网页发图」到底打了哪个接口）
-        const recent = describeRequests(60_000);
-        for (const line of recent.slice(-12)) recordAction('snapshot', line);
+        // 两路合并：
+        //  1) 页面内侦察器（fetch/XHR/form 提交，桌面扩展主要靠它）
+        //  2) 原生层记录（WebView 拦到的 douban 写请求，iframe/worker 里的上传也能看到）
+        const fromPage = describeRequests(60_000);
+        let fromNative: string[] = [];
+        try {
+          const raw = (window as unknown as { __DA_ANDROID__?: { recentRequests?: () => string } }).__DA_ANDROID__?.recentRequests?.();
+          if (raw) fromNative = (JSON.parse(raw) as string[]).filter((s) => typeof s === 'string');
+        } catch {
+          fromNative = [];
+        }
+        const merged = [...new Set([...fromNative, ...fromPage])].slice(-20);
+        for (const line of merged) recordAction('snapshot', line);
         renderBody();
-        showMiniToast(shadow, recent.length > 0 ? `已记录 ${Math.min(recent.length, 12)} 条请求` : '最近 60 秒没有豆瓣请求');
+        showMiniToast(
+          shadow,
+          merged.length > 0
+            ? `已记录 ${merged.length} 条请求（原生 ${fromNative.length} / 页面 ${fromPage.length}）`
+            : '最近没有捕获到豆瓣请求',
+        );
       } else if (cact === 'clear-log') {
         clearActionLog();
         renderBody();
