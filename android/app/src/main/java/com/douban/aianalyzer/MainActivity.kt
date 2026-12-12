@@ -278,6 +278,11 @@ class MainActivity : AppCompatActivity() {
                 utilityWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
             },
             onContentReady = { layer -> finishContentLoad(layer) },
+            onOpenInApp = { url ->
+                // 从设置页打开豆列：走 App 内的详情层，不跳出浏览器
+                bottomNav.selectedItemId = R.id.nav_group
+                openDetailPage(url)
+            },
             onNativeUiChanged = { on ->
                 isNativeUiMode = on
                 uiPrefs.edit().putBoolean("native_ui_mode", on).apply()

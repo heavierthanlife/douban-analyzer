@@ -39,7 +39,8 @@ class BridgeHost(
     private val onOpenOptions: (hash: String) -> Unit,
     private val onDarkModeChanged: (dark: Boolean) -> Unit,
     private val onNativeUiChanged: (on: Boolean) -> Unit,
-    private val onContentReady: (layer: String) -> Unit
+    private val onContentReady: (layer: String) -> Unit,
+    private val onOpenInApp: (url: String) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val prefs: SharedPreferences =
@@ -85,6 +86,11 @@ class BridgeHost(
             "utility" -> utilityOverlayOpen = open
             else -> mainOverlayOpen = open
         }
+    }
+
+    fun openInApp(url: String) {
+        if (url.isBlank()) return
+        mainHandler.post { onOpenInApp(url) }
     }
 
     fun notifyContentReady(role: String) {
@@ -488,6 +494,10 @@ class JsBridgeEndpoint(
     /** 准原生界面已经挂好了：宿主可以把这层淡入显示（无闪屏） */
     @JavascriptInterface
     fun contentReady() = host.notifyContentReady(role)
+
+    /** 设置页里点「打开豆列」：交给 App 内的详情层展示 */
+    @JavascriptInterface
+    fun openInApp(url: String) = host.openInApp(url)
 
     @JavascriptInterface
     fun markEngineReady() = host.markEngineReady()

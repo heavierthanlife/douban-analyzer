@@ -221,6 +221,96 @@ export function currentUserId(doc: Document = document): string {
   return '';
 }
 
+/** 缓存下来的「我的收藏夹」（设置页也要用，所以写进共享存储） */
+const DOULIST_CACHE_KEY = 'da_doulists_v1';
+
+export interface CachedDoulists {
+  list: DoulistEntry[];
+  at: number;
+  /** 拿到这份列表时用的是哪个话题（available_doulists 是按话题查的） */
+  topicId?: string;
+}
+
+function storageArea(): chrome.storage.LocalStorageArea | null {
+  try {
+    return chrome?.storage?.local ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveCachedDoulists(list: DoulistEntry[], topicId = ''): Promise<void> {
+  const payload: CachedDoulists = { list, at: Date.now(), ...(topicId ? { topicId } : {}) };
+  const area = storageArea();
+  if (area) {
+    try {
+      await area.set({ [DOULIST_CACHE_KEY]: payload });
+      return;
+    } catch {
+      /* 退回 localStorage */
+    }
+  }
+  try {
+    window.localStorage.setItem(DOULIST_CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function loadCachedDoulists(): Promise<DoulistEntry[]> {
+  const area = storageArea();
+  if (area) {
+    try {
+      const got = await area.get([DOULIST_CACHE_KEY]);
+      const payload = got?.[DOULIST_CACHE_KEY] as CachedDoulists | undefined;
+      if (payload?.list?.length) return payload.list;
+    } catch {
+      /* 继续 */
+    }
+  }
+  try {
+    const raw = window.localStorage.getItem(DOULIST_CACHE_KEY);
+    if (!raw) return [];
+    const payload = JSON.parse(raw) as CachedDoulists;
+    return Array.isArray(payload?.list) ? payload.list : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 豆瓣页面自己用的「可选收藏夹」接口 —— 这是被日志实锤的那一个：
+ *   GET /rexxar/api/v2/group/topic/<tid>/available_doulists?start=0&count=10&ck=…
+ * 点收藏时页面自己就这么请求（200），我们直接复用它，不再靠抓页面。
+ */
+export async function fetchAvailableDoulists(topicId: string, ck: string, count = 30): Promise<DoulistEntry[]> {
+  const url = `${REXXAR}/group/topic/${topicId}/available_doulists?start=0&count=${count}${
+    ck ? `&ck=${encodeURIComponent(ck)}` : ''
+  }`;
+  try {
+    const resp = await fetch(url, { credentials: 'include', headers: { Accept: 'application/json' } });
+    recordAction(`GET ${url}`, String(resp.status));
+    if (!resp.ok) return [];
+    const json = asRecord(await resp.json());
+    const items = Array.isArray(json['items']) ? json['items'] : Array.isArray(json['doulists']) ? json['doulists'] : [];
+    const out: DoulistEntry[] = [];
+    const seen = new Set<string>();
+    for (const raw of items) {
+      const item = asRecord(raw);
+      const id = String(item['id'] ?? item['doulist_id'] ?? '');
+      const name = String(item['name'] ?? item['title'] ?? '').trim();
+      if (!id || !name || seen.has(id)) continue;
+      seen.add(id);
+      out.push({ id, name: name.slice(0, 40) });
+    }
+    if (out.length > 0) void saveCachedDoulists(out, topicId);
+    return out;
+  } catch (err) {
+    recordAction(`GET ${url}`, `network-error ${err instanceof Error ? err.message : String(err)}`);
+    return [];
+  }
+}
+
 /** 解析豆列页面里的「收藏夹」列表 */
 export function parseDoulists(html: string): DoulistEntry[] {
   const win = typeof window !== 'undefined' ? (window as unknown as { DOMParser?: typeof DOMParser }) : undefined;
