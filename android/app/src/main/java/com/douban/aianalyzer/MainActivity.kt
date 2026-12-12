@@ -278,6 +278,7 @@ class MainActivity : AppCompatActivity() {
                 utilityWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
             },
             onContentReady = { layer -> finishContentLoad(layer) },
+            onOpenExternal = { url -> openExternal(url) },
             onOpenInApp = { url ->
                 // 从设置页打开豆列：走 App 内的详情层，不跳出浏览器
                 bottomNav.selectedItemId = R.id.nav_group
@@ -423,18 +424,12 @@ class MainActivity : AppCompatActivity() {
                     return false
                 }
                 if (url.startsWith("http://") || url.startsWith("https://")) {
-                    // 第三方网页在 App 内用 Mobile UA 打开，返回时回到原楼与原位置
-                    if (layer != "detail") {
-                        openDetailPage(url)
-                        return true
-                    }
-                    if (view.settings.userAgentString != mobileUserAgent) {
-                        setUa(view, mobileUserAgent)
-                        view.loadUrl(url)
-                        return true
-                    }
-                    return false
+                    // 第三方链接：**不在 App 内跳转，也不另开页面**。
+                    // 停下来问一句「打开吗」，确认后才用系统默认浏览器打开。
+                    promptThirdPartyLink(view, url)
+                    return true
                 }
+                // 其它 scheme（mailto/tel/intent…）直接交给系统
                 openExternal(url)
                 return true
             }
@@ -964,6 +959,37 @@ class MainActivity : AppCompatActivity() {
             else -> mainWebView.canGoBack()
         }
         btnBack.alpha = if (canStepBack) 1f else 0.35f
+    }
+
+    /** 上一次弹过提示的链接，避免 shouldOverrideUrlLoading 连续触发弹两次 */
+    private var lastThirdPartyPrompt: String = ""
+    private var lastThirdPartyAt = 0L
+
+    /**
+     * 第三方链接确认提示。
+     *
+     * 优先让页面里的 JS 弹（风格统一、可测试）；页面上没有这个入口时退回原生对话框。
+     * 只有用户点了「打开」才用系统默认浏览器打开，取消就什么都不做。
+     */
+    private fun promptThirdPartyLink(view: WebView, url: String) {
+        val now = System.currentTimeMillis()
+        if (url == lastThirdPartyPrompt && now - lastThirdPartyAt < 1500) return
+        lastThirdPartyPrompt = url
+        lastThirdPartyAt = now
+
+        val hasJs = view.url?.startsWith("https://www.douban.com") == true ||
+            view.url?.startsWith("https://m.douban.com") == true ||
+            view.url?.startsWith("https://accounts.douban.com") == true
+        if (hasJs) {
+            view.evaluateJavascript("window.__daThirdPartyLink?.(${org.json.JSONObject.quote(url)});", null)
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("探测到第三方链接")
+            .setMessage(url)
+            .setPositiveButton("用浏览器打开") { _, _ -> openExternal(url) }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun openExternal(url: String) {
