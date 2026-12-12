@@ -817,6 +817,7 @@ const NATIVE_UI_CSS = `
 }
 .nu-captcha {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin: 8px 0;
@@ -825,18 +826,37 @@ const NATIVE_UI_CSS = `
   background: var(--nu-quote-bg);
   border: 1px solid var(--nu-border);
 }
+/* 豆瓣的验证码图是一条很宽的横图：让它独占一行、按宽度缩，
+   否则它会把同一行里的输入框挤到只剩一个字母宽 */
 .nu-captcha-img {
-  height: 38px;
+  flex: 1 1 100%;
+  width: 100%;
+  height: auto;
+  max-height: 96px;
+  object-fit: contain;
   border-radius: 6px;
   background: #fff;
 }
+.nu-captcha-row {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  gap: 8px;
+}
+.nu-captcha-row .nu-act-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
 .nu-captcha-input {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
   border: 1px solid var(--nu-border);
   border-radius: 8px;
-  padding: 8px 10px;
-  font: 500 14px/1.2 system-ui, sans-serif;
+  padding: 10px 12px;
+  font: 500 16px/1.2 system-ui, sans-serif;
+  letter-spacing: 1px;
   background: var(--nu-card);
   color: var(--nu-fg);
 }
@@ -1562,8 +1582,10 @@ function renderTopicShell(
           captcha
             ? `<div class="nu-captcha">
                 <img class="nu-captcha-img" src="${escapeHtml(captcha.image)}" alt="验证码" />
-                <input class="nu-captcha-input" placeholder="输入图上字符" autocomplete="off" />
-                <button class="nu-act-btn" data-r="reload-captcha">换一张</button>
+                <div class="nu-captcha-row">
+                  <input class="nu-captcha-input" placeholder="输入图中的字母" inputmode="latin" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" />
+                  <button class="nu-act-btn" data-r="reload-captcha">换一张</button>
+                </div>
               </div>`
             : ''
         }
@@ -1579,6 +1601,11 @@ function renderTopicShell(
       if (ta) ta.value = draft;
       const cap = backdrop.querySelector<HTMLInputElement>('.nu-captcha-input');
       if (cap) cap.value = captchaValue;
+    };
+
+    /** 验证码出现/换新后把光标放进输入框，省掉一次点击 */
+    const focusCaptchaInput = (): void => {
+      backdrop.querySelector<HTMLInputElement>('.nu-captcha-input')?.focus();
     };
 
     const closeReply = (): void => {
@@ -1640,6 +1667,7 @@ function renderTopicShell(
           captchaValue = '';
           errorText = '豆瓣要求输入验证码';
           renderSheet();
+          focusCaptchaInput();
           showMiniToast(shadow, '请输入验证码');
           return;
         }
@@ -1670,7 +1698,9 @@ function renderTopicShell(
         void refreshCaptcha().then((next) => {
           if (next) {
             captcha = next;
+            captchaValue = '';
             renderSheet();
+            focusCaptchaInput();
           }
         });
       } else if (act === 'send') {

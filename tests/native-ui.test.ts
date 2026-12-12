@@ -656,6 +656,51 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(shadow.querySelectorAll('.nu-comment')).toHaveLength(2);
   });
 
+  it('验证码：图独占一行，输入框吃满剩余宽度并自动获得焦点（别再被挤成一个字母宽）', async () => {
+    const initial = talksPage(0, 1, 1, ['c1'], replyForm(true));
+    // 发帖被要求验证码时，豆瓣返回的页面里带这一块
+    const withCaptcha = talksPage(
+      0,
+      1,
+      1,
+      ['c1'],
+      `${replyForm(true)}
+       <div class="captcha_block">
+         <img id="captcha_image" src="https://www.douban.com/misc/captcha?id=abc&size=s" />
+         <input type="hidden" name="captcha-id" value="cap-1" />
+       </div>`,
+    );
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? 'GET').toUpperCase() === 'POST') return new Response(withCaptcha, { status: 200 });
+      return new Response(initial, { status: 200 });
+    }) as typeof fetch;
+
+    const { shadow } = bootTopic(initial, 'https://www.douban.com/group/topic/777/');
+    shadow.querySelector<HTMLElement>('[data-act="open-reply"]')!.click();
+    shadow.querySelector<HTMLTextAreaElement>('.nu-reply-textarea')!.value = '发一条试试';
+    shadow.querySelector<HTMLElement>('[data-r="send"]')!.click();
+    await new Promise((r) => setTimeout(r, 80));
+
+    const img = shadow.querySelector<HTMLImageElement>('.nu-captcha-img');
+    const row = shadow.querySelector<HTMLElement>('.nu-captcha-row');
+    expect(img).toBeTruthy();
+    expect(row).toBeTruthy();
+    // 图必须在输入框那一行之外，否则它会把输入框挤成一个字母宽
+    expect(img && row ? row.contains(img) : true).toBe(false);
+    expect(img?.closest('.nu-captcha-row')).toBeNull();
+    expect(row?.querySelector('.nu-captcha-input')).toBeTruthy();
+    expect(row?.textContent ?? '').toContain('换一张');
+
+    // 验证码一出现就把光标放进去，不用再点一下
+    expect(shadow.activeElement?.className ?? '').toContain('nu-captcha-input');
+
+    // 样式层面也写死：图整行、输入框吃剩余宽度
+    const css = shadow.querySelector('style')?.textContent ?? '';
+    expect(css).toMatch(/\.nu-captcha-img\s*\{[^}]*flex:\s*1 1 100%/);
+    expect(css).toMatch(/\.nu-captcha-row\s*\{[^}]*flex:\s*1 1 100%/);
+    expect(css).toMatch(/\.nu-captcha-input\s*\{[^}]*min-width:\s*0/);
+  });
+
   it('回帖抽屉：图片按豆瓣的真实字段 img 随 add_comment 一起提交；验证码仍就地输入', async () => {
     const withCaptcha = talksPage(
       0,
