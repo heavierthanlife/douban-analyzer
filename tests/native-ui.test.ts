@@ -777,6 +777,74 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     void dom;
   });
 
+  it('引用块：混合回复显示原文（超 50 字折叠可展开）+ 缩略图，纯图引用只显示缩略图', async () => {
+    const longText = '这是一段被引用的原文，写得比较长，需要折叠起来看。'.repeat(3);
+    const imgUrl = 'https://img.example/quoted.png';
+    const html = `<!doctype html><html><body><div id="content">
+      <h1>引用展示测试</h1>
+      <div class="topic-content"><div class="topic-doc">
+        <h3><span class="from">来自: <a href="/people/op1/">楼主</a></span></h3>
+        <div class="topic-richtext"><p>主楼</p></div>
+      </div></div>
+      <ul id="comments">
+        <li class="comment-item" data-cid="mixed"><div class="reply-doc">
+          <div class="bg-img-green"><h4><a href="/people/u1/">写字的</a></h4></div>
+          <p class="reply-content">${longText}<img src="${imgUrl}" /></p>
+        </div></li>
+        <li class="comment-item" data-cid="imgonly"><div class="reply-doc">
+          <div class="bg-img-green"><h4><a href="/people/u2/">发图的</a></h4></div>
+          <p class="reply-content"><img src="https://img.example/only.png" /></p>
+        </div></li>
+        <li class="comment-item" data-cid="qA"><div class="reply-doc">
+          <div class="bg-img-green"><h4><a href="/people/u3/">引用混合</a></h4></div>
+          <div class="reply-quote"><div class="reply-quote-content" data-ref-cid="mixed" data-author-id="u1">
+            <span class="all">${longText.slice(0, 12)}</span></div></div>
+          <p class="reply-content">引用上面那段</p>
+        </div></li>
+        <li class="comment-item" data-cid="qB"><div class="reply-doc">
+          <div class="bg-img-green"><h4><a href="/people/u4/">引用图片</a></h4></div>
+          <div class="reply-quote"><div class="reply-quote-content" data-ref-cid="imgonly" data-author-id="u2">
+            <span class="all">[图片]</span></div></div>
+          <p class="reply-content">引用上面那张</p>
+        </div></li>
+      </ul>
+      ${replyForm(true)}
+    </div></body></html>`;
+    globalThis.fetch = (async () => new Response(html, { status: 200 })) as typeof fetch;
+
+    const { dom, shadow } = bootTopic(html, 'https://www.douban.com/group/topic/9/');
+    (dom.window.Element.prototype as unknown as { scrollIntoView?: () => void }).scrollIntoView = () => {};
+
+    // 混合引用：显示被引用楼层的完整原文（折叠）+ 它自己的缩略图
+    const quotes = Array.from(shadow.querySelectorAll<HTMLElement>('.nu-quote'));
+    expect(quotes).toHaveLength(2);
+    const mixed = quotes[0]!;
+    expect(mixed.dataset['qcid']).toBe('mixed');
+    const textEl = mixed.querySelector<HTMLElement>('.nu-quote-text')!;
+    // 折叠态：比原文短，且有「展开」
+    expect(textEl.textContent!.length).toBeLessThan(longText.length);
+    const more = mixed.querySelector<HTMLElement>('.nu-quote-more')!;
+    expect(more.textContent).toBe('展开');
+    more.click();
+    expect(mixed.querySelector<HTMLElement>('.nu-quote-text')!.textContent).toContain(longText.slice(0, 30));
+    expect(mixed.querySelector<HTMLElement>('.nu-quote-more')!.textContent).toBe('收起');
+
+    const thumb = mixed.querySelector<HTMLImageElement>('.nu-quote-thumb')!;
+    expect(thumb.getAttribute('data-da-img')).toBe(imgUrl);
+    // 点缩略图 → 开灯箱（不是跳楼层）
+    thumb.click();
+    expect(dom.window.document.getElementById('da-lightbox-host')).toBeTruthy();
+
+    // 纯图引用：只有缩略图，不硬塞昵称
+    const imgOnly = quotes[1]!;
+    expect(imgOnly.querySelectorAll('.nu-quote-thumb')).toHaveLength(1);
+    expect(imgOnly.querySelector('.nu-quote-text')!.textContent).not.toContain('发图的');
+
+    // 点空白处 → 跳回被引用楼层并高亮
+    textEl.click();
+    expect(shadow.querySelector<HTMLElement>('.nu-comment[data-cid="mixed"]')!.classList.contains('flash')).toBe(true);
+  });
+
   it('豆瓣标「已折叠」的回复默认照常显示，只有自己点收起才隐藏', async () => {
     const html = `<!doctype html><html><body><div id="content">
       <h1>折叠测试楼</h1>

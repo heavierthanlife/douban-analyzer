@@ -798,6 +798,31 @@ const NATIVE_UI_CSS = `
   border-color: var(--nu-warn);
   color: var(--nu-warn);
 }
+.nu-quote-text { line-height: 1.5; }
+.nu-quote-more {
+  margin-left: 6px;
+  border: none;
+  background: transparent;
+  color: var(--nu-accent-fg);
+  font: 600 12px/1.2 system-ui, sans-serif;
+  cursor: pointer;
+  padding: 2px 0;
+}
+.nu-quote-thumbs {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.nu-quote-thumb {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--nu-border);
+  cursor: zoom-in;
+  background: var(--nu-card);
+}
 .nu-entity {
   margin: 10px 0 0;
   padding: 12px;
@@ -1359,6 +1384,15 @@ function renderTopicShell(
    * 只有自己手动点收起的楼层才进这个集合。
    */
   const foldedCollapsed = new Set<string>();
+  /** 引用块里超过 50 字被折叠的，展开过的记在这里 */
+  const quoteExpanded = new Set<string>();
+
+  /** 把一段 HTML 压成纯文本（引用块要拿原文，不能带标签） */
+  const plainTextOf = (html: string): string => {
+    const div = document.createElement('div');
+    div.innerHTML = html;
+    return (div.textContent ?? '').replace(/\s+/g, ' ').trim();
+  };
 
   // ---------- 缓存：先把「上次看过的页」铺回来，能无缝上下刷 ----------
   const cachedTopic = readCachedTopic(post.topicId);
@@ -1686,6 +1720,46 @@ function renderTopicShell(
     const prevPageNo = Math.max(1, minStart() / pageSize);
     const nextPageNo = Math.floor(maxStart() / pageSize) + 2;
 
+    /**
+     * 引用块：被引用的楼层如果能找到（同一个 flatComments 里），
+     * 就用它的**原文 + 图片**来展示，而不是只显示引用里那截文字：
+     *  - 混合回复：原文（>50 字折叠，可展开）+ 小缩略图（点图看大图）
+     *  - 纯图回复：只有小缩略图
+     * 点非缩略图的任何位置 → 跳回那一层（用 quoteCid 精确定位）。
+     */
+    const quoteHtml = (c: ParsedTopicComment): string => {
+      const quoted = c.quoteCid ? flatComments().find((x) => x.cid === c.quoteCid) : undefined;
+      // 被引用楼层就在已加载的页里：直接用它的原文和图片；纯图回复的原文就是空，
+      // 不要退回引用块里的「[图片]」占位，也不显示昵称
+      const rawText = quoted ? plainTextOf(quoted.contentHtml) : c.quoteText || '';
+      const images = quoted?.images?.length ? quoted.images : [];
+      if (!rawText && images.length === 0) return '';
+      const author = c.quoteAuthor || (quoted?.authorName ?? '');
+      // 纯图引用只显示缩略图：没原文就别硬塞昵称
+      const showAuthor = Boolean(author) && Boolean(rawText);
+      const key = c.cid;
+      const long = rawText.length > 50;
+      const open = quoteExpanded.has(key);
+      const shown = !long || open ? rawText : `${rawText.slice(0, 50)}…`;
+      const thumbs = images
+        .slice(0, 3)
+        .map(
+          (img) =>
+            `<img class="nu-quote-thumb" src="${escapeHtml(img)}" data-da-img="${escapeHtml(img)}" alt="" loading="lazy" />`,
+        )
+        .join('');
+      return `<div class="nu-quote" data-act="jump-quote" data-qauthor="${escapeHtml(author)}" data-qcid="${escapeHtml(
+        c.quoteCid ?? '',
+      )}" data-qtext="${escapeHtml(rawText.slice(0, 24))}">
+        <div class="nu-quote-text">${showAuthor ? `<strong>${escapeHtml(author)}：</strong>` : ''}${escapeHtml(shown)}${
+          long
+            ? `<button class="nu-quote-more" data-act="quote-more" data-qkey="${escapeHtml(key)}">${open ? '收起' : '展开'}</button>`
+            : ''
+        }</div>
+        ${thumbs ? `<div class="nu-quote-thumbs">${thumbs}</div>` : ''}
+      </div>`;
+    };
+
     const commentHtml = (c: ParsedTopicComment): string => `
           <div class="nu-comment" data-cid="${escapeHtml(c.cid)}" data-floor="${c.floor}">
             <div class="nu-author-row" style="margin-bottom:3px">
@@ -1702,15 +1776,7 @@ function renderTopicShell(
                 <span class="nu-floor-num">#${c.floor}</span>
               </div>
             </div>
-            ${
-              c.quoteText
-                ? `<div class="nu-quote" data-act="jump-quote" data-qauthor="${escapeHtml(c.quoteAuthor)}" data-qcid="${escapeHtml(
-                    c.quoteCid ?? '',
-                  )}" data-qtext="${escapeHtml(c.quoteText.slice(0, 24))}">
-                    ${c.quoteAuthor ? `<strong>${escapeHtml(c.quoteAuthor)}：</strong>` : ''}${escapeHtml(c.quoteText)}
-                  </div>`
-                : ''
-            }
+            ${quoteHtml(c)}
             ${
               c.isFolded
                 ? `<div class="nu-folded-tip" data-act="unfold" data-cid="${escapeHtml(c.cid)}">${
@@ -2494,6 +2560,26 @@ function renderTopicShell(
       case 'entity-vote': {
         const eid = actEl.dataset['eid'] ?? '';
         if (eid) submitEntityVote(eid);
+        break;
+      }
+      case 'quote-more': {
+        const key = actEl.dataset['qkey'] ?? '';
+        if (!key) break;
+        if (quoteExpanded.has(key)) quoteExpanded.delete(key);
+        else quoteExpanded.add(key);
+        const box = actEl.closest<HTMLElement>('.nu-quote');
+        const quotedText = box?.querySelector<HTMLElement>('.nu-quote-text');
+        // 要展开的是**被引用那一层**的原文，取 data-qcid（不是当前这层的 cid）
+        const qcid = box?.dataset['qcid'] ?? '';
+        const target = qcid ? flatComments().find((x) => x.cid === qcid) : undefined;
+        if (box && quotedText && target) {
+          const full = plainTextOf(target.contentHtml);
+          const open = quoteExpanded.has(key);
+          const author = box.dataset['qauthor'] ?? '';
+          quotedText.innerHTML = `${author && full ? `<strong>${escapeHtml(author)}：</strong>` : ''}${escapeHtml(
+            open ? full : `${full.slice(0, 50)}…`,
+          )}<button class="nu-quote-more" data-act="quote-more" data-qkey="${escapeHtml(key)}">${open ? '收起' : '展开'}</button>`;
+        }
         break;
       }
       case 'page-pick':

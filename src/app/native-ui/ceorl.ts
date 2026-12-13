@@ -49,6 +49,17 @@ export interface PollState {
   options: PollOption[];
 }
 
+/** 我提交的答案回来是 URL 编码的（客户端提交时就编码过），展示前先还原 */
+export function decodeAnswer(raw: string): string {
+  if (!raw) return '';
+  if (!/%[0-9A-Fa-f]{2}/.test(raw)) return raw;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 function str(v: unknown): string {
   return typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '';
 }
@@ -83,7 +94,7 @@ export function parseQuiz(json: unknown): QuizState | null {
     id,
     title: str(j['title']),
     inputType: str(j['input_type'] ?? j['inputType']) || 'text',
-    postedAnswer: str(j['posted_answer'] ?? j['postedAnswer']),
+    postedAnswer: decodeAnswer(str(j['posted_answer'] ?? j['postedAnswer'])),
     correctAnswer: str(j['correct_answer'] ?? j['correctAnswer']),
     hideCorrectAnswer: Boolean(j['hide_correct_answer'] ?? j['hideCorrectAnswer']),
     postedUserCount: num(j['posted_user_count'] ?? j['postedUserCount']),
@@ -222,6 +233,6 @@ export async function submitPoll(id: string, optionIds: string[], ck = readCk())
 export function quizVerdict(state: QuizState): 'correct' | 'wrong' | 'unknown' {
   if (!state.postedAnswer) return 'unknown';
   if (!state.correctAnswer) return 'unknown';
-  const norm = (s: string) => s.trim().toLowerCase();
+  const norm = (s: string) => decodeAnswer(s).trim().toLowerCase();
   return norm(state.postedAnswer) === norm(state.correctAnswer) ? 'correct' : 'wrong';
 }
