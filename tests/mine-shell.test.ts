@@ -138,6 +138,15 @@ describe('「我的」页：三段 + 列表 + 跳转', () => {
     expect(chips(shadow)).toEqual(['📚 豆列 2', '👍 获赞 1', '💬 回复 1']);
   });
 
+  it('工具条不再堆一排 chips：三段等宽 + 刷新/更多两个图标', () => {
+    const { shadow } = boot();
+    expect(shadow.querySelectorAll('.nu-mine-tabs .nu-mine-tab')).toHaveLength(3);
+    expect(shadow.querySelectorAll('.nu-mine-icon')).toHaveLength(2);
+    // 导出与原网页收进「⋯」抽屉，主界面不再有这些按钮
+    expect(shadow.querySelector('[data-mine="export-md"]')).toBeNull();
+    expect(shadow.querySelector('[data-mine="orig"]')).toBeNull();
+  });
+
   it('豆列列表带私密标记与条目数', () => {
     const { shadow } = boot();
     expect(shadow.textContent).toContain('连续剧');
@@ -174,6 +183,7 @@ describe('「我的」页：三段 + 列表 + 跳转', () => {
 describe('「我的」页：缓存导出', () => {
   it('导出 Markdown 走原生桥 saveDownload，内容含三段', () => {
     const { shadow, saved } = boot();
+    shadow.querySelector<HTMLElement>('[data-mine="more"]')!.click();
     shadow.querySelector<HTMLElement>('[data-mine="export-md"]')!.click();
     expect(saved).toHaveLength(1);
     expect(saved[0]!.name).toMatch(/^我的-豆瓣-\d{8}-\d{4}\.md$/);
@@ -186,6 +196,7 @@ describe('「我的」页：缓存导出', () => {
 
   it('导出 JSON 是合法结构', () => {
     const { shadow, saved } = boot();
+    shadow.querySelector<HTMLElement>('[data-mine="more"]')!.click();
     shadow.querySelector<HTMLElement>('[data-mine="export-json"]')!.click();
     const text = Buffer.from(saved[0]!.base64, 'base64').toString('utf8');
     const json = JSON.parse(text) as { doulists: unknown[]; likes: unknown[]; replies: unknown[] };

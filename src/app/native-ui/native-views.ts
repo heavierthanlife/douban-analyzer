@@ -1602,6 +1602,39 @@ const NATIVE_UI_CSS = `
   border-radius: 10px;
   transition: outline-color 0.3s ease;
 }
+.nu-mine-bar { display: flex; align-items: center; gap: 6px; }
+.nu-mine-tabs { display: flex; flex: 1 1 auto; min-width: 0; gap: 4px; }
+.nu-mine-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 32px;
+  padding: 0 4px;
+  border: 1px solid var(--nu-border);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--nu-muted);
+  font: 600 12px/1 system-ui, sans-serif;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nu-mine-tab.on {
+  background: var(--nu-accent-soft);
+  color: var(--nu-accent-fg);
+  border-color: transparent;
+}
+.nu-mine-icon {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--nu-border);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--nu-fg);
+  font: 16px/1 system-ui, sans-serif;
+}
+.nu-mine-icon:disabled { opacity: 0.55; }
 .nu-mine-head {
   display: flex;
   align-items: baseline;
@@ -2045,9 +2078,28 @@ function renderTopicShell(
     return max;
   };
 
+  /**
+   * 「定位阅读」模式：从「我的 → 获赞 / 回复」点进来，URL 带 da_cid。
+   *
+   * 这种进楼是为了看**某一条**回复，翻页只是去把它找出来 —— 如果把翻页后的最大楼层
+   * 记成「读到哪里」，回到小组列表会显示「已读」，把中间几十层直接吞掉。
+   * 所以这一次进楼：不写列表读态（seenReplies）、不写阅读位置（readFloor）、
+   * 不动历史楼层层数。用户想正常记录，从列表/历史正常进楼即可。
+   */
+  const jumpParams = (() => {
+    try {
+      return new URL(post.url).searchParams;
+    } catch {
+      return null;
+    }
+  })();
+  const jumpCid = (jumpParams?.get('da_cid') ?? '').replace(/^comment-/, '');
+  const jumpMode = Boolean(jumpCid) || jumpParams?.get('da_jump') === '1';
+
   /** 把「这栋楼读到第几层」同步到列表读态（只进不退；进楼、翻页、刷新、离开都复用） */
   let lastSyncedSeen = -1;
   const syncTopicRead = (force = false): void => {
+    if (jumpMode) return;
     const maxFloor = maxLoadedFloor();
     if (!force && maxFloor <= lastSyncedSeen) return;
     lastSyncedSeen = Math.max(lastSyncedSeen, maxFloor);
@@ -3909,6 +3961,8 @@ function renderTopicShell(
 
   let lastSavedFloor = 0;
   const saveReadFloor = (): void => {
+    // 定位阅读（从通知点进来）不写进度，也不动「上次看到这里」的分界位置
+    if (jumpMode) return;
     const floor = detectTopFloor();
     if (floor > 0 && floor !== lastSavedFloor) {
       lastSavedFloor = floor;
@@ -4099,27 +4153,56 @@ function renderTopicShell(
    * 豆瓣通知里的链接带的是 `#<cid>`（回复 id），不是楼层号 —— 楼层号是我们自己按
    * 页起点算出来的，删楼会让它漂移，所以这里优先按 cid 找，找到了就直接闪一下定位。
    */
-  const urlCid = (() => {
-    try {
-      return (new URL(post.url).searchParams.get('da_cid') ?? '').replace(/^comment-/, '');
-    } catch {
-      return '';
-    }
-  })();
-  if (urlCid) {
+  /**
+   * 定位到某条回复。
+   *
+   * 通知里只有 cid，没有楼层号；目标楼层可能还没加载（缓存里只有第 1 页）。
+   * 这里先往后翻（新回复在后面的页），找不到再往前翻，最多各 8 页 ——
+   * 「翻页让它显示出来」就是这一步。定位到之后滚到屏幕第一条的位置并高亮。
+   */
+  if (jumpCid) {
+    showMiniToast(shadow, '只看这一条：这次进楼不记阅读进度');
+    const findEl = (): HTMLElement | null => {
+      const hit = flatComments().find((c) => c.cid.replace(/^comment-/, '') === jumpCid);
+      if (!hit) return null;
+      return wrap.querySelector<HTMLElement>(`.nu-comment[data-cid="${hit.cid}"]`);
+    };
+    const reveal = (el: HTMLElement): void => {
+      scrollToEl(el, { block: 'start' });
+      window.scrollBy(0, -52);
+      el.classList.add('nu-cid-focus');
+      window.setTimeout(() => el.classList.remove('nu-cid-focus'), 1800);
+    };
+    const jumpToCid = async (): Promise<void> => {
+      const direct = findEl();
+      if (direct) {
+        reveal(direct);
+        return;
+      }
+      for (let i = 0; i < 8 && hasNextPage(); i += 1) {
+        const ok = await loadPageAt(maxStart() + pageSize, 'next');
+        if (!ok) break;
+        const el = findEl();
+        if (el) {
+          reveal(el);
+          return;
+        }
+      }
+      for (let i = 0; i < 8 && hasPrevPage(); i += 1) {
+        const ok = await loadPageAt(minStart() - pageSize, 'prev');
+        if (!ok) break;
+        const el = findEl();
+        if (el) {
+          reveal(el);
+          return;
+        }
+      }
+      showMiniToast(shadow, '没找到这条回复，可能已经被删了');
+    };
     const raf2 =
       window.requestAnimationFrame ?? ((cb: FrameRequestCallback) => window.setTimeout(cb, 16));
     raf2(() => {
-      const hit = flatComments().find((c) => c.cid.replace(/^comment-/, '') === urlCid);
-      if (!hit) {
-        showMiniToast(shadow, '这条回复可能已经被删了');
-        return;
-      }
-      const el = wrap.querySelector<HTMLElement>(`.nu-comment[data-cid="${hit.cid}"]`);
-      if (!el) return;
-      scrollToEl(el, { block: 'center' });
-      el.classList.add('nu-cid-focus');
-      window.setTimeout(() => el.classList.remove('nu-cid-focus'), 1800);
+      void jumpToCid();
     });
   }
 
@@ -5433,6 +5516,50 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
     openInApp(d.url || `https://www.douban.com/doulist/${d.id}/`);
   };
 
+  /** 「⋯」抽屉：导出 / 切原网页（工具条只留三段 + 刷新 + 更多，不再横向溢出） */
+  const openMineSheet = (): void => {
+    shadow.querySelector('.nu-mine-sheet-backdrop')?.remove();
+    const backdrop = document.createElement('div');
+    backdrop.className = 'nu-sheet-backdrop nu-mine-sheet-backdrop';
+    backdrop.innerHTML = `
+      <div class="nu-sheet">
+        <div class="nu-sheet-head">
+          <span>更多</span>
+          <button class="nu-act-btn" data-mine="close-sheet">关闭</button>
+        </div>
+        <div class="nu-sheet-body">
+          <div class="nu-doulist">
+            <button class="nu-doulist-row" data-mine="export-md">📄 导出 Markdown</button>
+            <button class="nu-doulist-row" data-mine="export-json">🧾 导出 JSON</button>
+            <button class="nu-doulist-row" data-mine="orig">🌐 切到原网页</button>
+          </div>
+          <p class="nu-sheet-hint">缓存每类最多 200 条，超过只删最旧的；少于等于 50 条永不删。</p>
+        </div>
+      </div>`;
+    const close = (): void => {
+      backdrop.remove();
+      setNativeOverlayLock('sheet', false);
+    };
+    backdrop.addEventListener('click', (ev) => {
+      const el = ev.target as HTMLElement;
+      if (el === backdrop || el.closest('[data-mine="close-sheet"]')) {
+        close();
+        return;
+      }
+      const hit = el.closest<HTMLElement>('[data-mine]');
+      const act = hit?.dataset['mine'];
+      if (act === 'export-md' || act === 'export-json') {
+        close();
+        exportCache(act === 'export-md' ? 'md' : 'json');
+      } else if (act === 'orig') {
+        close();
+        switchOriginal();
+      }
+    });
+    shadow.appendChild(backdrop);
+    setNativeOverlayLock('sheet', true, close);
+  };
+
   const rowsHtml = (): string => {
     if (tab === 'doulists') {
       if (doulists.length === 0) {
@@ -5501,18 +5628,20 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
     };
     const list = tab === 'likes' ? likes : tab === 'replies' ? replies : doulists;
     wrap.innerHTML = `
-      <div class="nu-sticky">
-        <button class="nu-chip ${tab === 'doulists' ? 'on' : ''}" data-mine="tab" data-tab="doulists">📚 豆列 ${
-          doulists.length
-        }</button>
-        <button class="nu-chip ${tab === 'likes' ? 'on' : ''}" data-mine="tab" data-tab="likes">👍 获赞 ${likes.length}</button>
-        <button class="nu-chip ${tab === 'replies' ? 'on' : ''}" data-mine="tab" data-tab="replies">💬 回复 ${
-          replies.length
-        }</button>
-        <button class="nu-chip" data-mine="refresh" ${busy ? 'disabled' : ''}>${busy ? '刷新中…' : '↻ 刷新'}</button>
-        <button class="nu-chip" data-mine="export-md">导出 MD</button>
-        <button class="nu-chip" data-mine="export-json">导出 JSON</button>
-        <button class="nu-chip" data-mine="orig">原网页</button>
+      <div class="nu-sticky nu-mine-bar">
+        <div class="nu-mine-tabs">
+          <button class="nu-mine-tab ${tab === 'doulists' ? 'on' : ''}" data-mine="tab" data-tab="doulists">📚 豆列 ${
+            doulists.length
+          }</button>
+          <button class="nu-mine-tab ${tab === 'likes' ? 'on' : ''}" data-mine="tab" data-tab="likes" title="赞了我的回应">👍 获赞 ${
+            likes.length
+          }</button>
+          <button class="nu-mine-tab ${tab === 'replies' ? 'on' : ''}" data-mine="tab" data-tab="replies" title="回复了我">💬 回复 ${
+            replies.length
+          }</button>
+        </div>
+        <button class="nu-mine-icon" data-mine="refresh" ${busy ? 'disabled' : ''} title="${busy ? '刷新中…' : '刷新'}">↻</button>
+        <button class="nu-mine-icon" data-mine="more" title="更多（导出 / 原网页）">⋯</button>
       </div>
 
       <div class="nu-mine-head">
@@ -5539,6 +5668,8 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
       }
     } else if (act === 'refresh') {
       void refresh(true);
+    } else if (act === 'more') {
+      openMineSheet();
     } else if (act === 'export-md') {
       exportCache('md');
     } else if (act === 'export-json') {
