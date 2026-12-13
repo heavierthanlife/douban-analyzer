@@ -1,0 +1,119 @@
+/**
+ * 从「我的 → 获赞 / 回复」点进来：带 da_cid 定位到那条回复，
+ * 但这次进楼的翻页与定位**不记**阅读进度（不写 seenReplies、不写 readFloor）。
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import { JSDOM } from 'jsdom';
+import { installNativeViews } from '../src/app/native-ui/native-views.js';
+import { loadTopicReads } from '../src/app/native-ui/topic-reads.js';
+import { readCachedTopic } from '../src/app/native-ui/topic-cache.js';
+
+const origWindow = globalThis.window;
+const origDocument = globalThis.document;
+const origChrome = (globalThis as unknown as { chrome?: unknown }).chrome;
+const origFetch = globalThis.fetch;
+
+afterEach(() => {
+  (globalThis as unknown as { window: unknown }).window = origWindow;
+  (globalThis as unknown as { document: unknown }).document = origDocument;
+  (globalThis as unknown as { chrome?: unknown }).chrome = origChrome;
+  globalThis.fetch = origFetch;
+});
+
+/** 和真实帖子页同构：带 paginator，楼层 cid 可控 */
+function topicPage(start: number, page: number, total: number, ids: string[]): string {
+  return `<!doctype html><html><body><div id="content">
+    <h1>定位测试楼</h1>
+    <div class="topic-content"><div class="topic-doc">
+      <h3><span class="from">来自: <a href="/people/op1/">楼主</a></span><span class="create-time">2026-12-11 10:00:00</span></h3>
+      <div class="topic-richtext"><p>主楼</p></div>
+    </div></div>
+    <ul id="comments">
+      ${ids
+        .map(
+          (cid, i) => `<li class="comment-item" data-cid="${cid}">
+          <div class="user-face"><a href="/people/u${i}/"></a></div>
+          <div class="reply-doc">
+            <div class="bg-img-green"><h4><a href="/people/u${i}/">用户${start + i + 1}</a><span class="pubtime">2026-12-11 11:00</span></h4></div>
+            <p class="reply-content">第 ${start + i + 1} 层内容</p>
+          </div>
+        </li>`,
+        )
+        .join('')}
+    </ul>
+    <div class="paginator">
+      <span class="thispage" data-total-page="${total}">${page}</span>
+      ${start + 100 < total * 100 ? `<span class="next"><a href="?start=${start + 100}">后页</a></span>` : ''}
+    </div>
+  </div></body></html>`;
+}
+
+function boot(html: string, url: string): { dom: JSDOM; shadow: ShadowRoot } {
+  const dom = new JSDOM(html, { url });
+  (globalThis as unknown as { window: unknown }).window = dom.window;
+  (globalThis as unknown as { document: unknown }).document = dom.window.document;
+  const storage = new Map<string, unknown>();
+  (globalThis as unknown as { chrome: unknown }).chrome = {
+    storage: {
+      local: {
+        get: async (keys: string[]) =>
+          Object.fromEntries(keys.filter((k) => storage.has(k)).map((k) => [k, storage.get(k)])),
+        set: async (items: Record<string, unknown>) => {
+          for (const [k, v] of Object.entries(items)) storage.set(k, v);
+        },
+      },
+    },
+  };
+  installNativeViews();
+  return { dom, shadow: dom.window.document.getElementById('da-native-root')!.shadowRoot! };
+}
+
+const focusCids = (shadow: ShadowRoot): string[] =>
+  Array.from(shadow.querySelectorAll('.nu-comment.nu-cid-focus')).map((el) => el.getAttribute('data-cid') ?? '');
+
+describe('从通知点进来：定位到那条回复，但不记进度', () => {
+  it('目标在本页时直接定位，且不写 seenReplies / readFloor', async () => {
+    const html = topicPage(0, 1, 1, ['c1', 'c2', 'c3', 'c4', 'c5']);
+    globalThis.fetch = (async () => new Response(html, { status: 200 })) as typeof fetch;
+
+    const { dom } = boot(html, 'https://www.douban.com/group/topic/901/?da_cid=c3');
+    const shadow = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
+    await new Promise((r) => setTimeout(r, 60));
+
+    // 定位到了第 3 层并高亮
+    expect(focusCids(shadow)).toEqual(['c3']);
+    // 但这次进楼不算「读过」：列表徽标不会变成已读
+    expect(loadTopicReads()['901']).toBeUndefined();
+    // 也不写阅读位置（分界线不动）
+    expect(readCachedTopic('901')?.readFloor ?? 0).toBe(0);
+    // 有明确提示，用户知道这次不记
+    expect(shadow.textContent).toContain('不记阅读进度');
+  });
+
+  it('目标在后面的页时先翻页再定位，翻页同样不记进度', async () => {
+    const page1 = topicPage(0, 1, 2, ['a1', 'a2']);
+    const page2 = topicPage(100, 2, 2, ['b1', 'b2']);
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      return new Response(url.includes('start=100') ? page2 : page1, { status: 200 });
+    }) as typeof fetch;
+
+    const { dom } = boot(page1, 'https://www.douban.com/group/topic/902/?start=0&da_cid=b2');
+    const shadow = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
+    await new Promise((r) => setTimeout(r, 120));
+
+    expect(focusCids(shadow)).toEqual(['b2']);
+    expect(loadTopicReads()['902']).toBeUndefined();
+    expect(readCachedTopic('902')?.readFloor ?? 0).toBe(0);
+  });
+
+  it('正常进楼（没有 da_cid）仍然照常记进度', async () => {
+    const html = topicPage(0, 1, 1, ['c1', 'c2', 'c3']);
+    globalThis.fetch = (async () => new Response(html, { status: 200 })) as typeof fetch;
+
+    boot(html, 'https://www.douban.com/group/topic/903/');
+    await new Promise((r) => setTimeout(r, 40));
+
+    expect(loadTopicReads()['903']?.seenReplies).toBe(3);
+  });
+});
