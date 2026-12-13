@@ -1226,6 +1226,8 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     const mine = shadow.querySelectorAll('.nu-comment.mine');
     expect(mine).toHaveLength(1);
     expect(mine[0]!.getAttribute('data-cid')).toBe('c2');
+    // 不只是左边一条线，昵称后面还挂一个「我」
+    expect(mine[0]!.querySelector('.nu-me-badge')?.textContent).toBe('我');
   });
 
   it('上次读到的那一层后面会画「↑ 上次看到这里」', async () => {
@@ -1247,6 +1249,50 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(firstAfter?.getAttribute('data-floor')).toBe('3');
   });
 
+  it('本楼水王榜：回复数前三挂金银铜牌，只挂在他们自己的楼层上', async () => {
+    const row = (cid: string, uid: string, name: string): string =>
+      `<li class="comment-item" data-cid="${cid}"><div class="reply-doc">
+        <div class="bg-img-green"><h4><a href="/people/${uid}/">${name}</a></h4></div>
+        <p class="reply-content">${cid}</p>
+      </div></li>`;
+    const comments = [
+      row('a1', 'ua', '水王甲'),
+      row('b1', 'ub', '银牌乙'),
+      row('a2', 'ua', '水王甲'),
+      row('c1', 'uc', '铜牌丙'),
+      row('a3', 'ua', '水王甲'),
+      row('b2', 'ub', '银牌乙'),
+      row('c2', 'uc', '铜牌丙'),
+    ].join('');
+    const page = `<!doctype html><html><body><div id="content">
+      <h1>水王榜测试楼</h1>
+      <div class="topic-content"><div class="topic-doc">
+        <h3><span class="from">来自: <a href="/people/op1/">楼主</a></span></h3>
+        <div class="topic-richtext"><p>主楼</p></div>
+      </div></div>
+      <ul id="comments">${comments}</ul>
+      ${replyForm(true)}
+    </div></body></html>`;
+    globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
+
+    const { shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
+
+    const gold = shadow.querySelectorAll('.nu-water-badge.gold');
+    const silver = shadow.querySelectorAll('.nu-water-badge.silver');
+    const bronze = shadow.querySelectorAll('.nu-water-badge.bronze');
+    // 甲 3 条、乙 2 条、丙 2 条 → 3 / 2 / 2 枚
+    expect(gold).toHaveLength(3);
+    expect(silver).toHaveLength(2);
+    expect(bronze).toHaveLength(2);
+    expect(gold[0]!.textContent).toContain('🥇');
+    expect(gold[0]!.textContent).toContain('水王');
+    expect(gold[0]!.textContent).toContain('3');
+    // 只挂在自己那几层：金牌不会跑到乙的楼上
+    const silverOwner = silver[0]!.closest('.nu-comment')!.querySelector('.nu-author-name')!.textContent ?? '';
+    expect(silverOwner).toContain('银牌乙');
+    expect(silver[0]!.querySelector?.('.nu-water-badge.gold')).toBeFalsy();
+  });
+
   it('「↓ 最新」按钮：翻到中间时出现，点了滚到最后一层', async () => {
     const page = talksPage(0, 1, 1, ['c1', 'c2', 'c3'], replyForm(true));
     globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
@@ -1258,6 +1304,7 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     (dom.window.Element.prototype as unknown as { scrollIntoView?: () => void }).scrollIntoView = () => {
       scrolled += 1;
     };
+    (dom.window as unknown as { scrollTo?: () => void }).scrollTo = () => {};
     btn.hidden = false;
     btn.click();
     await new Promise((r) => setTimeout(r, 20));
