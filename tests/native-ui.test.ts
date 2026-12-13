@@ -16,6 +16,7 @@ import {
   toggleDirectoryPin,
 } from '../src/app/native-ui/my-groups.js';
 import { isDoubanAccountSettingPage, setResponsiveMode } from '../src/app/douban-clean.js';
+import { writeCachedReadFloor } from '../src/app/native-ui/topic-cache.js';
 
 const origWindow = globalThis.window;
 const origDocument = globalThis.document;
@@ -1177,6 +1178,90 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     const sent = (posts[0] as FormData).get('img') as File;
     expect(sent).toBeInstanceOf(File);
     expect(sent.type).toBe('image/png');
+  });
+
+  it('正文字号三档：点一次 Aa 就切下一档并记住（只影响阅读区）', async () => {
+    const page = talksPage(0, 1, 1, ['c1'], replyForm(true));
+    globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
+    const { dom, shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
+
+    const chip = shadow.querySelector<HTMLElement>('[data-act="font-size"]')!;
+    expect(chip.textContent).toContain('Aa 中');
+    chip.click();
+    expect(shadow.querySelector<HTMLElement>('[data-act="font-size"]')!.textContent).toContain('Aa 大');
+    expect(dom.window.document.getElementById('da-native-root')!.shadowRoot!.querySelector('.nu-wrap')!.getAttribute('data-font-size')).toBe('l');
+    expect(dom.window.localStorage.getItem('da_reading_font_v1')).toBe('l');
+  });
+
+  it('超过 300 字的正文默认折叠，点「展开全文」就地展开', async () => {
+    const longText = '音综楼里的长文。'.repeat(60); // 480 字
+    const page = talksPage(0, 1, 1, ['c1'], replyForm(true)).replace('主楼', longText);
+    globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
+    const { shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
+
+    const body = shadow.querySelector<HTMLElement>('[data-role="op-content"]')!;
+    expect(body.classList.contains('nu-clamp')).toBe(true);
+    const btn = shadow.querySelector<HTMLElement>('[data-act="expand-text"][data-key="post"]')!;
+    expect(btn.textContent).toContain('展开全文（约 480 字）');
+
+    btn.click();
+    const bodyAfter = shadow.querySelector<HTMLElement>('[data-role="op-content"]')!;
+    expect(bodyAfter.classList.contains('nu-clamp')).toBe(false);
+    expect(shadow.querySelector<HTMLElement>('[data-act="expand-text"][data-key="post"]')!.textContent).toBe('收起');
+  });
+
+  it('短正文不折叠；自己发的楼层（authorId 与导航里的我一致）会加 mine 高亮', async () => {
+    const page = talksPage(0, 1, 2, ['c1', 'c2'], replyForm(true))
+      .replace(
+        '<body>',
+        '<body><div id="db-global-nav"><div class="nav-user-account"><a href="https://www.douban.com/people/40093889/">我</a></div></div>',
+      )
+      // 第二层是我发的
+      .replaceAll('/people/u1/', '/people/40093889/');
+    globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
+    const { shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
+    await new Promise((r) => setTimeout(r, 40));
+
+    expect(shadow.querySelector('[data-act="expand-text"]')).toBeNull();
+    const mine = shadow.querySelectorAll('.nu-comment.mine');
+    expect(mine).toHaveLength(1);
+    expect(mine[0]!.getAttribute('data-cid')).toBe('c2');
+  });
+
+  it('上次读到的那一层后面会画「↑ 上次看到这里」', async () => {
+    const page = talksPage(0, 1, 1, ['c1', 'c2', 'c3', 'c4'], replyForm(true));
+    globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
+    const { dom, shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
+    expect(shadow.querySelectorAll('.nu-comment')).toHaveLength(4);
+
+    // 记下「读到第 2 层」，重进这楼
+    writeCachedReadFloor('9', 2);
+    dom.window.document.getElementById('da-native-root')!.remove();
+    installNativeViews();
+    const again = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
+    const line = again.querySelector<HTMLElement>('.nu-unread-line');
+    expect(line).toBeTruthy();
+    expect(line!.textContent).toContain('上次看到这里');
+    // 分界线要落在第 3 层之前
+    const firstAfter = line!.nextElementSibling;
+    expect(firstAfter?.getAttribute('data-floor')).toBe('3');
+  });
+
+  it('「↓ 最新」按钮：翻到中间时出现，点了滚到最后一层', async () => {
+    const page = talksPage(0, 1, 1, ['c1', 'c2', 'c3'], replyForm(true));
+    globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
+    const { dom, shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
+
+    const btn = shadow.querySelector<HTMLElement>('[data-act="jump-latest"]')!;
+    expect(btn).toBeTruthy();
+    let scrolled = 0;
+    (dom.window.Element.prototype as unknown as { scrollIntoView?: () => void }).scrollIntoView = () => {
+      scrolled += 1;
+    };
+    btn.hidden = false;
+    btn.click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(scrolled).toBe(1);
   });
 
   it('底部「刷新最新」只重抓最后一页，把新增楼层接在末尾（带时间提示）', async () => {

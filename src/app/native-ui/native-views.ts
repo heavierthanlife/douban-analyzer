@@ -36,6 +36,13 @@ import {
   writeAutoRefresh,
 } from './auto-refresh.js';
 import {
+  COLLAPSE_CHARS,
+  FONT_LABELS,
+  nextFontScale,
+  readFontScale,
+  writeFontScale,
+} from './reading-prefs.js';
+import {
   fetchPoll,
   fetchQuiz,
   quizVerdict,
@@ -168,6 +175,10 @@ const NATIVE_UI_CSS = `
   --nu-quote-bg: #25292d;
 }
 .nu-wrap {
+  --nu-read: 14.5px;
+  --nu-read-sm: 14px;
+  --nu-read-title: 14px;
+  --nu-read-ratio: 1.56;
   min-height: 100vh;
   background: var(--nu-bg);
   color: var(--nu-fg);
@@ -320,9 +331,72 @@ const NATIVE_UI_CSS = `
   font-variant-numeric: tabular-nums;
   margin-left: 2px;
 }
+.nu-wrap[data-font-size="s"] {
+  --nu-read: 13px;
+  --nu-read-sm: 12.6px;
+  --nu-read-title: 13px;
+  --nu-read-ratio: 1.55;
+}
+.nu-wrap[data-font-size="l"] {
+  --nu-read: 16.5px;
+  --nu-read-sm: 16px;
+  --nu-read-title: 15.6px;
+  --nu-read-ratio: 1.7;
+}
+.nu-clamp {
+  position: relative;
+  max-height: calc(var(--nu-read-ratio) * 14em);
+  overflow: hidden;
+}
+.nu-clamp::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3.2em;
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0), var(--nu-card));
+  pointer-events: none;
+}
+.nu-expand {
+  margin-top: 6px;
+  border: 1px solid var(--nu-border);
+  background: var(--nu-card);
+  color: var(--nu-accent-fg);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font: 600 12.5px/1.2 system-ui, sans-serif;
+  cursor: pointer;
+}
+.nu-unread-line {
+  margin: 10px 12px 4px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--nu-accent-soft);
+  color: var(--nu-accent-fg);
+  font: 600 12px/1.3 system-ui, sans-serif;
+  text-align: center;
+}
+.nu-jump-latest {
+  position: fixed;
+  right: 16px;
+  bottom: 86px;
+  z-index: 20;
+  border: 1px solid var(--nu-border);
+  background: var(--nu-card);
+  color: var(--nu-fg);
+  border-radius: 999px;
+  padding: 9px 14px;
+  font: 600 12.5px/1.2 system-ui, sans-serif;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+  cursor: pointer;
+}
+.nu-comment.mine {
+  box-shadow: inset 3px 0 0 var(--nu-accent);
+}
 .nu-rich {
-  font-size: 14.5px;
-  line-height: 1.56;
+  font-size: var(--nu-read);
+  line-height: var(--nu-read-ratio);
   word-break: break-word;
   overflow-wrap: anywhere;
 }
@@ -369,8 +443,8 @@ const NATIVE_UI_CSS = `
 }
 .nu-comment-body {
   margin: 3px 0 0;
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: var(--nu-read-sm);
+  line-height: var(--nu-read-ratio);
   word-break: break-word;
   overflow-wrap: anywhere;
 }
@@ -588,7 +662,7 @@ const NATIVE_UI_CSS = `
   background: var(--nu-accent-soft);
 }
 .nu-thread-title {
-  font-size: 14px;
+  font-size: var(--nu-read-title);
   font-weight: 550;
   line-height: 1.32;
   margin-bottom: 4px;
@@ -804,7 +878,7 @@ const NATIVE_UI_CSS = `
   border-color: var(--nu-warn);
   color: var(--nu-warn);
 }
-.nu-quote-text { line-height: 1.5; }
+.nu-quote-text { font-size: var(--nu-read-sm); line-height: var(--nu-read-ratio); }
 .nu-quote-more {
   margin-left: 6px;
   border: none;
@@ -1317,6 +1391,25 @@ function setHideOriginalPage(hide: boolean): void {
 /** 全 App 任意两次自动刷新之间的间隔（多处共用，避免连开几座楼一起刷） */
 let lastGlobalAutoPollAt = 0;
 
+/**
+ * 滚动到某层。scrollIntoView 在个别环境（老 WebView / 测试环境）不存在，
+ * 这里统一兜底成 scrollTo，别让一个跳转把整段逻辑抛崩。
+ */
+function scrollToEl(el: Element | null, opts: ScrollIntoViewOptions = { block: 'start' }): void {
+  if (!el) return;
+  const target = el as HTMLElement;
+  if (typeof target.scrollIntoView === 'function') {
+    target.scrollIntoView(opts);
+    return;
+  }
+  try {
+    const top = target.getBoundingClientRect().top + (window.scrollY || 0);
+    window.scrollTo?.({ top, behavior: (opts.behavior as ScrollBehavior) ?? 'auto' });
+  } catch {
+    /* 量不出来就算了，别抛 */
+  }
+}
+
 function showMiniToast(shadow: ShadowRoot, msg: string): void {
   shadow.querySelector('.nu-toast')?.remove();
   const el = document.createElement('div');
@@ -1421,6 +1514,14 @@ function renderTopicShell(
    * 只有自己手动点收起的楼层才进这个集合。
    */
   const foldedCollapsed = new Set<string>();
+  /** 正文字号三档（只影响阅读区，按钮不变） */
+  let fontScale = readFontScale();
+  /** 展开过的长文（按 'post' 或楼层 cid 记）——默认只露前 300 字 */
+  const expandedTexts = new Set<string>();
+  /** 「我」是谁：认出后给自己的楼层高亮 */
+  let myUid = '';
+  /** 上次读到的那一层，用来在列表里画「上次看到这里」 */
+  const readFloorMark = readCachedTopic(post.topicId)?.readFloor ?? 0;
   /** 引用块里超过 50 字被折叠的，展开过的记在这里 */
   const quoteExpanded = new Set<string>();
 
@@ -1829,7 +1930,29 @@ function renderTopicShell(
     if (decision === 0) void refreshLatest('auto');
   }, 15_000);
 
+  /**
+   * 正文块：超过 300 字先折起来（CSS 高度截断 + 渐隐），按钮展开。
+   * key 用 'post' 或楼层 cid，展开状态记在 expandedTexts 里，翻页/重绘都不丢。
+   */
+  const bodyBlock = (key: string, html: string, cls: 'nu-rich' | 'nu-comment-body', extra = ''): string => {
+    const text = plainTextOf(html);
+    const long = text.length > COLLAPSE_CHARS;
+    const open = expandedTexts.has(key);
+    const clamp = long && !open ? ' nu-clamp' : '';
+    const body =
+      cls === 'nu-rich'
+        ? `<div class="nu-rich${clamp}" data-role="op-content"${extra}>${html || '<p class="nu-sub">（无正文内容）</p>'}</div>`
+        : `<div class="nu-comment-body${clamp}" data-role="comment-body" data-cid="${escapeHtml(key)}"${extra}>${html}</div>`;
+    const btn = long
+      ? `<button class="nu-expand" data-act="expand-text" data-key="${escapeHtml(key)}">${
+          open ? '收起' : `展开全文（约 ${text.length} 字）`
+        }</button>`
+      : '';
+    return body + btn;
+  };
+
   const paint = (): void => {
+    wrap.dataset['fontSize'] = fontScale;
     const flat = flatComments();
     let view = [...flat];
     if (filter === 'op') {
@@ -1838,8 +1961,12 @@ function renderTopicShell(
 
     // 「全部 + 正序」时按页铺开，中间缺页就明确标出缺口，绝不拿相邻页冒充
     const rowList: Array<
-      { kind: 'comment'; comment: ParsedTopicComment } | { kind: 'gap'; start: number } | { kind: 'short'; missing: number }
+      | { kind: 'comment'; comment: ParsedTopicComment }
+      | { kind: 'gap'; start: number }
+      | { kind: 'short'; missing: number }
+      | { kind: 'unread' }
     > = [];
+    let unreadMarked = false;
     if (filter === 'all') {
       let prevStart: number | null = null;
       for (const start of sortedStarts()) {
@@ -1849,7 +1976,14 @@ function renderTopicShell(
           }
         }
         const list = pages.get(start) ?? [];
-        for (const c of list) rowList.push({ kind: 'comment', comment: c });
+        for (const c of list) {
+          // 「上次看到这里」的分界线：插在读到的那一层之后
+          if (!unreadMarked && readFloorMark > 0 && c.floor === readFloorMark + 1) {
+            rowList.push({ kind: 'unread' });
+            unreadMarked = true;
+          }
+          rowList.push({ kind: 'comment', comment: c });
+        }
         // 一页本该有 pageSize 条：少了就说明豆瓣那边有回复被删/被藏，
         // 不解释一句，用户会以为是 App 漏读（楼层号会在这一页后面跳）。
         const isLastLoadedPage = start + pageSize >= totalPages * pageSize;
@@ -1919,7 +2053,9 @@ function renderTopicShell(
     };
 
     const commentHtml = (c: ParsedTopicComment): string => `
-          <div class="nu-comment" data-cid="${escapeHtml(c.cid)}" data-floor="${c.floor}">
+          <div class="nu-comment${myUid && c.authorId === myUid ? ' mine' : ''}" data-cid="${escapeHtml(
+            c.cid,
+          )}" data-floor="${c.floor}">
             <div class="nu-author-row" style="margin-bottom:3px">
               ${c.authorAvatar ? `<img class="nu-avatar sm" src="${escapeHtml(c.authorAvatar)}" alt="" />` : '<div class="nu-avatar sm"></div>'}
               <div class="nu-author-meta">
@@ -1942,9 +2078,12 @@ function renderTopicShell(
                   }</div>`
                 : ''
             }
-            <div class="nu-comment-body" data-role="comment-body" data-cid="${escapeHtml(c.cid)}" ${
-              c.isFolded && foldedCollapsed.has(c.cid) ? 'style="display:none"' : ''
-            }>${c.contentHtml}</div>
+            ${bodyBlock(
+              c.cid,
+              c.contentHtml,
+              'nu-comment-body',
+              c.isFolded && foldedCollapsed.has(c.cid) ? ' style="display:none"' : '',
+            )}
           </div>`;
 
     wrap.innerHTML = `
@@ -1958,6 +2097,7 @@ function renderTopicShell(
             ? `<button class="nu-chip nu-page-chip" data-act="page-pick">第 ${visiblePageNo()}/${totalPages} 页</button>`
             : ''
         }
+        <button class="nu-chip" data-act="font-size" title="正文字号：小 / 中 / 大">Aa ${FONT_LABELS[fontScale]}</button>
         <button class="nu-chip" data-act="dark">${darkIcon}</button>
       </div>
 
@@ -1971,7 +2111,7 @@ function renderTopicShell(
             <span class="nu-sub">${escapeHtml(post.createTime)}${post.ipLocation ? ` · ${escapeHtml(post.ipLocation)}` : ''}</span>
           </div>
         </div>
-        <div class="nu-rich" data-role="op-content">${post.contentHtml || '<p class="nu-sub">（无正文内容）</p>'}</div>
+        ${bodyBlock('post', post.contentHtml, 'nu-rich')}
         ${(post.entities ?? []).map((e) => `<div class="nu-entity-slot" data-entity-slot="${escapeHtml(e.id)}"></div>`).join('')}
       </article>
 
@@ -1997,6 +2137,9 @@ function renderTopicShell(
                     return `<button class="nu-page-edge gap" data-act="load-gap" data-start="${row.start}">第 ${
                       Math.floor(row.start / pageSize) + 1
                     } 页还没缓存 · 点这里补上</button>`;
+                  }
+                  if (row.kind === 'unread') {
+                    return '<div class="nu-unread-line">↑ 上次看到这里</div>';
                   }
                   if (row.kind === 'short') {
                     return `<div class="nu-page-short">本页少了 ${row.missing} 条 · 豆瓣那边已删除或隐藏（所以楼层号会跳）</div>`;
@@ -2032,6 +2175,8 @@ function renderTopicShell(
               : `<div class="nu-page-edge done">已缓存 ${cachedStarts.length}/${totalPages} 页（${flat.length} 层）</div>`
       }
 
+      <button class="nu-jump-latest" data-act="jump-latest" hidden>↓ 最新</button>
+
       <div class="nu-bottom-bar">
         <button class="nu-fake-input" data-act="open-reply">${post.canReply ? '写点什么…' : '登录后可回帖'}</button>
         <button class="nu-bar-btn ${post.isLiked ? 'on' : ''}" data-act="like-post">👍 ${post.likeCount || '赞'}</button>
@@ -2039,6 +2184,7 @@ function renderTopicShell(
         <button class="nu-bar-btn" data-act="orig">原网页</button>
       </div>
     `;
+    syncJumpLatest();
   };
 
   // ---------- 抓页 ----------
@@ -2494,7 +2640,7 @@ function renderTopicShell(
   };
 
   const flashComment = (el: HTMLElement): void => {
-    el.scrollIntoView({ block: 'start' });
+    scrollToEl(el, { block: 'start' });
     window.scrollBy(0, -52);
     el.classList.add('flash');
     window.setTimeout(() => el.classList.remove('flash'), 1500);
@@ -2667,6 +2813,16 @@ function renderTopicShell(
     });
   };
 
+  /** 离底部还远时露出「↓ 最新」 */
+  const syncJumpLatest = (): void => {
+    const btn = wrap.querySelector<HTMLElement>('[data-act="jump-latest"]');
+    if (!btn) return;
+    const sh = document.documentElement?.scrollHeight ?? 0;
+    const nearBottom = (window.scrollY || 0) + (window.innerHeight || 0) >= sh - 600;
+    btn.hidden = nearBottom;
+  };
+  window.addEventListener('scroll', syncJumpLatest, { passive: true });
+
   // 投票选项：单选/多选都由我们自己管（重绘后仍保留选择）
   wrap.addEventListener('click', (ev) => {
     const opt = (ev.target as HTMLElement).closest<HTMLInputElement>('[data-poll-opt]');
@@ -2717,6 +2873,35 @@ function renderTopicShell(
         if (foldedCollapsed.has(cid)) foldedCollapsed.delete(cid);
         else foldedCollapsed.add(cid);
         paint();
+        break;
+      }
+      case 'font-size':
+        fontScale = nextFontScale(fontScale);
+        writeFontScale(fontScale);
+        paint();
+        showMiniToast(shadow, `正文字号：${FONT_LABELS[fontScale]}`);
+        break;
+      case 'expand-text': {
+        const key = actEl.dataset['key'] ?? '';
+        if (!key) break;
+        if (expandedTexts.has(key)) expandedTexts.delete(key);
+        else expandedTexts.add(key);
+        const anchor = captureAnchor();
+        paint();
+        restoreAnchor(anchor);
+        break;
+      }
+      case 'jump-latest': {
+        const lastStart = Math.max(0, (totalPages - 1) * pageSize);
+        const go = (): void => {
+          const list = flatComments();
+          const last = list[list.length - 1];
+          const el = last ? wrap.querySelector<HTMLElement>(`.nu-comment[data-cid="${last.cid}"]`) : null;
+          if (el) scrollToEl(el, { behavior: 'smooth', block: 'end' });
+          else window.scrollTo({ top: document.documentElement?.scrollHeight ?? 0, behavior: 'smooth' });
+        };
+        if (pages.has(lastStart)) go();
+        else void loadPageAt(lastStart, 'next').then(() => go());
         break;
       }
       case 'refresh-latest':
@@ -3011,7 +3196,7 @@ function renderTopicShell(
         if (hit) {
           const el = wrap.querySelector<HTMLElement>(`.nu-comment[data-cid="${hit.cid}"]`);
           if (el) {
-            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            scrollToEl(el, { behavior: 'smooth', block: 'center' });
             el.classList.add('flash');
             window.setTimeout(() => el.classList.remove('flash'), 1500);
             break;
@@ -3049,9 +3234,11 @@ function renderTopicShell(
   });
 
   // ---------- 长按自己的楼层：可删除 ----------
-  let myUid = '';
+  // （myUid 声明在上面：渲染时就要用它给自己的楼层加高亮）
   void resolveMyUid().then((uid) => {
-    if (uid && uid !== myUid) myUid = uid;
+    if (!uid || uid === myUid) return;
+    myUid = uid;
+    paint();
   });
   let pressTimer: number | null = null;
   let pressStart: { x: number; y: number } | null = null;
@@ -3349,7 +3536,7 @@ function renderTopicShell(
     const jump = (): boolean => {
       const el = wrap.querySelector<HTMLElement>(`.nu-comment[data-floor="${targetFloor}"]`);
       if (!el) return false;
-      el.scrollIntoView({ block: 'start' });
+      scrollToEl(el, { block: 'start' });
       window.scrollBy(0, -52);
       return true;
     };
