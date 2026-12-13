@@ -1414,11 +1414,71 @@ function tourFor(scope) {
   return TOPIC_TOUR;
 }
 
+// src/app/native-ui/theme.ts
+var THEMES = [
+  { id: "light", label: "\u660E\u4EAE", swatch: "#ffffff", isDark: false },
+  { id: "dark", label: "\u6697\u591C", swatch: "#1b1f24", isDark: true },
+  { id: "mint", label: "\u6D45\u7EFF", swatch: "#e8f4ea", isDark: false },
+  { id: "sepia", label: "\u7C73\u8272", swatch: "#f3ead8", isDark: false },
+  { id: "ocean", label: "\u6D77\u76D0", swatch: "#e6f0f8", isDark: false },
+  { id: "night", label: "\u6DF1\u84DD", swatch: "#141d2b", isDark: true }
+];
+var KEY = "da_theme_v1";
+var THEME_STORAGE_KEY = KEY;
+function themeById(id) {
+  return THEMES.find((t) => t.id === id) ?? THEMES[0];
+}
+function isThemeName(v) {
+  return typeof v === "string" && THEMES.some((t) => t.id === v);
+}
+function themeIsDark(theme) {
+  return themeById(theme).isDark;
+}
+function chromeStorage() {
+  const c = globalThis.chrome;
+  return c?.storage?.local ?? null;
+}
+async function readSharedTheme() {
+  const s = chromeStorage();
+  if (!s?.get) return null;
+  try {
+    const got = await s.get([THEME_STORAGE_KEY]);
+    const v = got?.[THEME_STORAGE_KEY];
+    return isThemeName(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+function applyThemeToDocument(theme, doc = document) {
+  const body = doc.body;
+  if (!body) return;
+  body.dataset["theme"] = theme;
+  body.classList.toggle("theme-dark", themeIsDark(theme));
+  body.classList.toggle("dark", themeIsDark(theme));
+  doc.documentElement.style.colorScheme = themeIsDark(theme) ? "dark" : "light";
+}
+
 // src/pages/options.ts
 var $ = (id) => {
   const el = document.getElementById(id);
   if (!el) throw new Error(`\u7F3A\u5C11\u5143\u7D20 #${id}`);
   return el;
+};
+async function applyStoredTheme() {
+  let theme = await readSharedTheme();
+  if (!theme) {
+    try {
+      const legacy = await chrome.storage.local.get(["darkMode"]);
+      theme = legacy.darkMode === true ? "dark" : "light";
+      void chrome.storage.local.set({ [THEME_STORAGE_KEY]: theme });
+    } catch {
+      theme = "light";
+    }
+  }
+  if (isThemeName(theme)) applyThemeToDocument(theme);
+}
+window.__DA_APPLY_THEME__ = () => {
+  void applyStoredTheme();
 };
 var state = {
   config: null,
@@ -1930,7 +1990,7 @@ function openScopeTour(scope) {
     steps,
     mount: document.body,
     queryRoot: document,
-    dark: document.body.classList.contains("dark"),
+    dark: document.body.classList.contains("theme-dark"),
     onClose: () => {
       void markTourSeen(scope);
     }
@@ -2961,18 +3021,9 @@ async function init() {
     select("deepseek");
     return;
   }
-  const stored = await chrome.storage.local.get(["recentProviders", "darkMode"]);
+  const stored = await chrome.storage.local.get(["recentProviders"]);
   state.recent = stored.recentProviders ?? [];
-  if (stored.darkMode === true) {
-    document.body.classList.add("dark");
-  }
-  $("dark-toggle").checked = stored.darkMode === true;
-  $("dark-toggle").addEventListener("change", () => {
-    const on = $("dark-toggle").checked;
-    document.body.classList.toggle("dark", on);
-    void chrome.storage.local.set({ darkMode: on });
-    window.__DA_ANDROID__?.setDarkMode?.(on);
-  });
+  await applyStoredTheme();
   renderProviderList();
   bindSettings();
   bindData();
