@@ -28,6 +28,7 @@ import {
 import { describeRequests, findRequest } from './net-spy.js';
 import { recordAction } from './douban-actions.js';
 import { fetchHtmlViaIframe } from './page-fetch.js';
+import { isDoulistDetailUrl, parseDoulistDetail, type DoulistDetail, type DoulistItem } from './doulist-parser.js';
 import { realClick, findCommentVoteControl, readOriginalCommentLiked } from './orig-actions.js';
 import { DOUBAN_IMAGE_ACCEPT, normalizeReplyImage } from './reply-image.js';
 import {
@@ -1644,6 +1645,42 @@ const NATIVE_UI_CSS = `
   font: 16px/1 system-ui, sans-serif;
 }
 .nu-mine-icon:disabled { opacity: 0.55; }
+.nu-dl-head { display: flex; flex-direction: column; gap: 6px; }
+.nu-dl-cover {
+  width: 100%;
+  max-height: 150px;
+  object-fit: cover;
+  border-radius: 10px;
+}
+.nu-dl-title { margin: 2px 0 0; font: 600 16px/1.4 system-ui, sans-serif; color: var(--nu-fg); }
+.nu-dl-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--nu-muted);
+}
+.nu-dl-meta .nu-sub { font-size: 11.5px; }
+.nu-dl-actions { display: flex; gap: 6px; margin-top: 4px; }
+.nu-dl-item { align-items: flex-start; }
+.nu-dl-abstract {
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--nu-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.nu-dl-more {
+  margin-left: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--nu-accent-fg);
+  font: inherit;
+  cursor: pointer;
+}
 .nu-mine-head {
   display: flex;
   align-items: baseline;
@@ -5847,6 +5884,150 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
   };
 }
 
+
+/* ───────────────────────── 豆列内页：只读套壳（管理仍回原网页） ───────────────────────── */
+
+/**
+ * 豆列内页准原生壳。
+ *
+ * 只做「看」：封面 + 标题 + 作者 + 创建/更新时间 + 条目列表（标题、来源、作者、摘要、缩略图）。
+ * 管理动作（修改、添加内容、推荐）一律走原网页 —— 那些按钮背后是豆瓣的弹窗与上传逻辑，
+ * 重写等于把能用的东西做坏。
+ */
+function renderDoulistShell(
+  shadow: ShadowRoot,
+  detail: DoulistDetail,
+  switchOriginal: () => void,
+): { setDark: (d: boolean) => void } {
+  const style = document.createElement('style');
+  style.textContent = NATIVE_UI_CSS;
+  shadow.appendChild(style);
+
+  const wrap = document.createElement('div');
+  wrap.className = isDarkPreferred() ? 'nu-wrap nu-theme-scope has-bar dark' : 'nu-wrap nu-theme-scope has-bar';
+  shadow.appendChild(wrap);
+
+  let themeName: ThemeName = readTheme();
+  /** 展开过摘要的条目（按 url 记，重绘不丢） */
+  const expanded = new Set<string>();
+
+  const openInApp = (url: string): void => {
+    const bridge = (window as unknown as { __DA_ANDROID__?: { openInApp?: (u: string) => void } }).__DA_ANDROID__;
+    if (bridge?.openInApp) {
+      bridge.openInApp(url);
+      return;
+    }
+    window.location.href = url;
+  };
+
+  const itemHtml = (it: DoulistItem): string => {
+    const long = (it.abstract ?? '').length > 120;
+    const open = expanded.has(it.url);
+    const shown = long && !open ? `${(it.abstract ?? '').slice(0, 120)}…` : (it.abstract ?? '');
+    const meta = [it.source, it.authorName].filter(Boolean).join(' · ');
+    return `<button class="nu-mine-row nu-dl-item" data-dl="open" data-url="${escapeHtml(it.url)}">
+      ${
+        it.cover
+          ? `<img class="nu-mine-thumb" src="${escapeHtml(it.cover)}" alt="" loading="lazy" />`
+          : '<div class="nu-mine-thumb">📄</div>'
+      }
+      <div class="nu-mine-main">
+        <div class="nu-mine-title">${escapeHtml(it.title)}</div>
+        ${meta ? `<div class="nu-mine-sub">${escapeHtml(meta)}</div>` : ''}
+        ${
+          shown
+            ? `<div class="nu-dl-abstract">${escapeHtml(shown)}${
+                long
+                  ? `<button class="nu-dl-more" data-dl="more" data-url="${escapeHtml(it.url)}">${
+                      open ? '收起' : '展开'
+                    }</button>`
+                  : ''
+              }</div>`
+            : ''
+        }
+      </div>
+      <span class="nu-mine-go">去读 ›</span>
+    </button>`;
+  };
+
+  const paint = (): void => {
+    wrap.dataset['theme'] = themeName;
+    wrap.classList.toggle('dark', themeIsDark(themeName));
+    const d = detail;
+    wrap.innerHTML = `
+      <div class="nu-sticky nu-mine-bar">
+        <div class="nu-mine-tabs">
+          <button class="nu-mine-tab on" data-dl="noop">共 ${d.total} 条</button>
+        </div>
+        <button class="nu-mine-icon" data-dl="refresh" title="刷新">↻</button>
+        <button class="nu-mine-icon" data-dl="orig" title="原网页（管理/添加内容）">⋯</button>
+      </div>
+
+      <article class="nu-card nu-dl-head">
+        ${d.cover ? `<img class="nu-dl-cover" src="${escapeHtml(d.cover)}" alt="" loading="lazy" />` : ''}
+        <h1 class="nu-dl-title">${escapeHtml(d.title)}</h1>
+        <div class="nu-dl-meta">
+          ${d.authorAvatar ? `<img class="nu-avatar sm" src="${escapeHtml(d.authorAvatar)}" alt="" />` : ''}
+          <span>${escapeHtml(d.authorName || '豆列作者')}</span>
+          ${d.createdText ? `<span class="nu-sub">· ${escapeHtml(d.createdText)} 创建</span>` : ''}
+          ${d.updatedText ? `<span class="nu-sub">· ${escapeHtml(d.updatedText)} 更新</span>` : ''}
+        </div>
+        <div class="nu-dl-actions">
+          <button class="nu-act-btn" data-dl="orig">管理 / 添加内容（原网页）</button>
+        </div>
+      </article>
+
+      <div class="nu-thread-list nu-mine-list">
+        ${
+          d.items.length === 0
+            ? '<div class="nu-mine-empty">这个豆列还没有内容。</div>'
+            : d.items.map(itemHtml).join('')
+        }
+      </div>
+      <div class="nu-mine-foot">只读视图：管理、添加内容、推荐都请点「原网页」。共 ${d.items.length} 条已读入。</div>
+    `;
+  };
+
+  wrap.addEventListener('click', (ev) => {
+    const el = (ev.target as HTMLElement).closest<HTMLElement>('[data-dl]');
+    if (!el) return;
+    const act = el.dataset['dl'];
+    if (act === 'open') {
+      const url = el.dataset['url'] ?? '';
+      if (url) openInApp(url);
+    } else if (act === 'more') {
+      ev.stopPropagation();
+      const url = el.dataset['url'] ?? '';
+      if (!url) return;
+      if (expanded.has(url)) expanded.delete(url);
+      else expanded.add(url);
+      const anchor = wrap.scrollTop;
+      paint();
+      wrap.scrollTop = anchor;
+    } else if (act === 'refresh') {
+      window.location.reload();
+    } else if (act === 'orig') {
+      switchOriginal();
+    }
+  });
+
+  paint();
+  syncChromeTheme(themeName);
+  void readSharedTheme().then((shared) => {
+    if (!shared || shared === themeName) return;
+    themeName = shared;
+    writeTheme(shared);
+    paint();
+  });
+
+  return {
+    setDark: (dark: boolean) => {
+      wrap.classList.toggle('dark', dark);
+      paint();
+    },
+  };
+}
+
 function recordVisitOnce(group: { groupId: string; name?: string; icon?: string; url?: string }): void {
   if (!group.groupId) return;
   const win = window as unknown as { __daRecordedGroupVisit?: string };
@@ -5899,13 +6080,16 @@ export function installNativeViews(): NativeUiController {
     const isDirectory = !isTopic && isGroupDirectoryUrl(href);
     // 「我的」：提醒 / 回应过的 / 请求 三个页都归这一个视图
     const isMine = !isTopic && isMinePageUrl(href);
+    // 豆列内页（/doulist/<id>/）：从「我的 → 豆列」点进来的就是这里
+    const isDoulist = !isTopic && isDoulistDetailUrl(href);
 
     const topicData = isTopic ? parseTopicFromDoc(document, href) : null;
     const dirGroups = isDirectory ? parseJoinedGroupsFromDoc(document, href) : null;
     const groupData =
-      !topicData && !isDirectory && !isMine && /\/group\/[^/]+/i.test(href)
+      !topicData && !isDirectory && !isMine && !isDoulist && /\/group\/[^/]+/i.test(href)
         ? parseGroupFromDoc(document, href)
         : null;
+    const doulistData = isDoulist ? parseDoulistDetail(document, href) : null;
 
     if (topicData) {
       // 记一条「最近看过」：楼层用缓存里上次读到的位置，方便从历史一键回到那层
@@ -5939,7 +6123,7 @@ export function installNativeViews(): NativeUiController {
       }
     }
 
-    if (!topicData && !isDirectory && !isMine && !groupData) {
+    if (!topicData && !isDirectory && !isMine && !isDoulist && !groupData) {
       unmount();
       return;
     }
@@ -5959,6 +6143,8 @@ export function installNativeViews(): NativeUiController {
       ? renderTopicShell(shadow, topicData, switchOriginal)
       : isMine
         ? renderMineShell(shadow, switchOriginal)
+        : isDoulist && doulistData
+          ? renderDoulistShell(shadow, doulistData, switchOriginal)
         : isDirectory
           ? renderMyGroupsShell(shadow, dirGroups ?? [], href, switchOriginal)
         : renderGroupShell(shadow, groupData!, switchOriginal);
