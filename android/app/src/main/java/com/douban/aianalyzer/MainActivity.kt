@@ -957,6 +957,9 @@ class MainActivity : AppCompatActivity() {
         btnUaMode.visibility = View.VISIBLE
         val activeView = if (swipeDetail.visibility == View.VISIBLE) detailWebView else mainWebView
         updateTopBarForUrl(activeView.url ?: "", activeView.title)
+        if (swipeDetail.visibility != View.VISIBLE) {
+            mainWebView.evaluateJavascript("window.__daGroupResume?.();", null)
+        }
     }
 
     private fun showUtilityTab(kind: String, defaultUrl: String, forceReload: Boolean = false) {

@@ -31,9 +31,7 @@ import { realClick, findCommentVoteControl, readOriginalCommentLiked } from './o
 import { DOUBAN_IMAGE_ACCEPT, normalizeReplyImage } from './reply-image.js';
 import {
   formatSince,
-  pollDecision,
-  readAutoRefresh,
-  writeAutoRefresh,
+  shouldRefreshGroupOnResume,
 } from './auto-refresh.js';
 import {
   THEMES,
@@ -1658,9 +1656,6 @@ function setHideOriginalPage(hide: boolean): void {
   if (aiHost) aiHost.classList.toggle('da-hide-trigger', hide);
 }
 
-/** 全 App 任意两次自动刷新之间的间隔（多处共用，避免连开几座楼一起刷） */
-let lastGlobalAutoPollAt = 0;
-
 /** 主题下拉菜单：六套配色，点一套立刻生效 */
 function openThemeSheet(
   shadow: ShadowRoot,
@@ -1909,6 +1904,24 @@ function renderTopicShell(
     return out;
   };
 
+  const maxLoadedFloor = (): number => {
+    let max = 0;
+    for (const c of flatComments()) {
+      if (c.floor > max) max = c.floor;
+    }
+    return max;
+  };
+
+  /** 把「这栋楼读到第几层」同步到列表读态（只进不退；进楼、翻页、刷新、离开都复用） */
+  let lastSyncedSeen = -1;
+  const syncTopicRead = (force = false): void => {
+    const maxFloor = maxLoadedFloor();
+    if (!force && maxFloor <= lastSyncedSeen) return;
+    lastSyncedSeen = Math.max(lastSyncedSeen, maxFloor);
+    markTopicRead(post.topicId, maxFloor);
+  };
+  syncTopicRead(true);
+
   const allImages = (): string[] => [...post.images, ...flatComments().flatMap((c) => c.images)];
 
   // ---------- 位置锚定：往上插内容后把用户停在同一层楼 ----------
@@ -2149,37 +2162,12 @@ function renderTopicShell(
       });
   };
 
-  // ---------- 刷新最新：底部手动按钮 + 可选的自动刷新 ----------
-  let autoRefresh = readAutoRefresh();
-  let lastPollAt = Date.now();
-  let emptyStreak = 0;
-  let errorStreak = 0;
+  // ---------- 刷新最新：底部手动按钮（楼内自动定时刷新已移除） ----------
+  let lastRefreshAt = Date.now();
   let refreshingLatest = false;
 
-  /** 把「2026-12-11 22:00」这种时间戳转成毫秒，转不出来当 0 */
-  const parseStamp = (s: string): number => {
-    const m = /(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{2}):(\d{2}))?/.exec(s ?? '');
-    if (!m) return 0;
-    const t = new Date(
-      Number(m[1]),
-      Number(m[2]) - 1,
-      Number(m[3]),
-      Number(m[4] ?? '0'),
-      Number(m[5] ?? '0'),
-    ).getTime();
-    return Number.isFinite(t) ? t : 0;
-  };
-
-  const atBottomNow = (): boolean => {
-    const sh = document.documentElement?.scrollHeight ?? 0;
-    return (window.scrollY || 0) + (window.innerHeight || 0) >= sh - 240;
-  };
-
-  /**
-   * 只重抓**最后一页**并把新增楼层接在末尾。
-   * 手动点一次就刷一次；自动刷新由 pollDecision 控制节奏（前台 + 到底 + 楼还活 + 12h 内有新回复）。
-   */
-  const refreshLatest = async (source: 'manual' | 'auto'): Promise<void> => {
+  /** 只重抓**最后一页**并把新增楼层接在末尾（手动点一次刷一次） */
+  const refreshLatest = async (): Promise<void> => {
     if (refreshingLatest) return;
     refreshingLatest = true;
     const anchor = captureAnchor();
@@ -2214,51 +2202,17 @@ function renderTopicShell(
         added += await mergePage(newLastStart);
         lastStart = newLastStart;
       }
-      errorStreak = 0;
-      if (added > 0) emptyStreak = 0;
-      else if (source === 'auto') emptyStreak += 1;
-      if (source === 'manual') {
-        showMiniToast(shadow, added > 0 ? `新增 ${added} 层` : '没有新回复');
-      }
+      syncTopicRead();
+      showMiniToast(shadow, added > 0 ? `新增 ${added} 层` : '没有新回复');
     } catch (err) {
-      errorStreak += 1;
-      if (source === 'manual') {
-        showMiniToast(shadow, `刷新失败：${err instanceof Error ? err.message : String(err)}`);
-      } else if (errorStreak >= 2) {
-        showMiniToast(shadow, '自动刷新已暂停（网络或风控），可手动刷新');
-      }
+      showMiniToast(shadow, `刷新失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       refreshingLatest = false;
-      lastPollAt = Date.now();
-      if (source === 'auto') lastGlobalAutoPollAt = lastPollAt;
+      lastRefreshAt = Date.now();
       paint();
       restoreAnchor(anchor);
     }
   };
-
-  /** 每 15 秒看一次「该不该自动刷」，具体间隔由 pollDecision 算 */
-  const autoTimer = window.setInterval(() => {
-    if (!wrap.isConnected) {
-      window.clearInterval(autoTimer);
-      return;
-    }
-    if (!autoRefresh || refreshingLatest) return;
-    const list = flatComments();
-    const lastReplyAt = parseStamp(list[list.length - 1]?.createdAt ?? '');
-    const decision = pollDecision({
-      enabled: autoRefresh,
-      visible: document.visibilityState !== 'hidden',
-      atBottom: atBottomNow(),
-      canReply: post.canReply,
-      lastReplyAt,
-      now: Date.now(),
-      lastPollAt,
-      globalLastPollAt: lastGlobalAutoPollAt,
-      emptyStreak,
-      errorStreak,
-    });
-    if (decision === 0) void refreshLatest('auto');
-  }, 15_000);
 
   /**
    * 正文块：超过 300 字先折起来（CSS 高度截断 + 渐隐），按钮展开。
@@ -2508,10 +2462,7 @@ function renderTopicShell(
         <button class="nu-act-btn nu-refresh-btn" data-act="refresh-latest" ${refreshingLatest ? 'disabled' : ''}>${
           refreshingLatest ? '刷新中…' : '↻ 刷新最新'
         }</button>
-        <span class="nu-sub" data-role="refreshed-at">${escapeHtml(formatSince(lastPollAt, Date.now()))}</span>
-        <button class="nu-chip ${autoRefresh ? 'on' : ''}" data-act="toggle-auto" title="只在「页面在前台 + 滚到最底 + 楼还能回复 + 12 小时内有新回复」时自动刷">
-          自动刷新${autoRefresh ? '开' : '关'}
-        </button>
+        <span class="nu-sub" data-role="refreshed-at">${escapeHtml(formatSince(lastRefreshAt, Date.now()))}</span>
       </div>
 
       ${
@@ -2589,6 +2540,7 @@ function renderTopicShell(
       const list = await fetchPage(start);
       if (list.length > 0) {
         pages.set(start, list);
+        syncTopicRead();
         ok = true;
       } else {
         showMiniToast(shadow, '这一页没有楼层了');
@@ -2839,6 +2791,7 @@ function renderTopicShell(
       const list = await fetchPage(target);
       if (list.length > 0) {
         pages.set(target, list);
+        syncTopicRead();
         paint();
       }
       if (expectImage) {
@@ -3344,17 +3297,8 @@ function renderTopicShell(
         break;
       }
       case 'refresh-latest':
-        void refreshLatest('manual');
+        void refreshLatest();
         break;
-      case 'toggle-auto': {
-        autoRefresh = !autoRefresh;
-        writeAutoRefresh(autoRefresh);
-        emptyStreak = 0;
-        errorStreak = 0;
-        paint();
-        showMiniToast(shadow, autoRefresh ? '已开自动刷新（滚到最底才生效）' : '已关自动刷新');
-        break;
-      }
       case 'entity-retry': {
         const eid = actEl.dataset['eid'] ?? '';
         if (eid) {
@@ -3403,6 +3347,7 @@ function renderTopicShell(
         openAiPanel('panel');
         break;
       case 'orig':
+        saveReadFloor();
         puller.detach();
         setNativePullGesture('topic', false);
         switchOriginal();
@@ -3823,6 +3768,7 @@ function renderTopicShell(
       writeCachedReadFloor(post.topicId, floor);
       updateHistoryFloor(post.topicId, floor);
     }
+    syncTopicRead();
   };
 
   const detectTopFloor = (): number => {
@@ -3865,7 +3811,17 @@ function renderTopicShell(
     { passive: true },
   );
 
+  const onTopicVisibilityChange = (): void => {
+    if (!wrap.isConnected) {
+      document.removeEventListener('visibilitychange', onTopicVisibilityChange);
+      return;
+    }
+    if (document.visibilityState === 'hidden') saveReadFloor();
+  };
+  document.addEventListener('visibilitychange', onTopicVisibilityChange);
+
   window.addEventListener('pagehide', () => {
+    document.removeEventListener('visibilitychange', onTopicVisibilityChange);
     saveReadFloor();
     puller.detach();
     setNativePullGesture('topic', false);
@@ -3898,6 +3854,7 @@ function renderTopicShell(
         if (fresh.length === 0) return;
         const had = pages.get(lastStart)?.length ?? 0;
         pages.set(lastStart, fresh);
+        syncTopicRead();
         if (fresh.length !== had) paint();
       } catch {
         /* 后台补抓失败不影响阅读，用户下拉即可 */
@@ -3941,6 +3898,7 @@ function renderTopicShell(
         }
       }
       if (!changed) return;
+      syncTopicRead();
       const anchor = captureAnchor();
       paint();
       restoreAnchor(anchor);
@@ -4055,7 +4013,10 @@ function renderGroupShell(
   const threads: ParsedGroupThread[] = [...initial.threads];
   let nextPageUrl = initial.nextPageUrl;
   let loadingMore = false;
+  let hasLoadedExtraPages = false;
   let introOpen = false;
+  let refreshingGroup = false;
+  let lastGroupRefreshAt = 0;
 
   let reads: TopicReadState = loadTopicReads();
 
@@ -4124,6 +4085,7 @@ function renderGroupShell(
         const seen = new Set(threads.map((x) => x.topicId));
         const fresh = more.filter((x) => !seen.has(x.topicId));
         for (const x of fresh) threads.push(x);
+        if (fresh.length > 0) hasLoadedExtraPages = true;
         nextPageUrl = page ? page.nextPageUrl : null;
         appendCards(fresh);
         // 这一页全是置顶老帖（没有新内容）时，接着翻下一页，但别无限翻
@@ -4242,6 +4204,182 @@ function renderGroupShell(
     }
   });
 
+  /** 返回组列表时先把「已读 / +N 新」徽标就地对齐（不依赖网络） */
+  const syncReadPills = (): void => {
+    reads = loadTopicReads();
+    const list = wrap.querySelector('.nu-thread-list');
+    if (!list) return;
+    const domById = new Map<string, HTMLElement>();
+    for (const el of Array.from(list.querySelectorAll<HTMLElement>('.nu-thread-card[data-tid]'))) {
+      const tid = el.dataset['tid'];
+      if (tid) domById.set(tid, el);
+    }
+    for (const t of threads) {
+      const card = domById.get(t.topicId);
+      if (!card) continue;
+      const state = classifyReadState(reads[t.topicId], t.replies);
+      const nextText = state.kind === 'unread' ? '未读' : state.kind === 'updated' ? `+${state.fresh} 新` : '已读';
+      const pill = card.querySelector<HTMLElement>('.nu-read-pill');
+      if (!pill) continue;
+      if (pill.textContent === nextText && pill.classList.contains(state.kind)) continue;
+      pill.className = `nu-read-pill ${state.kind}`;
+      pill.textContent = nextText;
+      pill.title =
+        state.kind === 'unread'
+          ? '还没看过这楼'
+          : state.kind === 'updated'
+            ? `上次看时只有 ${reads[t.topicId]?.seenReplies ?? 0} 条回复`
+            : '看过了，没有新回复';
+    }
+  };
+
+  /** 记录当前屏幕第一栋可见楼的屏幕坐标，刷新后锚定回同一栋楼 */
+  const captureGroupAnchors = (): Array<{ tid: string; top: number }> => {
+    if ((window.scrollY || 0) <= 4) return [];
+    const out: Array<{ tid: string; top: number }> = [];
+    for (const el of Array.from(wrap.querySelectorAll<HTMLElement>('.nu-thread-card[data-tid]'))) {
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom > 48) {
+        const tid = el.dataset['tid'] ?? '';
+        if (tid) out.push({ tid, top: rect.top });
+        if (out.length >= 4) break;
+      }
+    }
+    return out;
+  };
+
+  const restoreGroupAnchor = (anchors: Array<{ tid: string; top: number }>): void => {
+    if (anchors.length === 0) return;
+    const byTid = new Map<string, HTMLElement>();
+    for (const el of Array.from(wrap.querySelectorAll<HTMLElement>('.nu-thread-card[data-tid]'))) {
+      const tid = el.dataset['tid'];
+      if (tid) byTid.set(tid, el);
+    }
+    for (const anchor of anchors) {
+      const el = byTid.get(anchor.tid);
+      if (!el) continue;
+      const delta = el.getBoundingClientRect().top - anchor.top;
+      if (Math.abs(delta) >= 1) window.scrollBy(0, delta);
+      return;
+    }
+  };
+
+  const makeCardEl = (t: ParsedGroupThread): HTMLElement => {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = cardHtml(t).trim();
+    return tpl.content.firstElementChild as HTMLElement;
+  };
+
+  /** 用重新 GET 到的首页帖子去更新列表：只重绘变化行，保住滚动锚点 */
+  const applyFreshThreads = (freshPage: ParsedGroupPage): void => {
+    const list = wrap.querySelector('.nu-thread-list');
+    if (!list) return;
+    const anchors = captureGroupAnchors();
+
+    reads = loadTopicReads();
+    const prevById = new Map<string, ParsedGroupThread>();
+    for (const t of threads) prevById.set(t.topicId, t);
+
+    const freshIds = new Set(freshPage.threads.map((t) => t.topicId));
+    const nextThreads: ParsedGroupThread[] = [
+      ...freshPage.threads,
+      ...threads.filter((t) => !freshIds.has(t.topicId)),
+    ];
+
+    const domById = new Map<string, HTMLElement>();
+    for (const el of Array.from(list.querySelectorAll<HTMLElement>('.nu-thread-card[data-tid]'))) {
+      const tid = el.dataset['tid'];
+      if (tid) domById.set(tid, el);
+    }
+
+    let cursor: ChildNode | null = list.firstChild;
+    for (const t of nextThreads) {
+      const prev = prevById.get(t.topicId);
+      const existingEl = domById.get(t.topicId);
+      const unchanged =
+        Boolean(prev && existingEl) &&
+        prev!.title === t.title &&
+        prev!.authorName === t.authorName &&
+        prev!.lastReply === t.lastReply &&
+        prev!.replies === t.replies &&
+        prev!.isTop === t.isTop &&
+        prev!.isElite === t.isElite &&
+        prev!.url === t.url;
+
+      let node: HTMLElement;
+      if (unchanged && existingEl) {
+        const pill = existingEl.querySelector<HTMLElement>('.nu-read-pill');
+        const state = classifyReadState(reads[t.topicId], t.replies);
+        const nextText = state.kind === 'unread' ? '未读' : state.kind === 'updated' ? `+${state.fresh} 新` : '已读';
+        if (pill && (pill.textContent !== nextText || !pill.classList.contains(state.kind))) {
+          pill.className = `nu-read-pill ${state.kind}`;
+          pill.textContent = nextText;
+          pill.title =
+            state.kind === 'unread'
+              ? '还没看过这楼'
+              : state.kind === 'updated'
+                ? `上次看时只有 ${reads[t.topicId]?.seenReplies ?? 0} 条回复`
+                : '看过了，没有新回复';
+        }
+        node = existingEl;
+      } else {
+        node = makeCardEl(t);
+        if (existingEl) {
+          if (cursor === existingEl) cursor = existingEl.nextSibling;
+          list.replaceChild(node, existingEl);
+          domById.set(t.topicId, node);
+        }
+      }
+
+      if (node === cursor) {
+        cursor = node.nextSibling;
+      } else {
+        list.insertBefore(node, cursor);
+      }
+    }
+
+    const keepSet = new Set(nextThreads.map((t) => t.topicId));
+    for (const [tid, el] of domById) {
+      if (!keepSet.has(tid) && el.parentElement === list) el.remove();
+    }
+
+    threads.length = 0;
+    threads.push(...nextThreads);
+    if (!hasLoadedExtraPages) {
+      nextPageUrl = freshPage.nextPageUrl;
+      refreshFoot();
+      armAutoLoad();
+    } else {
+      refreshFoot();
+    }
+    restoreGroupAnchor(anchors);
+  };
+
+  /** 事件驱动：从楼里/其它 Tab/后台回到组列表时，拉一次最新讨论列表（失败静默） */
+  const refreshGroupOnResume = async (): Promise<void> => {
+    if (!wrap.isConnected) return;
+    syncReadPills();
+    const now = Date.now();
+    if (!shouldRefreshGroupOnResume(lastGroupRefreshAt, now, refreshingGroup)) return;
+    refreshingGroup = true;
+    lastGroupRefreshAt = now;
+    try {
+      const groupUrl = window.location.href;
+      const resp = await fetch(groupUrl, { credentials: 'include' });
+      if (!resp.ok || !wrap.isConnected) return;
+      const html = await resp.text();
+      if (!wrap.isConnected) return;
+      const doc = parseHtml(html);
+      const fresh = parseGroupFromDoc(doc, groupUrl);
+      if (!fresh || fresh.threads.length === 0) return;
+      applyFreshThreads(fresh);
+    } catch {
+      /* 返回列表时的后台刷新失败静默，不打断浏览 */
+    } finally {
+      refreshingGroup = false;
+    }
+  };
+
   paint();
   armAutoLoad();
   syncChromeTheme(themeName);
@@ -4251,6 +4389,27 @@ function renderGroupShell(
     writeTheme(shared);
     paint();
   });
+
+  (window as unknown as { __daGroupResume?: () => void }).__daGroupResume = () => {
+    void refreshGroupOnResume();
+  };
+  const onGroupVisibility = (): void => {
+    if (!wrap.isConnected) {
+      document.removeEventListener('visibilitychange', onGroupVisibility);
+      return;
+    }
+    if (document.visibilityState === 'visible') void refreshGroupOnResume();
+  };
+  const onGroupPageShow = (ev: PageTransitionEvent): void => {
+    if (!wrap.isConnected) {
+      window.removeEventListener('pageshow', onGroupPageShow);
+      return;
+    }
+    if (ev.persisted) void refreshGroupOnResume();
+  };
+  document.addEventListener('visibilitychange', onGroupVisibility);
+  window.addEventListener('pageshow', onGroupPageShow);
+
   return {
     setDark: (dark: boolean) => {
       wrap.classList.toggle('dark', dark);
@@ -4911,6 +5070,7 @@ export function installNativeViews(): NativeUiController {
     clearBootMask();
     viewShell = null;
     setNativePullGesture('topic', false);
+    delete (window as unknown as { __daGroupResume?: () => void }).__daGroupResume;
     // 原网页模式下「页首上滑进上一页」的接管方要据此重新登记
     if (had) {
       const Ctor =

@@ -1475,7 +1475,12 @@ async function applyStoredTheme() {
       theme = "light";
     }
   }
-  if (isThemeName(theme)) applyThemeToDocument(theme);
+  if (isThemeName(theme)) {
+    applyThemeToDocument(theme);
+    window.__DA_ANDROID__?.setChromeTheme?.(
+      theme
+    );
+  }
 }
 window.__DA_APPLY_THEME__ = () => {
   void applyStoredTheme();
