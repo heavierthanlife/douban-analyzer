@@ -328,7 +328,8 @@ describe('准原生视图交互：过滤、倒序、融合 AI 入口、切回原
 
     // 点「高赞前 5」：只在抽屉里看排名，楼层本身的顺序必须保持不变
     const before = [...shadow.querySelectorAll('.nu-floor-num')].map((e) => e.textContent);
-    shadow.querySelector<HTMLElement>('[data-act="hot-top5"]')?.click();
+    shadow.querySelector<HTMLElement>('[data-act="more"]')!.click();
+    shadow.querySelector<HTMLElement>('[data-more="hot"]')!.click();
     const sheet = shadow.querySelector('.nu-sheet');
     expect(sheet).toBeTruthy();
     const ranks = [...(sheet?.querySelectorAll('.nu-hot-title') ?? [])].map((e) => e.textContent ?? '');
@@ -345,8 +346,9 @@ describe('准原生视图交互：过滤、倒序、融合 AI 入口、切回原
     shadow.querySelector<HTMLElement>('[data-act="ai"]')?.click();
     expect(aiOpened).toBe(true);
 
-    // 点「🌙」切暗色
-    shadow.querySelector<HTMLElement>('[data-act="dark"]')?.click();
+    // 夜间模式也收进了「更多」抽屉
+    shadow.querySelector<HTMLElement>('[data-act="more"]')!.click();
+    shadow.querySelector<HTMLElement>('[data-more="dark"]')!.click();
     expect(shadow.querySelector('.nu-wrap')?.classList.contains('dark')).toBe(true);
 
     // 点「原网页」立即还原原页面并恢复 AI 浮动按钮
@@ -1301,6 +1303,31 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(sent.type).toBe('image/png');
   });
 
+  it('楼内工具栏只留 4 个入口，其余收进「更多」抽屉（不再需要左右挪）', async () => {
+    const page = talksPage(0, 1, 3, ['c1'], replyForm(true));
+    globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
+    const { shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
+
+    // 留在工具栏上的一等入口
+    expect(shadow.querySelector('[data-act="ai"]')).toBeTruthy();
+    expect(shadow.querySelector('[data-act="f-all"]')?.textContent).toBe('全楼');
+    expect(shadow.querySelector('[data-act="f-op"]')?.textContent).toBe('楼主');
+    expect(shadow.querySelector('[data-act="page-pick"]')).toBeTruthy();
+    expect(shadow.querySelector('[data-act="more"]')).toBeTruthy();
+    // 这四个不再占工具栏
+    for (const gone of ['share', 'font-size', 'dark', 'hot-top5']) {
+      expect(shadow.querySelector(`[data-act="${gone}"]`)).toBeNull();
+    }
+
+    // 抽屉里都在
+    shadow.querySelector<HTMLElement>('[data-act="more"]')!.click();
+    const sheet = shadow.querySelector('.nu-sheet')!;
+    expect(sheet.querySelector('[data-more="hot"]')).toBeTruthy();
+    expect(sheet.querySelector('[data-more="share"]')).toBeTruthy();
+    expect(sheet.querySelector('[data-more="dark"]')).toBeTruthy();
+    expect(sheet.querySelectorAll('[data-more="font"]')).toHaveLength(3);
+  });
+
   it('分享：抽屉里能给官方 App 链接，复制走原生桥', async () => {
     const page = talksPage(0, 1, 1, ['c1'], replyForm(true));
     globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
@@ -1310,7 +1337,8 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
       copyText: (text: string) => copied.push(text),
     };
 
-    shadow.querySelector<HTMLElement>('[data-act="share"]')!.click();
+    shadow.querySelector<HTMLElement>('[data-act="more"]')!.click();
+    shadow.querySelector<HTMLElement>('[data-more="share"]')!.click();
     const sheet = shadow.querySelector('.nu-sheet')!;
     expect(sheet.textContent).toContain('复制 App 链接');
     expect(sheet.textContent).toContain('doubanapp/dispatch');
@@ -1334,10 +1362,10 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
     const { dom, shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
 
-    const chip = shadow.querySelector<HTMLElement>('[data-act="font-size"]')!;
-    expect(chip.textContent).toContain('Aa 中');
-    chip.click();
-    expect(shadow.querySelector<HTMLElement>('[data-act="font-size"]')!.textContent).toContain('Aa 大');
+    shadow.querySelector<HTMLElement>('[data-act="more"]')!.click();
+    const bigBtn = shadow.querySelector<HTMLElement>('[data-more="font"][data-size="l"]')!;
+    expect(bigBtn.textContent).toBe('大');
+    bigBtn.click();
     expect(dom.window.document.getElementById('da-native-root')!.shadowRoot!.querySelector('.nu-wrap')!.getAttribute('data-font-size')).toBe('l');
     expect(dom.window.localStorage.getItem('da_reading_font_v1')).toBe('l');
   });

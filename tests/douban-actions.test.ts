@@ -249,8 +249,12 @@ describe('帖子页按钮文案与常驻工具栏', () => {
     installNativeViews();
     const shadow = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
 
-    expect(shadow.querySelector('[data-act="f-all"]')?.textContent).toBe('看全楼');
-    expect(shadow.querySelector('[data-act="hot-top5"]')?.textContent).toBe('高赞');
+    // 工具栏只留 4 个入口：AI / 全楼·楼主分段 / 页码 / ⋯
+    expect(shadow.querySelector('[data-act="f-all"]')?.textContent).toBe('全楼');
+    expect(shadow.querySelector('[data-act="f-op"]')?.textContent).toBe('楼主');
+    expect(shadow.querySelector('[data-act="hot-top5"]')).toBeNull();
+    shadow.querySelector<HTMLElement>('[data-act="more"]')!.click();
+    expect(shadow.querySelector('[data-more="hot"]')?.textContent).toContain('高赞');
     // AI 按钮不再被 margin-left:auto 甩到最右
     const css = [...shadow.querySelectorAll('style')].map((s) => s.textContent).join('\n');
     expect(css).toMatch(/\.nu-chip\.ai\s*\{[^}]*\}/);
