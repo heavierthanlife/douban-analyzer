@@ -27,6 +27,7 @@ import {
 } from './douban-actions.js';
 import { describeRequests, findRequest } from './net-spy.js';
 import { recordAction } from './douban-actions.js';
+import { fetchHtmlViaIframe } from './page-fetch.js';
 import { realClick, findCommentVoteControl, readOriginalCommentLiked } from './orig-actions.js';
 import { DOUBAN_IMAGE_ACCEPT, normalizeReplyImage } from './reply-image.js';
 import {
@@ -44,6 +45,19 @@ import {
   writeTheme,
   type ThemeName,
 } from './theme.js';
+import {
+  MINE_KEYS,
+  buildMineJson,
+  buildMineMarkdown,
+  mergeMineItems,
+  mineExportFilename,
+  readMineCache,
+  writeMineCache,
+  type MineTab,
+  type MyDoulist,
+  type NoticeEntry,
+} from './mine-data.js';
+import { countNoticeNodes, parseMyDoulistsFromDoc, parseNotificationsFromDoc } from './notice-parser.js';
 import {
   COLLAPSE_CHARS,
   FONT_LABELS,
@@ -1582,6 +1596,99 @@ const NATIVE_UI_CSS = `
   color: var(--nu-accent-fg);
   font: 600 10.5px/1.5 system-ui, sans-serif;
 }
+.nu-comment.nu-cid-focus {
+  outline: 2px solid var(--nu-accent);
+  outline-offset: -1px;
+  border-radius: 10px;
+  transition: outline-color 0.3s ease;
+}
+.nu-mine-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 2px 6px;
+}
+.nu-mine-headline { font: 600 13.5px/1.4 system-ui, sans-serif; color: var(--nu-fg); }
+.nu-mine-status {
+  margin: 0 2px 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--nu-accent-soft);
+  color: var(--nu-accent-fg);
+  font: 12px/1.5 system-ui, sans-serif;
+}
+.nu-mine-list { display: flex; flex-direction: column; gap: 6px; }
+.nu-mine-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid var(--nu-border);
+  border-radius: 10px;
+  background: var(--nu-card);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.nu-mine-row:hover { border-color: var(--nu-accent); }
+.nu-mine-thumb,
+.nu-mine-avatar {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  object-fit: cover;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--nu-accent-soft);
+  font-size: 17px;
+}
+.nu-mine-avatar { border-radius: 50%; }
+.nu-mine-main { flex: 1; min-width: 0; }
+.nu-mine-title {
+  font: 500 13px/1.45 system-ui, sans-serif;
+  color: var(--nu-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.nu-mine-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--nu-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nu-mine-go { flex: 0 0 auto; font-size: 11.5px; color: var(--nu-accent-fg); }
+.nu-mine-tag {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 7px;
+  background: var(--nu-accent-soft);
+  color: var(--nu-accent-fg);
+  font: 600 10px/1.6 system-ui, sans-serif;
+  font-style: normal;
+}
+.nu-mine-empty {
+  padding: 26px 14px;
+  text-align: center;
+  color: var(--nu-muted);
+  font-size: 12.5px;
+  line-height: 1.8;
+}
+.nu-mine-foot {
+  margin: 10px 2px 20px;
+  font-size: 11px;
+  color: var(--nu-muted);
+  line-height: 1.6;
+}
 .nu-action-log {
   margin-top: 6px;
   max-height: 150px;
@@ -1769,6 +1876,17 @@ function parseHtml(html: string): Document {
     (globalThis as unknown as { DOMParser?: typeof DOMParser }).DOMParser;
   if (!Ctor) throw new Error('当前环境没有 DOMParser，无法解析豆瓣页面');
   return new Ctor().parseFromString(html, 'text/html');
+}
+
+/** 「我的」页：豆瓣提醒中心（/notice/ 会 302 到 /notification/） */
+export function isMinePageUrl(url: string): boolean {
+  try {
+    const u = new URL(url, 'https://www.douban.com/');
+    if (!/(?:^|\.)douban\.com$/i.test(u.hostname)) return false;
+    return /^\/(?:notification|reply_notify|request)\/?$/i.test(u.pathname);
+  } catch {
+    return false;
+  }
 }
 
 function isDarkPreferred(): boolean {
@@ -3975,6 +4093,36 @@ function renderTopicShell(
   })();
   if (urlFloor > 0) restoreFloor = urlFloor;
 
+  /**
+   * 从「我的 → 获赞 / 回复」点进来的楼层。
+   *
+   * 豆瓣通知里的链接带的是 `#<cid>`（回复 id），不是楼层号 —— 楼层号是我们自己按
+   * 页起点算出来的，删楼会让它漂移，所以这里优先按 cid 找，找到了就直接闪一下定位。
+   */
+  const urlCid = (() => {
+    try {
+      return (new URL(post.url).searchParams.get('da_cid') ?? '').replace(/^comment-/, '');
+    } catch {
+      return '';
+    }
+  })();
+  if (urlCid) {
+    const raf2 =
+      window.requestAnimationFrame ?? ((cb: FrameRequestCallback) => window.setTimeout(cb, 16));
+    raf2(() => {
+      const hit = flatComments().find((c) => c.cid.replace(/^comment-/, '') === urlCid);
+      if (!hit) {
+        showMiniToast(shadow, '这条回复可能已经被删了');
+        return;
+      }
+      const el = wrap.querySelector<HTMLElement>(`.nu-comment[data-cid="${hit.cid}"]`);
+      if (!el) return;
+      scrollToEl(el, { block: 'center' });
+      el.classList.add('nu-cid-focus');
+      window.setTimeout(() => el.classList.remove('nu-cid-focus'), 1800);
+    });
+  }
+
   // ---------- 恢复上次阅读位置（必要时先把那一页补下来） ----------
   if (restoreFloor > 0) {
     const targetFloor = restoreFloor;
@@ -5072,6 +5220,341 @@ function renderMyGroupsShell(
   };
 }
 
+
+/* ───────────────────────── 「我的」：豆列 / 获赞 / 收到回复 ───────────────────────── */
+
+/** 通知页地址（/notice/ 会 302 到这里，直接用它） */
+const NOTICE_PAGE_URL = 'https://www.douban.com/notification/';
+/** 「我的」页自动刷新的冷却：来回切 Tab 不重复请求 */
+const MINE_SYNC_COOLDOWN_MS = 60_000;
+const MINE_SYNC_AT_KEY = 'da_mine_last_sync_v1';
+
+function toBase64Utf8(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+/**
+ * 挂载准原生「我的」视图：把豆列清单 / 获赞 / 收到回复放在一页里。
+ *
+ * 取数（全部实测过，见 notice-parser.ts 文件头）：
+ *  - 通知：当前页若就是 /notification/ 直接解析 DOM（0 请求）；否则 iframe 抓一次。
+ *  - 豆列：从页面「已创建 N」链接拿到 uid，iframe 抓 /people/<uid>/doulists/all。
+ *  - 通知页没有时间字段 → 用「本机第一次抓到的时刻」当排序/清理依据。
+ */
+function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setDark: (d: boolean) => void } {
+  const style = document.createElement('style');
+  style.textContent = NATIVE_UI_CSS;
+  shadow.appendChild(style);
+
+  const wrap = document.createElement('div');
+  wrap.className = 'nu-wrap';
+  shadow.appendChild(wrap);
+
+  let tab: MineTab = 'doulists';
+  let doulists: MyDoulist[] = readMineCache<MyDoulist>(MINE_KEYS.doulists)?.items ?? [];
+  let likes: NoticeEntry[] = readMineCache<NoticeEntry>(MINE_KEYS.likes)?.items ?? [];
+  let replies: NoticeEntry[] = readMineCache<NoticeEntry>(MINE_KEYS.replies)?.items ?? [];
+  const syncedAt: Partial<Record<MineTab, number>> = {
+    doulists: readMineCache(MINE_KEYS.doulists)?.updatedAt || 0,
+    likes: readMineCache(MINE_KEYS.likes)?.updatedAt || 0,
+    replies: readMineCache(MINE_KEYS.replies)?.updatedAt || 0,
+  };
+  let busy = false;
+  let status = '';
+  let themeName: ThemeName = readTheme();
+
+  const noticeAt = (n: NoticeEntry): number => n.discoveredAt || n.at || 0;
+
+  /** 从当前页面拿 uid（「已创建 3」那个链接最可靠） */
+  const currentUid = (): string => {
+    const link =
+      document.querySelector<HTMLAnchorElement>('a[href*="/doulists/all"]') ??
+      document.querySelector<HTMLAnchorElement>('a[href*="/doulists"]');
+    const fromLink = /\/people\/([^/?#]+)\/doulists/.exec(link?.getAttribute('href') ?? '')?.[1] ?? '';
+    if (fromLink) return fromLink;
+    const nav = document.querySelector<HTMLAnchorElement>('#db-global-nav a[href*="/people/"]');
+    return /\/people\/([^/?#]+)/.exec(nav?.getAttribute('href') ?? '')?.[1] ?? '';
+  };
+
+  /** 通知：当前页有就解析当前页，没有就 iframe 抓一次 */
+  const readNotices = async (): Promise<NoticeEntry[]> => {
+    if (countNoticeNodes(document) > 0) {
+      return parseNotificationsFromDoc(document, window.location.href, { now: Date.now() });
+    }
+    const html = await fetchHtmlViaIframe(NOTICE_PAGE_URL, 9000, 900);
+    if (!html) return [];
+    return parseNotificationsFromDoc(parseHtml(html), NOTICE_PAGE_URL, { now: Date.now() });
+  };
+
+  /** 豆列：/people/<uid>/doulists/all（本人登录态可见私密） */
+  const readDoulists = async (): Promise<MyDoulist[]> => {
+    if (/\/doulists\//.test(window.location.pathname)) {
+      return parseMyDoulistsFromDoc(document, window.location.href);
+    }
+    const uid = currentUid();
+    if (!uid) return [];
+    const url = `https://www.douban.com/people/${uid}/doulists/all`;
+    const html = await fetchHtmlViaIframe(url, 9000, 900);
+    if (!html) return [];
+    return parseMyDoulistsFromDoc(parseHtml(html), url);
+  };
+
+  const refresh = async (manual = false): Promise<void> => {
+    if (busy) return;
+    busy = true;
+    status = '正在读取…';
+    paint();
+    const now = Date.now();
+    try {
+      const notices = await readNotices();
+      const freshLikes = notices.filter((n) => n.kind === 'like');
+      const freshReplies = notices.filter((n) => n.kind === 'reply');
+      if (notices.length > 0) {
+        likes = mergeMineItems(likes, freshLikes, noticeAt);
+        replies = mergeMineItems(replies, freshReplies, noticeAt);
+        syncedAt.likes = now;
+        syncedAt.replies = now;
+        writeMineCache(MINE_KEYS.likes, likes, now);
+        writeMineCache(MINE_KEYS.replies, replies, now);
+      }
+
+      const freshDoulists = await readDoulists();
+      if (freshDoulists.length > 0) {
+        // 豆列是完整清单：以这次抓到的为准，旧缓存里已删除的豆列自然消失
+        doulists = freshDoulists;
+        syncedAt.doulists = now;
+        writeMineCache(MINE_KEYS.doulists, doulists, now);
+      }
+
+      try {
+        window.localStorage?.setItem(MINE_SYNC_AT_KEY, String(now));
+      } catch {
+        /* ignore */
+      }
+      if (notices.length === 0 && freshDoulists.length === 0) {
+        status = '这次没读到内容：可能被豆瓣限流了，过一会儿再刷新。';
+      } else {
+        status = `已更新 · 豆列 ${doulists.length} · 获赞 ${likes.length} · 回复 ${replies.length}`;
+      }
+      if (manual) showMiniToast(shadow, status);
+    } catch (err) {
+      status = `读取失败：${err instanceof Error ? err.message : String(err)}`;
+      if (manual) showMiniToast(shadow, status);
+    } finally {
+      busy = false;
+      paint();
+    }
+  };
+
+  const exportCache = (format: 'md' | 'json'): void => {
+    const input = { doulists, likes, replies, syncedAt };
+    const text = format === 'md' ? buildMineMarkdown(input) : buildMineJson(input);
+    const name = mineExportFilename(format);
+    const mime = format === 'md' ? 'text/markdown;charset=utf-8' : 'application/json;charset=utf-8';
+    const bridge = (window as unknown as { __DA_ANDROID__?: { saveDownload?: (n: string, m: string, b: string) => void } })
+      .__DA_ANDROID__;
+    if (bridge?.saveDownload) {
+      bridge.saveDownload(name, mime, toBase64Utf8(text));
+      showMiniToast(shadow, `已导出 ${name}`);
+      return;
+    }
+    try {
+      const blob = new Blob([text], { type: mime });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      showMiniToast(shadow, `已导出 ${name}`);
+    } catch {
+      showMiniToast(shadow, '导出失败');
+    }
+  };
+
+  const openInApp = (url: string): void => {
+    const bridge = (window as unknown as { __DA_ANDROID__?: { openInApp?: (u: string) => void } }).__DA_ANDROID__;
+    if (bridge?.openInApp) {
+      bridge.openInApp(url);
+      return;
+    }
+    window.location.href = url;
+  };
+
+  const openNotice = (n: NoticeEntry): void => {
+    if (!n.url && !n.topicId) {
+      showMiniToast(shadow, '这条通知没有帖子链接');
+      return;
+    }
+    try {
+      const u = new URL(n.url ?? `https://www.douban.com/group/topic/${n.topicId}/`);
+      u.hash = '';
+      u.searchParams.delete('_spm_id');
+      // 用 da_cid 让楼内视图按回复 id 精确定位（比豆瓣的 #cid 更可靠）
+      if (n.cid) u.searchParams.set('da_cid', n.cid);
+      openInApp(u.toString());
+    } catch {
+      openInApp(n.url ?? '');
+    }
+  };
+
+  const openDoulist = (d: MyDoulist): void => {
+    openInApp(d.url || `https://www.douban.com/doulist/${d.id}/`);
+  };
+
+  const rowsHtml = (): string => {
+    if (tab === 'doulists') {
+      if (doulists.length === 0) {
+        return `<div class="nu-mine-empty">还没有读到豆列。<br />进任意帖子点一次「⭐ 收藏」时也会顺手记下你的收藏夹；也可以点上面的「↻ 刷新」重试。</div>`;
+      }
+      return doulists
+        .map(
+          (d) => `<button class="nu-mine-row" data-mine="open-doulist" data-id="${escapeHtml(d.id)}">
+            ${
+              d.cover
+                ? `<img class="nu-mine-thumb" src="${escapeHtml(d.cover)}" alt="" loading="lazy" />`
+                : '<div class="nu-mine-thumb">📚</div>'
+            }
+            <div class="nu-mine-main">
+              <div class="nu-mine-title">${escapeHtml(d.name)}${
+                d.private ? '<i class="nu-mine-tag">🔒 私密</i>' : ''
+              }</div>
+              <div class="nu-mine-sub">${escapeHtml(
+                [
+                  d.followers,
+                  typeof d.marked === 'number' && typeof d.count === 'number' ? `${d.marked}/${d.count} 条` : '',
+                  d.updatedAt ? `${d.updatedAt} 更新` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || `#${d.id}`,
+              )}</div>
+            </div>
+            <span class="nu-mine-go">打开 ›</span>
+          </button>`,
+        )
+        .join('');
+    }
+
+    const list = tab === 'likes' ? likes : replies;
+    if (list.length === 0) {
+      return `<div class="nu-mine-empty">${
+        tab === 'likes' ? '还没有读到获赞提醒。' : '还没有读到回复提醒。'
+      }<br />豆瓣的提醒页只保留最近几条，早期的不会出现；点「↻ 刷新」可以再读一次。</div>`;
+    }
+    return list
+      .map(
+        (n, i) => `<button class="nu-mine-row" data-mine="open-notice" data-tab="${tab}" data-i="${i}">
+          ${
+            n.actorAvatar
+              ? `<img class="nu-mine-avatar" src="${escapeHtml(n.actorAvatar)}" alt="" loading="lazy" />`
+              : `<div class="nu-mine-avatar">${n.kind === 'like' ? '👍' : '💬'}</div>`
+          }
+          <div class="nu-mine-main">
+            <div class="nu-mine-title">${escapeHtml(n.excerpt || n.actionText)}</div>
+            <div class="nu-mine-sub">${escapeHtml(
+              [n.topicTitle ? `《${n.topicTitle}》` : '', n.createdAt || '最近'].filter(Boolean).join(' · '),
+            )}</div>
+          </div>
+          <span class="nu-mine-go">去看 ›</span>
+        </button>`,
+      )
+      .join('');
+  };
+
+  const paint = (): void => {
+    wrap.dataset['theme'] = themeName;
+    wrap.classList.toggle('dark', themeIsDark(themeName));
+    const syncText = (k: MineTab): string => {
+      const at = syncedAt[k] ?? 0;
+      return at > 0 ? `${Math.max(1, Math.round((Date.now() - at) / 60000))} 分钟前` : '未同步';
+    };
+    const list = tab === 'likes' ? likes : tab === 'replies' ? replies : doulists;
+    wrap.innerHTML = `
+      <div class="nu-sticky">
+        <button class="nu-chip ${tab === 'doulists' ? 'on' : ''}" data-mine="tab" data-tab="doulists">📚 豆列 ${
+          doulists.length
+        }</button>
+        <button class="nu-chip ${tab === 'likes' ? 'on' : ''}" data-mine="tab" data-tab="likes">👍 获赞 ${likes.length}</button>
+        <button class="nu-chip ${tab === 'replies' ? 'on' : ''}" data-mine="tab" data-tab="replies">💬 回复 ${
+          replies.length
+        }</button>
+        <button class="nu-chip" data-mine="refresh" ${busy ? 'disabled' : ''}>${busy ? '刷新中…' : '↻ 刷新'}</button>
+        <button class="nu-chip" data-mine="export-md">导出 MD</button>
+        <button class="nu-chip" data-mine="export-json">导出 JSON</button>
+        <button class="nu-chip" data-mine="orig">原网页</button>
+      </div>
+
+      <div class="nu-mine-head">
+        <span class="nu-mine-headline">${
+          tab === 'doulists' ? '我创建的豆列' : tab === 'likes' ? '赞了我的回应' : '回复了我'
+        }</span>
+        <span class="nu-sub">同步：${syncText(tab)} · 共 ${list.length} 条</span>
+      </div>
+      ${status ? `<div class="nu-mine-status">${escapeHtml(status)}</div>` : ''}
+      <div class="nu-thread-list nu-mine-list">${rowsHtml()}</div>
+      <div class="nu-mine-foot">缓存最多 200 条/类，超过时只删最旧的；少于 50 条永不删。可导出 Markdown / JSON。</div>
+    `;
+  };
+
+  wrap.addEventListener('click', (ev) => {
+    const el = (ev.target as HTMLElement).closest<HTMLElement>('[data-mine]');
+    if (!el) return;
+    const act = el.dataset['mine'];
+    if (act === 'tab') {
+      const next = el.dataset['tab'];
+      if (next === 'doulists' || next === 'likes' || next === 'replies') {
+        tab = next;
+        paint();
+      }
+    } else if (act === 'refresh') {
+      void refresh(true);
+    } else if (act === 'export-md') {
+      exportCache('md');
+    } else if (act === 'export-json') {
+      exportCache('json');
+    } else if (act === 'orig') {
+      switchOriginal();
+    } else if (act === 'open-doulist') {
+      const id = el.dataset['id'] ?? '';
+      const hit = doulists.find((d) => d.id === id);
+      if (hit) openDoulist(hit);
+    } else if (act === 'open-notice') {
+      const t = el.dataset['tab'] === 'likes' ? likes : replies;
+      const i = Number.parseInt(el.dataset['i'] ?? '', 10);
+      const hit = Number.isFinite(i) ? t[i] : undefined;
+      if (hit) openNotice(hit);
+    }
+  });
+
+  paint();
+  syncChromeTheme(themeName);
+  void readSharedTheme().then((shared) => {
+    if (!shared || shared === themeName) return;
+    themeName = shared;
+    writeTheme(shared);
+    paint();
+  });
+
+  // 进「我的」时自动刷一次（冷却 60s，来回切 Tab 不重复请求）
+  let lastSync = 0;
+  try {
+    lastSync = Number(window.localStorage?.getItem(MINE_SYNC_AT_KEY) ?? '0') || 0;
+  } catch {
+    lastSync = 0;
+  }
+  if (Date.now() - lastSync >= MINE_SYNC_COOLDOWN_MS) void refresh(false);
+  else status = '刚同步过，下拉或点「↻ 刷新」可再读一次。';
+
+  return {
+    setDark: (dark: boolean) => {
+      wrap.classList.toggle('dark', dark);
+      paint();
+    },
+  };
+}
+
 function recordVisitOnce(group: { groupId: string; name?: string; icon?: string; url?: string }): void {
   if (!group.groupId) return;
   const win = window as unknown as { __daRecordedGroupVisit?: string };
@@ -5122,11 +5605,15 @@ export function installNativeViews(): NativeUiController {
     const href = window.location.href;
     const isTopic = /\/group\/topic\/\d+/.test(href);
     const isDirectory = !isTopic && isGroupDirectoryUrl(href);
+    // 「我的」：提醒 / 回应过的 / 请求 三个页都归这一个视图
+    const isMine = !isTopic && isMinePageUrl(href);
 
     const topicData = isTopic ? parseTopicFromDoc(document, href) : null;
     const dirGroups = isDirectory ? parseJoinedGroupsFromDoc(document, href) : null;
     const groupData =
-      !topicData && !isDirectory && /\/group\/[^/]+/i.test(href) ? parseGroupFromDoc(document, href) : null;
+      !topicData && !isDirectory && !isMine && /\/group\/[^/]+/i.test(href)
+        ? parseGroupFromDoc(document, href)
+        : null;
 
     if (topicData) {
       // 记一条「最近看过」：楼层用缓存里上次读到的位置，方便从历史一键回到那层
@@ -5160,7 +5647,7 @@ export function installNativeViews(): NativeUiController {
       }
     }
 
-    if (!topicData && !isDirectory && !groupData) {
+    if (!topicData && !isDirectory && !isMine && !groupData) {
       unmount();
       return;
     }
@@ -5178,8 +5665,10 @@ export function installNativeViews(): NativeUiController {
 
     viewShell = topicData
       ? renderTopicShell(shadow, topicData, switchOriginal)
-      : isDirectory
-        ? renderMyGroupsShell(shadow, dirGroups ?? [], href, switchOriginal)
+      : isMine
+        ? renderMineShell(shadow, switchOriginal)
+        : isDirectory
+          ? renderMyGroupsShell(shadow, dirGroups ?? [], href, switchOriginal)
         : renderGroupShell(shadow, groupData!, switchOriginal);
 
     setHideOriginalPage(true);

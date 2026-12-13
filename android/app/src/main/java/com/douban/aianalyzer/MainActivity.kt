@@ -58,6 +58,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var swipeDetail: SwipeRefreshLayout
     private lateinit var swipeUtility: SwipeRefreshLayout
+    private lateinit var swipeMine: SwipeRefreshLayout
+    private lateinit var mineWebView: WebView
     private lateinit var progressBar: ProgressBar
     private lateinit var bottomNav: BottomNavigationView
 
@@ -297,6 +299,8 @@ class MainActivity : AppCompatActivity() {
         swipeRefresh = findViewById(R.id.swipe_refresh)
         swipeDetail = findViewById(R.id.swipe_detail)
         swipeUtility = findViewById(R.id.swipe_utility)
+        swipeMine = findViewById(R.id.swipe_mine)
+        mineWebView = findViewById(R.id.web_mine)
         progressBar = findViewById(R.id.progress_bar)
         bottomNav = findViewById(R.id.bottom_nav)
 
@@ -353,6 +357,7 @@ class MainActivity : AppCompatActivity() {
         bridgeHost.detailWebView = detailWebView
         bridgeHost.utilityWebView = utilityWebView
         bridgeHost.optionsWebView = optionsWebView
+        bridgeHost.mineWebView = mineWebView
         bridgeHost.engineWebView = engineWebView
     }
 
@@ -428,17 +433,21 @@ class MainActivity : AppCompatActivity() {
         swipeRefresh.setBackgroundColor(bgSurface)
         swipeDetail.setBackgroundColor(bgSurface)
         swipeUtility.setBackgroundColor(bgSurface)
+        swipeMine.setBackgroundColor(bgSurface)
         // 下拉刷新的圆形进度底色也别再是白的
         swipeRefresh.setProgressBackgroundColorSchemeColor(bgBar)
         swipeDetail.setProgressBackgroundColorSchemeColor(bgBar)
         swipeUtility.setProgressBackgroundColorSchemeColor(bgBar)
+        swipeMine.setProgressBackgroundColorSchemeColor(bgBar)
         swipeRefresh.setColorSchemeColors(accent)
         swipeDetail.setColorSchemeColors(accent)
         swipeUtility.setColorSchemeColors(accent)
+        swipeMine.setColorSchemeColors(accent)
         // WebView 自己也有底色：不设的话深色主题下页面边缘/加载中会漏出一块白
         mainWebView.setBackgroundColor(bgSurface)
         detailWebView.setBackgroundColor(bgSurface)
         utilityWebView.setBackgroundColor(bgSurface)
+        mineWebView.setBackgroundColor(bgSurface)
         optionsWebView.setBackgroundColor(bgSurface)
         engineWebView.setBackgroundColor(bgSurface)
 
@@ -710,10 +719,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun isActiveLayer(layer: String): Boolean {
         if (optionsWebView.visibility == View.VISIBLE) return false
-        val utilityVisible = swipeUtility.visibility == View.VISIBLE
-        if (utilityVisible) return layer == "utility"
-        val detailVisible = swipeDetail.visibility == View.VISIBLE
-        return if (detailVisible) layer == "detail" else layer == "main"
+        if (swipeUtility.visibility == View.VISIBLE) return layer == "utility"
+        if (swipeDetail.visibility == View.VISIBLE) return layer == "detail"
+        if (swipeMine.visibility == View.VISIBLE) return layer == "mine"
+        return layer == "main"
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -799,16 +808,35 @@ class MainActivity : AppCompatActivity() {
         }
         swipeUtility.setColorSchemeColors(ContextCompat.getColor(this, R.color.douban_green))
         swipeUtility.setOnRefreshListener { utilityWebView.reload() }
+
+        // 6. 「我的」WebView（豆列 / 获赞 / 收到回复）：独立一层，切走再回来不重载
+        configureBaseSettings(mineWebView)
+        installBootMask(mineWebView)
+        setUa(mineWebView, desktopUserAgent)
+        mineWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "mine"), "__DA_ANDROID__")
+        mineWebView.webViewClient = buildDoubanWebClient(layer = "mine", swipe = swipeMine)
+        mineWebView.webChromeClient = buildDoubanChromeClient(layer = "mine")
+        swipeMine.setOnChildScrollUpCallback { _, _ ->
+            bridgeHost.minePullGesture || bridgeHost.mineOverlayOpen || mineWebView.scrollY > 0
+        }
+        swipeMine.setColorSchemeColors(ContextCompat.getColor(this, R.color.douban_green))
+        swipeMine.setOnRefreshListener { mineWebView.reload() }
     }
 
     private fun openDetailPage(url: String) {
         // 记住「底下原来是哪一层」：从私信点进楼，返回就该回到私信，而不是被拽回小组
-        detailOriginLayer = if (swipeUtility.visibility == View.VISIBLE) "utility" else "main"
+        detailOriginLayer = when {
+            swipeUtility.visibility == View.VISIBLE -> "utility"
+            swipeMine.visibility == View.VISIBLE -> "mine"
+            else -> "main"
+        }
         detailEntryUrl = url
         detailEntryCleared = false
         optionsWebView.visibility = View.INVISIBLE
         swipeUtility.visibility = View.GONE
         swipeDetail.visibility = View.VISIBLE
+        // 「我的」层显示时被 bringToFront 过，详情层必须重新提到最上面才盖得住
+        swipeDetail.bringToFront()
         swipeDetail.alpha = 0f
         swipeDetail.translationX = resources.displayMetrics.widthPixels * 0.18f
         swipeDetail.animate().alpha(1f).translationX(0f).setDuration(150).start()
@@ -837,6 +865,7 @@ class MainActivity : AppCompatActivity() {
     private fun layerView(layer: String): WebView = when (layer) {
         "detail" -> detailWebView
         "utility" -> utilityWebView
+        "mine" -> mineWebView
         else -> mainWebView
     }
 
@@ -876,11 +905,13 @@ class MainActivity : AppCompatActivity() {
         detailEntryUrl = ""
         detailEntryCleared = false
         // 回到原来那一层：私信就在私信，小组就在小组，页面与滚动位置都不动
-        if (detailOriginLayer == "utility") {
-            val kind = lastUtilityKind.ifBlank { "doumail" }
-            showUtilityTab(kind, if (kind == "account") DoubanRouter.ACCOUNT_URL else DoubanRouter.DOUMAIL_HOME)
-        } else {
-            showGroupTab()
+        when (detailOriginLayer) {
+            "utility" -> {
+                val kind = lastUtilityKind.ifBlank { "doumail" }
+                showUtilityTab(kind, if (kind == "account") DoubanRouter.ACCOUNT_URL else DoubanRouter.DOUMAIL_HOME)
+            }
+            "mine" -> showMineTab()
+            else -> showGroupTab()
         }
         detailOriginLayer = "main"
         val activeView = if (swipeUtility.visibility == View.VISIBLE) utilityWebView else mainWebView
@@ -944,6 +975,7 @@ class MainActivity : AppCompatActivity() {
             when {
                 optionsWebView.visibility == View.VISIBLE -> optionsWebView.reload()
                 swipeUtility.visibility == View.VISIBLE -> utilityWebView.reload()
+                swipeMine.visibility == View.VISIBLE -> mineWebView.reload()
                 swipeDetail.visibility == View.VISIBLE -> detailWebView.reload()
                 else -> mainWebView.reload()
             }
@@ -960,6 +992,12 @@ class MainActivity : AppCompatActivity() {
                     if (cur.isBlank() || cur == "about:blank") {
                         loadDoubanUrl(mainWebView, DoubanRouter.GROUP_HOME)
                     }
+                    true
+                }
+                R.id.nav_mine -> {
+                    lastWebTabId = R.id.nav_mine
+                    if (swipeDetail.visibility == View.VISIBLE) closeDetailPage()
+                    showMineTab()
                     true
                 }
                 R.id.nav_doumail -> {
@@ -998,6 +1036,9 @@ class MainActivity : AppCompatActivity() {
                         loadDoubanUrl(mainWebView, DoubanRouter.GROUP_HOME)
                     }
                 }
+                R.id.nav_mine -> {
+                    if (swipeMine.visibility == View.VISIBLE) mineWebView.reload()
+                }
                 R.id.nav_doumail -> {
                     showUtilityTab("doumail", DoubanRouter.DOUMAIL_HOME, forceReload = true)
                 }
@@ -1011,6 +1052,7 @@ class MainActivity : AppCompatActivity() {
     private fun showGroupTab() {
         optionsWebView.visibility = View.INVISIBLE
         swipeUtility.visibility = View.GONE
+        swipeMine.visibility = View.GONE
         swipeRefresh.visibility = View.VISIBLE
         btnSearch.visibility = View.VISIBLE
         btnUaMode.visibility = View.VISIBLE
@@ -1023,8 +1065,30 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** 「我的」Tab：豆列 / 获赞 / 收到回复，一个独立 WebView 一层，切走再回来不重载 */
+    private fun showMineTab() {
+        optionsWebView.visibility = View.INVISIBLE
+        swipeUtility.visibility = View.GONE
+        swipeDetail.visibility = View.GONE
+        swipeRefresh.visibility = View.GONE
+        swipeMine.visibility = View.VISIBLE
+        swipeMine.bringToFront()
+        btnSearch.visibility = View.VISIBLE
+        btnUaMode.visibility = View.VISIBLE
+        btnBackGroup.visibility = View.GONE
+        val cur = mineWebView.url ?: ""
+        if (cur.isBlank() || cur == "about:blank" || !DoubanRouter.isNoticePage(cur)) {
+            loadDoubanUrl(mineWebView, DoubanRouter.NOTICE_HOME)
+            updateTopBarForUrl(DoubanRouter.NOTICE_HOME, null)
+        } else {
+            updateTopBarForUrl(cur, mineWebView.title)
+        }
+        applyShellTheme(currentTheme)
+    }
+
     private fun showUtilityTab(kind: String, defaultUrl: String, forceReload: Boolean = false) {
         optionsWebView.visibility = View.INVISIBLE
+        swipeMine.visibility = View.GONE
         swipeUtility.visibility = View.VISIBLE
         swipeUtility.bringToFront()
         btnSearch.visibility = View.GONE
@@ -1048,6 +1112,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showOptionsTab(hash: String) {
+        swipeMine.visibility = View.GONE
+        swipeUtility.visibility = View.GONE
         optionsWebView.visibility = View.VISIBLE
         optionsWebView.bringToFront()
         btnSearch.visibility = View.GONE
@@ -1134,6 +1200,7 @@ class MainActivity : AppCompatActivity() {
 
         tvTitle.text = cleanTitle ?: when {
             url.contains("/doumail") -> getString(R.string.tab_doumail)
+            url.contains("/notification") || url.contains("/reply_notify") -> getString(R.string.tab_mine)
             url.contains("/accounts") || url.contains("/settings") -> getString(R.string.tab_account)
             else -> getString(R.string.tab_group)
         }
@@ -1142,6 +1209,7 @@ class MainActivity : AppCompatActivity() {
         btnBackGroup.visibility = if (isTempPage) View.VISIBLE else View.GONE
         val canStepBack = when {
             swipeUtility.visibility == View.VISIBLE -> true
+            swipeMine.visibility == View.VISIBLE -> true
             swipeDetail.visibility == View.VISIBLE -> true
             else -> mainWebView.canGoBack()
         }
@@ -1192,6 +1260,7 @@ class MainActivity : AppCompatActivity() {
         return when {
             swipeUtility.visibility == View.VISIBLE -> bridgeHost.utilityOverlayOpen
             swipeDetail.visibility == View.VISIBLE -> bridgeHost.detailOverlayOpen
+            swipeMine.visibility == View.VISIBLE -> bridgeHost.mineOverlayOpen
             else -> bridgeHost.mainOverlayOpen
         }
     }
@@ -1200,6 +1269,7 @@ class MainActivity : AppCompatActivity() {
         optionsWebView.visibility == View.VISIBLE -> optionsWebView
         swipeUtility.visibility == View.VISIBLE -> utilityWebView
         swipeDetail.visibility == View.VISIBLE -> detailWebView
+        swipeMine.visibility == View.VISIBLE -> mineWebView
         else -> mainWebView
     }
 
@@ -1241,6 +1311,14 @@ class MainActivity : AppCompatActivity() {
         if (swipeUtility.visibility == View.VISIBLE) {
             if (utilityWebView.canGoBack()) {
                 utilityWebView.goBack()
+            } else {
+                bottomNav.selectedItemId = R.id.nav_group
+            }
+            return true
+        }
+        if (swipeMine.visibility == View.VISIBLE) {
+            if (mineWebView.canGoBack() && !DoubanRouter.isNoticePage(mineWebView.url ?: "")) {
+                mineWebView.goBack()
             } else {
                 bottomNav.selectedItemId = R.id.nav_group
             }

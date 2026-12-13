@@ -1,0 +1,196 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { JSDOM } from 'jsdom';
+import { installNativeViews, isMinePageUrl } from '../src/app/native-ui/native-views.js';
+import { MINE_KEYS, writeMineCache } from '../src/app/native-ui/mine-data.js';
+
+const origWindow = globalThis.window;
+const origDocument = globalThis.document;
+
+afterEach(() => {
+  (globalThis as unknown as { window: unknown }).window = origWindow;
+  (globalThis as unknown as { document: unknown }).document = origDocument;
+});
+
+/** 真实结构（实测 /notification/ 的 DOM 片段） */
+const NOTICE_HTML = `<!doctype html><html><body>
+  <div id="db-global-nav"><div class="top-links">
+    <a href="https://www.douban.com/people/10000001/doulists/all">已创建3</a>
+    <a href="https://www.douban.com/people/10000001/doulists/collect">已关注0</a>
+  </div></div>
+  <div id="content">
+    <div class="notification-list">
+      <div id="reply_notify_15800567648" class="item-req ">
+        <div class="content">
+          你在小组讨论 <a href="https://www.douban.com/group/topic/508297693/?start=0#6874719914" target="_blank">我离不开音综闲聊楼</a> 的回应有1次赞
+        </div>
+        <div class="ops"><a class="discard j a_discard_notify" name="15800567648">不再提醒</a></div>
+      </div>
+      <div id="reply_notify_15600000001" class="item-req ">
+        <div class="content">
+          <a href="https://www.douban.com/people/neighbor/">邻居小王</a> 回复了你：<a href="https://www.douban.com/group/topic/509999999/?start=0#6888888888">好贴，顶一下</a>
+        </div>
+        <div class="ops"><a class="discard j a_discard_notify" name="15600000001">不再提醒</a></div>
+      </div>
+    </div>
+  </div>
+</body></html>`;
+
+interface Booted {
+  dom: JSDOM;
+  shadow: ShadowRoot;
+  opened: string[];
+  saved: Array<{ name: string; mime: string; base64: string }>;
+}
+
+function boot(seedCaches = true): Booted {
+  const dom = new JSDOM(NOTICE_HTML, { url: 'https://www.douban.com/notification/' });
+  (globalThis as unknown as { window: unknown }).window = dom.window;
+  (globalThis as unknown as { document: unknown }).document = dom.window.document;
+
+  // 冷却键设成「刚同步过」，避免测试里真的去 iframe 抓豆列页（会等到超时）
+  dom.window.localStorage.setItem('da_mine_last_sync_v1', String(Date.now()));
+  if (seedCaches) {
+    writeMineCache(MINE_KEYS.doulists, [
+      {
+        id: '20000001',
+        name: '连续剧',
+        url: 'https://www.douban.com/doulist/20000001/',
+        count: 3,
+        marked: 0,
+        followers: '0人关注',
+        updatedAt: '2026-12-12 18:53:55',
+      },
+      { id: '20000002', name: '隐藏夹', url: 'https://www.douban.com/doulist/20000002/', private: true },
+    ]);
+    writeMineCache(MINE_KEYS.likes, [
+      {
+        id: '15800567648',
+        kind: 'like',
+        actorName: '',
+        actionText: '赞了你的回应',
+        excerpt: '你在小组讨论 我离不开音综闲聊楼 的回应有1次赞',
+        topicId: '508297693',
+        topicTitle: '我离不开音综闲聊楼',
+        cid: '6874719914',
+        at: 0,
+        discoveredAt: 1000,
+        url: 'https://www.douban.com/group/topic/508297693/?start=0#6874719914',
+      },
+    ]);
+    writeMineCache(MINE_KEYS.replies, [
+      {
+        id: '15600000001',
+        kind: 'reply',
+        actorName: '邻居小王',
+        actionText: '回复了你',
+        excerpt: '邻居小王 回复了你：好贴，顶一下',
+        topicId: '509999999',
+        cid: '6888888888',
+        at: 0,
+        discoveredAt: 2000,
+        url: 'https://www.douban.com/group/topic/509999999/?start=0#6888888888',
+      },
+    ]);
+  }
+
+  const opened: string[] = [];
+  const saved: Array<{ name: string; mime: string; base64: string }> = [];
+  (globalThis as unknown as { chrome: unknown }).chrome = {
+    storage: {
+      local: {
+        get: async () => ({}),
+        set: async () => undefined,
+      },
+    },
+  };
+  (dom.window as unknown as { __DA_ANDROID__?: unknown }).__DA_ANDROID__ = {
+    getNativeUiMode: () => true,
+    openInApp: (u: string) => opened.push(u),
+    saveDownload: (name: string, mime: string, base64: string) => saved.push({ name, mime, base64 }),
+  };
+
+  installNativeViews();
+  const shadow = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
+  return { dom, shadow, opened, saved };
+}
+
+function chips(shadow: ShadowRoot): string[] {
+  return Array.from(shadow.querySelectorAll<HTMLElement>('[data-mine="tab"]')).map(
+    (el) => el.textContent?.replace(/\s+/g, ' ').trim() ?? '',
+  );
+}
+
+describe('「我的」页：URL 识别', () => {
+  it('只接管提醒中心三个页面', () => {
+    expect(isMinePageUrl('https://www.douban.com/notification/')).toBe(true);
+    expect(isMinePageUrl('https://www.douban.com/reply_notify/')).toBe(true);
+    expect(isMinePageUrl('https://www.douban.com/request/')).toBe(true);
+    expect(isMinePageUrl('https://www.douban.com/group/topic/1/')).toBe(false);
+    expect(isMinePageUrl('https://www.douban.com/group/mine')).toBe(false);
+    expect(isMinePageUrl('https://example.com/notification/')).toBe(false);
+  });
+});
+
+describe('「我的」页：三段 + 列表 + 跳转', () => {
+  it('默认打开「豆列」，三段标题带数量', () => {
+    const { shadow } = boot();
+    expect(shadow.textContent).toContain('我创建的豆列');
+    expect(chips(shadow)).toEqual(['📚 豆列 2', '👍 获赞 1', '💬 回复 1']);
+  });
+
+  it('豆列列表带私密标记与条目数', () => {
+    const { shadow } = boot();
+    expect(shadow.textContent).toContain('连续剧');
+    expect(shadow.textContent).toContain('🔒 私密');
+    expect(shadow.textContent).toContain('0/3 条');
+  });
+
+  it('点豆列走原生桥打开', () => {
+    const { shadow, opened } = boot();
+    shadow.querySelector<HTMLElement>('[data-mine="open-doulist"][data-id="20000001"]')!.click();
+    expect(opened).toEqual(['https://www.douban.com/doulist/20000001/']);
+  });
+
+  it('获赞段：点条目跳到那一条回复（用 da_cid，不带 #hash 与 _spm_id）', () => {
+    const { shadow, opened } = boot();
+    shadow.querySelector<HTMLElement>('[data-mine="tab"][data-tab="likes"]')!.click();
+    expect(shadow.textContent).toContain('赞了我的回应');
+    shadow.querySelector<HTMLElement>('[data-mine="open-notice"][data-i="0"]')!.click();
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toContain('da_cid=6874719914');
+    const url = new URL(opened[0]!);
+    expect(url.hash).toBe('');
+    expect(url.searchParams.get('_spm_id')).toBeNull();
+  });
+
+  it('回复段：作者与摘要都显示', () => {
+    const { shadow } = boot();
+    shadow.querySelector<HTMLElement>('[data-mine="tab"][data-tab="replies"]')!.click();
+    expect(shadow.textContent).toContain('回复了我');
+    expect(shadow.textContent).toContain('邻居小王');
+  });
+});
+
+describe('「我的」页：缓存导出', () => {
+  it('导出 Markdown 走原生桥 saveDownload，内容含三段', () => {
+    const { shadow, saved } = boot();
+    shadow.querySelector<HTMLElement>('[data-mine="export-md"]')!.click();
+    expect(saved).toHaveLength(1);
+    expect(saved[0]!.name).toMatch(/^我的-豆瓣-\d{8}-\d{4}\.md$/);
+    const text = Buffer.from(saved[0]!.base64, 'base64').toString('utf8');
+    expect(text).toContain('## 我的豆列（2）');
+    expect(text).toContain('🔒私密');
+    expect(text).toContain('## 获赞（1）');
+    expect(text).toContain('## 收到回复（1）');
+  });
+
+  it('导出 JSON 是合法结构', () => {
+    const { shadow, saved } = boot();
+    shadow.querySelector<HTMLElement>('[data-mine="export-json"]')!.click();
+    const text = Buffer.from(saved[0]!.base64, 'base64').toString('utf8');
+    const json = JSON.parse(text) as { doulists: unknown[]; likes: unknown[]; replies: unknown[] };
+    expect(json.doulists).toHaveLength(2);
+    expect(json.likes).toHaveLength(1);
+    expect(json.replies).toHaveLength(1);
+  });
+});
