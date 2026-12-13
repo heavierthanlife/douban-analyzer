@@ -7,6 +7,14 @@
  *  3. 分页无缝加载时，直接对 fetch 来的下一页 HTML 调 parseCommentsFromDoc 即可拿到完全一致的数据。
  */
 
+/** 主楼里的互动挂件（服务端只给壳，内容要登录态再拉） */
+export interface PostEntity {
+  type: 'question' | 'poll';
+  id: string;
+  /** 服务端已经给出的标题（题目 / 投票问题） */
+  title: string;
+}
+
 export interface ParsedTopicPost {
   topicId: string;
   url: string;
@@ -31,6 +39,8 @@ export interface ParsedTopicPost {
   /** 页面本身已经带出验证码图时（未登录/风控），直接把图放进 App 内弹窗 */
   captchaImage: string;
   captchaId: string;
+  /** 主楼里的填空答题 / 投票 */
+  entities?: PostEntity[];
 }
 
 export interface ParsedTopicComment {
@@ -86,9 +96,17 @@ function extractUserId(href: string): string {
   return m?.[1] ?? '';
 }
 
-function sanitizeRichHtml(el: Element | null, baseHref: string): { html: string; images: string[] } {
+function sanitizeRichHtml(
+  el: Element | null,
+  baseHref: string,
+  opts: { stripEntities?: boolean } = {},
+): { html: string; images: string[] } {
   if (!el) return { html: '', images: [] };
   const clone = el.cloneNode(true) as Element;
+  // 填空/投票的壳由我们自己渲染（内容要另外拉接口），别把空壳留在正文里
+  if (opts.stripEntities) {
+    for (const node of Array.from(clone.querySelectorAll('[data-entity-type]'))) node.remove();
+  }
   // 剔除脚本、广告、跳转 App 引流节点与一切内联事件属性
   for (const bad of Array.from(clone.querySelectorAll('script, style, iframe, [id^="dale_"], .open-in-app'))) {
     bad.remove();
@@ -139,6 +157,22 @@ function sanitizeRichHtml(el: Element | null, baseHref: string): { html: string;
     }
   }
   return { html: clone.innerHTML, images };
+}
+
+/** 主楼里的互动挂件：question（填空答题）/ poll（投票） */
+export function collectPostEntities(el: Element | null): PostEntity[] {
+  if (!el) return [];
+  const out: PostEntity[] = [];
+  for (const node of Array.from(el.querySelectorAll('[data-entity-type]'))) {
+    const type = (node.getAttribute('data-entity-type') || '').toLowerCase();
+    if (type !== 'question' && type !== 'poll') continue;
+    const id = node.getAttribute('data-id') || '';
+    if (!id) continue;
+    if (out.some((e) => e.id === id && e.type === type)) continue;
+    const title = cleanText(node.querySelector('.question-title, .poll-title')?.textContent) || '';
+    out.push({ type, id, title });
+  }
+  return out;
 }
 
 function parseIntSafe(text: string | null | undefined): number {
@@ -332,7 +366,8 @@ export function parseTopicFromDoc(doc: Document, currentUrl: string): ParsedTopi
   const ipLocation = tm?.[2] ?? '';
 
   const richEl = doc.querySelector('.topic-richtext, .topic-content .topic-doc .topic-richtext, #link-report .topic-content');
-  const { html: contentHtml, images } = sanitizeRichHtml(richEl, currentUrl);
+  const entities = collectPostEntities(richEl);
+  const { html: contentHtml, images } = sanitizeRichHtml(richEl, currentUrl, { stripEntities: true });
 
   const likeBtn = doc.querySelector('.action-react .react-btn, .topic-opt .lnk-like, a[data-type="like"]');
   const likeCount = parseIntSafe(likeBtn?.querySelector('.react-num, .num')?.textContent || likeBtn?.textContent);
@@ -411,6 +446,7 @@ export function parseTopicFromDoc(doc: Document, currentUrl: string): ParsedTopi
       canReply,
       captchaImage,
       captchaId,
+      entities,
     },
     comments,
     currentPage,
