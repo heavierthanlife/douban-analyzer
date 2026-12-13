@@ -990,6 +990,57 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(sent.type).toBe('image/png');
   });
 
+  it('缓存里的中间页被豆瓣删楼「挤短」后，重进楼会在后台补抓，楼层不再凭空跳号', async () => {
+    const page1 = talksPage(0, 1, 3, ['a1', 'a2'], replyForm(true));
+    const page2 = talksPage(100, 2, 3, ['b1'], replyForm(true));
+    const page3 = talksPage(200, 3, 3, ['c1'], replyForm(true));
+    // 补抓后豆瓣实际给出的第 2 页（多出两条）
+    const page2Fresh = talksPage(100, 2, 3, ['b1', 'b2', 'b3'], replyForm(true));
+
+    // 第一次进楼：把第 2、3 页缓存下来（此时第 2 页只有 1 条）
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      return new Response(url.includes('start=200') ? page3 : page2, { status: 200 });
+    }) as typeof fetch;
+    const { dom, shadow } = bootTopic(page1, 'https://www.douban.com/group/topic/777/');
+    shadow.querySelector<HTMLElement>('[data-act="load-more"]')!.click();
+    await new Promise((r) => setTimeout(r, 40));
+    shadow.querySelector<HTMLElement>('[data-act="load-more"]')!.click();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(shadow.querySelectorAll('.nu-comment')).toHaveLength(4);
+
+    // 重新进楼：只解析出第 1 页，中间页来自缓存（短的那份）
+    dom.window.document.getElementById('da-native-root')!.remove();
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('start=200')) return new Response(page3, { status: 200 });
+      if (url.includes('start=100')) return new Response(page2Fresh, { status: 200 });
+      return new Response(page1, { status: 200 });
+    }) as typeof fetch;
+    installNativeViews();
+    const again = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
+    await new Promise((r) => setTimeout(r, 80));
+
+    // 后台补抓把第 2 页补全：4 → 6 层，楼层号 101/102/103 都在
+    expect(again.querySelectorAll('.nu-comment')).toHaveLength(6);
+    const floors = Array.from(again.querySelectorAll('.nu-floor-num')).map((el) => el.textContent);
+    expect(floors).toContain('#101');
+    expect(floors).toContain('#102');
+    expect(floors).toContain('#103');
+  });
+
+  it('某页条数比一页应有的少时，会明确写出「豆瓣那边已删除或隐藏」，免得看着像漏读', async () => {
+    const page1 = talksPage(0, 1, 2, ['a1', 'a2'], replyForm(true));
+    const page2 = talksPage(100, 2, 2, ['b1'], replyForm(true));
+    globalThis.fetch = (async (input: RequestInfo | URL) =>
+      new Response(String(input).includes('start=100') ? page2 : page1, { status: 200 })) as typeof fetch;
+
+    const { shadow } = bootTopic(page1, 'https://www.douban.com/group/topic/777/');
+    const note = shadow.querySelector('.nu-page-short');
+    expect(note).toBeTruthy();
+    expect(note!.textContent).toContain('豆瓣那边已删除或隐藏');
+  });
+
   it('整座楼都缓存过之后，重进楼层仍在、可上下无缝滚动', async () => {
     const page1 = talksPage(0, 1, 2, ['a1', 'a2'], replyForm(true));
     const page2 = talksPage(100, 2, 2, ['b1'], replyForm(true));
