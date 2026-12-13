@@ -135,18 +135,46 @@ async function getJson(url: string): Promise<unknown | null> {
   }
 }
 
-async function postJson(url: string, body: Record<string, string>): Promise<unknown | null> {
+export interface PostOutcome {
+  /** 服务端返回的 JSON（成功时是更新后的状态，失败时是错误说明） */
+  data: unknown | null;
+  /** 失败原因（能读到的服务端提示优先） */
+  reason: string;
+  status: number;
+}
+
+/**
+ * 提交用 **表单编码**，不能用 JSON。
+ *
+ * 现场实测（同一个 ck、同一个端点）：
+ *   JSON body        → TypeError: Failed to fetch（跨域到 m.douban.com 会先发 preflight，被挡）
+ *   x-www-form-urlencoded → 200 / 400 + 明确的 invalid_parameter
+ * 表单编码属于「简单请求」，浏览器不发 preflight，服务端也照收。
+ */
+async function postForm(url: string, body: Record<string, string>): Promise<PostOutcome> {
   try {
     const resp = await fetch(url, {
       method: 'POST',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+      body: new URLSearchParams(body).toString(),
     });
-    if (!resp.ok) return null;
-    return await resp.json();
-  } catch {
-    return null;
+    let data: unknown = null;
+    try {
+      data = await resp.json();
+    } catch {
+      data = null;
+    }
+    if (resp.ok) return { data, reason: '', status: resp.status };
+    const rec0 = rec(data);
+    const reason =
+      str(rec0['localized_message']) ||
+      str(rec0['msg']) ||
+      str(rec(rec0['extra'])['field']) ||
+      `HTTP ${resp.status}`;
+    return { data, reason, status: resp.status };
+  } catch (err) {
+    return { data: null, reason: err instanceof Error ? err.message : String(err), status: 0 };
   }
 }
 
@@ -154,25 +182,40 @@ export async function fetchQuiz(id: string, ck = readCk()): Promise<QuizState | 
   return parseQuiz(await getJson(withCk(`${REXXAR}/ceorl/poll/question/${encodeURIComponent(id)}`, ck)));
 }
 
-export async function submitQuiz(id: string, answer: string, ck = readCk()): Promise<QuizState | null> {
+export interface SubmitOutcome<T> {
+  ok: boolean;
+  state: T | null;
+  reason: string;
+}
+
+export async function submitQuiz(id: string, answer: string, ck = readCk()): Promise<SubmitOutcome<QuizState>> {
   const url = withCk(`${REXXAR}/ceorl/poll/question/${encodeURIComponent(id)}/answer`, ck);
-  const data = await postJson(url, { answer: encodeURIComponent(answer), ck });
-  const direct = parseQuiz(data);
-  if (direct) return direct;
-  // 有的返回只有 { msg }：再拉一次状态拿结果
-  return fetchQuiz(id, ck);
+  // 豆瓣自己的前端就是把答案 encodeURIComponent 之后放进字段里的
+  const out = await postForm(url, { answer: encodeURIComponent(answer), ck });
+  if (!out.data) return { ok: false, state: null, reason: out.reason };
+  if (out.status >= 400) return { ok: false, state: null, reason: out.reason };
+  const direct = parseQuiz(out.data);
+  if (direct?.postedAnswer) return { ok: true, state: direct, reason: '' };
+  // 返回体没带状态就再读一次真值：确认服务端真的记下了
+  const fresh = await fetchQuiz(id, ck);
+  if (fresh?.postedAnswer) return { ok: true, state: fresh, reason: '' };
+  return { ok: false, state: null, reason: out.reason || '豆瓣没有记下这次提交' };
 }
 
 export async function fetchPoll(id: string, ck = readCk()): Promise<PollState | null> {
   return parsePoll(await getJson(withCk(`${REXXAR}/ceorl/poll/${encodeURIComponent(id)}`, ck)));
 }
 
-export async function submitPoll(id: string, optionIds: string[], ck = readCk()): Promise<PollState | null> {
+export async function submitPoll(id: string, optionIds: string[], ck = readCk()): Promise<SubmitOutcome<PollState>> {
   const url = withCk(`${REXXAR}/ceorl/poll/${encodeURIComponent(id)}/vote`, ck);
-  const data = await postJson(url, { option_ids: optionIds.join(','), ck });
-  const direct = parsePoll(data);
-  if (direct) return direct;
-  return fetchPoll(id, ck);
+  const out = await postForm(url, { option_ids: optionIds.join(','), ck });
+  if (!out.data || out.status >= 400) return { ok: false, state: null, reason: out.reason };
+  const direct = parsePoll(out.data);
+  if (direct?.options.some((o) => o.isVoted)) return { ok: true, state: direct, reason: '' };
+  // 投票的返回体不一定带选项状态，回读一次才算数
+  const fresh = await fetchPoll(id, ck);
+  if (fresh?.options.some((o) => o.isVoted)) return { ok: true, state: fresh, reason: '' };
+  return { ok: false, state: null, reason: out.reason || '豆瓣没有记下这一票' };
 }
 
 /** 填空题答完之后要展示的一行结论 */

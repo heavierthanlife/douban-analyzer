@@ -740,6 +740,43 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(shadow.textContent).toContain('60.0%');
   });
 
+  it('引用「只发图没打字」的楼层：按 data-ref-cid 跳过去，不是靠文字匹配', async () => {
+    const html = `<!doctype html><html><body><div id="content">
+      <h1>引用测试楼</h1>
+      <div class="topic-content"><div class="topic-doc">
+        <h3><span class="from">来自: <a href="/people/op1/">楼主</a></span></h3>
+        <div class="topic-richtext"><p>主楼</p></div>
+      </div></div>
+      <ul id="comments">
+        <li class="comment-item" data-cid="img1"><div class="reply-doc">
+          <div class="bg-img-green"><h4><a href="/people/u1/">发图的</a></h4></div>
+          <p class="reply-content"><img src="https://img.example/only.png" /></p>
+        </div></li>
+        <li class="comment-item" data-cid="q1"><div class="reply-doc">
+          <div class="bg-img-green"><h4><a href="/people/u2/">引用的</a></h4></div>
+          <div class="reply-quote"><div class="reply-quote-content" data-ref-cid="img1" data-author-id="u1">
+            <span class="all">[图片]</span></div></div>
+          <p class="reply-content">楼上那张图</p>
+        </div></li>
+      </ul>
+      ${replyForm(true)}
+    </div></body></html>`;
+    globalThis.fetch = (async () => new Response(html, { status: 200 })) as typeof fetch;
+
+    const { dom, shadow } = bootTopic(html, 'https://www.douban.com/group/topic/9/');
+    (dom.window.Element.prototype as unknown as { scrollIntoView?: () => void }).scrollIntoView = () => {};
+    const quote = shadow.querySelector<HTMLElement>('.nu-quote')!;
+    expect(quote.dataset['qcid']).toBe('img1');
+    quote.click();
+    await new Promise((r) => setTimeout(r, 10));
+
+    // 跳到那一层并高亮，而不是弹「不在缓存里」
+    const target = shadow.querySelector<HTMLElement>('.nu-comment[data-cid="img1"]')!;
+    expect(target.classList.contains('flash')).toBe(true);
+    expect(shadow.textContent).not.toContain('被引用的楼层不在已缓存的页里');
+    void dom;
+  });
+
   it('豆瓣标「已折叠」的回复默认照常显示，只有自己点收起才隐藏', async () => {
     const html = `<!doctype html><html><body><div id="content">
       <h1>折叠测试楼</h1>

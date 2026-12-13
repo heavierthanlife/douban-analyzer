@@ -1610,13 +1610,14 @@ function renderTopicShell(
     entityBusy.add(id);
     refreshEntity(id);
     void submitQuiz(id, answer, post.ck)
-      .then((state) => {
-        if (state) {
-          quizStates.set(id, state);
+      .then((res) => {
+        if (res.ok && res.state) {
+          quizStates.set(id, res.state);
           quizDraft.delete(id);
-          showMiniToast(shadow, quizVerdict(state) === 'correct' ? '答对了' : '已提交，答案在下面');
+          showMiniToast(shadow, quizVerdict(res.state) === 'correct' ? '答对了' : '已提交，答案在下面');
         } else {
-          showMiniToast(shadow, '提交没成功，稍后再试');
+          // 服务端说得比我们准：invalid_parameter / 需要登录 / …
+          showMiniToast(shadow, `提交没成功：${res.reason || '稍后再试'}`);
         }
       })
       .finally(() => {
@@ -1631,13 +1632,13 @@ function renderTopicShell(
     entityBusy.add(id);
     refreshEntity(id);
     void submitPoll(id, picks, post.ck)
-      .then((state) => {
-        if (state) {
-          pollStates.set(id, state);
+      .then((res) => {
+        if (res.ok && res.state) {
+          pollStates.set(id, res.state);
           pollPicks.delete(id);
           showMiniToast(shadow, '投票成功');
         } else {
-          showMiniToast(shadow, '投票没成功，稍后再试');
+          showMiniToast(shadow, `投票没成功：${res.reason || '稍后再试'}`);
         }
       })
       .finally(() => {
@@ -1703,7 +1704,9 @@ function renderTopicShell(
             </div>
             ${
               c.quoteText
-                ? `<div class="nu-quote" data-act="jump-quote" data-qauthor="${escapeHtml(c.quoteAuthor)}" data-qtext="${escapeHtml(c.quoteText.slice(0, 24))}">
+                ? `<div class="nu-quote" data-act="jump-quote" data-qauthor="${escapeHtml(c.quoteAuthor)}" data-qcid="${escapeHtml(
+                    c.quoteCid ?? '',
+                  )}" data-qtext="${escapeHtml(c.quoteText.slice(0, 24))}">
                     ${c.quoteAuthor ? `<strong>${escapeHtml(c.quoteAuthor)}：</strong>` : ''}${escapeHtml(c.quoteText)}
                   </div>`
                 : ''
@@ -2726,17 +2729,22 @@ function renderTopicShell(
         break;
       }
       case 'jump-quote': {
+        const qcid = actEl.dataset['qcid'] ?? '';
         const qtext = actEl.dataset['qtext'] ?? '';
-        if (!qtext) break;
-        const hit = flatComments().find((c) => c.contentHtml.includes(qtext.slice(0, 12)));
+        // 先按 cid 找：只发图没打字的楼层没有文字可匹配，只能靠 cid
+        const hit =
+          (qcid ? flatComments().find((c) => c.cid === qcid) : undefined) ??
+          (qtext ? flatComments().find((c) => c.contentHtml.includes(qtext.slice(0, 12))) : undefined);
         if (hit) {
           const el = wrap.querySelector<HTMLElement>(`.nu-comment[data-cid="${hit.cid}"]`);
-          el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          el?.classList.add('flash');
-          window.setTimeout(() => el?.classList.remove('flash'), 1500);
-        } else {
-          showMiniToast(shadow, '被引用的楼层不在已缓存页中，可下拉加载上一页');
+          if (el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            el.classList.add('flash');
+            window.setTimeout(() => el.classList.remove('flash'), 1500);
+            break;
+          }
         }
+        showMiniToast(shadow, '被引用的楼层不在已缓存的页里，往下翻或下拉加载一下再点');
         break;
       }
       case 'load-more': {
