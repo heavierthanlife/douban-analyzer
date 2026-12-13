@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
 import { THEMES, isThemeName, readTheme, themeById, themeIsDark, writeTheme } from '../src/app/native-ui/theme.js';
 
-describe('主题：六套配色', () => {
+describe('准原生六套主题：明暗 + 四套大众配色', () => {
   beforeEach(() => {
     const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://www.douban.com/' });
     (globalThis as unknown as { window: unknown }).window = dom.window;
