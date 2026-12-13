@@ -1709,6 +1709,16 @@ function openThemeSheet(
   setNativeOverlayLock('sheet', true, close);
 }
 
+/** 把主题同步给原生壳（标题栏、底栏、状态栏不会自己跟着网页变） */
+function syncChromeTheme(theme: ThemeName): void {
+  const bridge = (window as unknown as { __DA_ANDROID__?: { setChromeTheme?: (t: string) => void } }).__DA_ANDROID__;
+  try {
+    bridge?.setChromeTheme?.(theme);
+  } catch {
+    /* 老版本宿主没有这个方法，忽略 */
+  }
+}
+
 /**
  * 滚动到某层。scrollIntoView 在个别环境（老 WebView / 测试环境）不存在，
  * 这里统一兜底成 scrollTo，别让一个跳转把整段逻辑抛崩。
@@ -3293,6 +3303,7 @@ function renderTopicShell(
           themeName = next;
           writeTheme(themeName);
           void writeSharedTheme(themeName);
+          syncChromeTheme(themeName);
           const nowDark = themeIsDark(themeName);
           // 明暗边界变了才去动原网页 / AI 面板，浅色系之间互相切换不折腾
           if (wasDark !== nowDark) toggleDarkEverywhere(nowDark);
@@ -3862,6 +3873,7 @@ function renderTopicShell(
 
   paint();
   syncPullGestureMode();
+  syncChromeTheme(themeName);
   for (const e of postEntities) loadEntity(e.id);
   // 设置页可能刚换过主题：进楼时对齐一次
   void readSharedTheme().then((shared) => {
@@ -4207,6 +4219,7 @@ function renderGroupShell(
         themeName = next;
         writeTheme(themeName);
         void writeSharedTheme(themeName);
+        syncChromeTheme(themeName);
         if (wasDark !== themeIsDark(themeName)) toggleDarkEverywhere(themeIsDark(themeName));
         paint();
       });
@@ -4231,6 +4244,7 @@ function renderGroupShell(
 
   paint();
   armAutoLoad();
+  syncChromeTheme(themeName);
   void readSharedTheme().then((shared) => {
     if (!shared || shared === themeName) return;
     themeName = shared;
@@ -4373,6 +4387,7 @@ function renderMyGroupsShell(
         themeName = next;
         writeTheme(themeName);
         void writeSharedTheme(themeName);
+        syncChromeTheme(themeName);
         if (wasDark !== themeIsDark(themeName)) toggleDarkEverywhere(themeIsDark(themeName));
         paint();
       });
@@ -4753,8 +4768,10 @@ function renderMyGroupsShell(
     if (!shared || shared === themeName) return;
     themeName = shared;
     writeTheme(shared);
+    syncChromeTheme(themeName);
     paint();
   });
+  syncChromeTheme(themeName);
 
   const metaPromise = loadDirectoryMeta().then((loaded) => {
     meta = loaded;

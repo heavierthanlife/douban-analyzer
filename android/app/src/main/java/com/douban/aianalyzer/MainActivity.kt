@@ -193,10 +193,8 @@ class MainActivity : AppCompatActivity() {
         setupBackHandler()
         maybeAskNotificationPermission()
 
-        // 从共享存储同步初始暗色模式
-        isDarkMode = readStoredDarkMode()
-        bridgeHost.isDarkMode = isDarkMode
-        applyShellTheme(isDarkMode)
+        // 从共享存储同步初始主题（六套；旧版只有 darkMode 也能回落）
+        applyStoredChromeTheme()
 
         engineWebView.loadUrl(DoubanRouter.ENGINE_URL)
         optionsWebView.loadUrl(DoubanRouter.OPTIONS_URL)
@@ -311,13 +309,18 @@ class MainActivity : AppCompatActivity() {
             onDarkModeChanged = { dark ->
                 isDarkMode = dark
                 uiPrefs.edit().putBoolean("dark_mode", dark).apply()
-                applyShellTheme(dark)
                 mainWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
                 detailWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
                 utilityWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
             },
             onContentReady = { layer -> finishContentLoad(layer) },
             onOpenExternal = { url -> openExternal(url) },
+            onThemeChanged = { theme ->
+                // 网页里换了主题：原生壳（标题栏 / 底栏 / 状态栏）跟着换
+                isDarkMode = paletteOf(theme).dark
+                bridgeHost.isDarkMode = isDarkMode
+                applyShellTheme(theme)
+            },
             onOpenInApp = { url ->
                 // 从设置页打开豆列：走 App 内的详情层，不跳出浏览器
                 bottomNav.selectedItemId = R.id.nav_group
@@ -341,13 +344,58 @@ class MainActivity : AppCompatActivity() {
         bridgeHost.engineWebView = engineWebView
     }
 
-    private fun applyShellTheme(dark: Boolean) {
-        val bgSurface = if (dark) Color.parseColor("#181A1C") else Color.parseColor("#FFFFFF")
-        val bgBar = if (dark) Color.parseColor("#212427") else Color.parseColor("#F7F9F7")
-        val fgText = if (dark) Color.parseColor("#E6E8EB") else Color.parseColor("#1F2328")
-        val fgMuted = if (dark) Color.parseColor("#9AA4AF") else Color.parseColor("#6B7770")
-        val line = if (dark) Color.parseColor("#2F343A") else Color.parseColor("#DFE8DF")
-        val accent = if (dark) Color.parseColor("#4ADE80") else Color.parseColor("#008F17")
+    /** 六套主题对应的原生壳配色（和网页里 --nu-* 那套一一对应） */
+    private data class ShellPalette(
+        val surface: String,
+        val bar: String,
+        val text: String,
+        val muted: String,
+        val line: String,
+        val accent: String,
+        val dark: Boolean
+    )
+
+    private fun paletteOf(theme: String): ShellPalette = when (theme) {
+        "dark" -> ShellPalette("#101317", "#1B1F24", "#E6E8EB", "#9AA4AF", "#2C3138", "#4ADE80", true)
+        "night" -> ShellPalette("#0F1724", "#182231", "#E4EBF5", "#93A5BB", "#29374A", "#7CC0F5", true)
+        "mint" -> ShellPalette("#EAF5EC", "#FFFFFF", "#1C2B21", "#5F7266", "#D6E8DA", "#1F7A34", false)
+        "sepia" -> ShellPalette("#F4ECDD", "#FFFCF4", "#3A3125", "#7C6F5C", "#E2D5BF", "#1F6B36", false)
+        "ocean" -> ShellPalette("#E9F2F9", "#FFFFFF", "#1A2A35", "#5C7284", "#D3E2EE", "#166189", false)
+        else -> ShellPalette("#F2F3F5", "#FFFFFF", "#1F2328", "#6B7770", "#E3E6EA", "#008F17", false)
+    }
+
+    /** 读网页存在共享存储里的主题名；没存过就按旧的 darkMode 回落 */
+    private fun readStoredTheme(): String {
+        val raw = try {
+            bridgeHost.storageGet("[\"da_theme_v1\"]")
+        } catch (_: Exception) {
+            ""
+        }
+        val name = try {
+            org.json.JSONObject(raw).optString("da_theme_v1", "")
+        } catch (_: Exception) {
+            ""
+        }
+        if (name.isNotBlank()) return name
+        return if (readStoredDarkMode()) "dark" else "light"
+    }
+
+    private fun applyStoredChromeTheme() {
+        val theme = readStoredTheme()
+        isDarkMode = paletteOf(theme).dark
+        bridgeHost.isDarkMode = isDarkMode
+        applyShellTheme(theme)
+    }
+
+    private fun applyShellTheme(theme: String) {
+        val p = paletteOf(theme)
+        val bgSurface = Color.parseColor(p.surface)
+        val bgBar = Color.parseColor(p.bar)
+        val fgText = Color.parseColor(p.text)
+        val fgMuted = Color.parseColor(p.muted)
+        val line = Color.parseColor(p.line)
+        val accent = Color.parseColor(p.accent)
+        val dark = p.dark
 
         rootLayout.setBackgroundColor(bgSurface)
         swipeDetail.setBackgroundColor(bgSurface)
@@ -361,12 +409,19 @@ class MainActivity : AppCompatActivity() {
         btnRefresh.imageTintList = ColorStateList.valueOf(fgMuted)
         btnSearch.setTextColor(accent)
         btnUaMode.setTextColor(accent)
-        bottomNav.itemIconTintList = ColorStateList.valueOf(accent)
-        bottomNav.itemTextColor = ColorStateList.valueOf(fgText)
+        // 「搜索」那个胶囊的底色跟着主题走（原来是写死的浅橙）
+        btnSearch.backgroundTintList = ColorStateList.valueOf(Color.argb(0x1c, Color.red(accent), Color.green(accent), Color.blue(accent)))
+
+        // 底栏：选中用强调色，未选中用次要文字色
+        val navStates = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        val navColors = ColorStateList(navStates, intArrayOf(accent, fgMuted))
+        bottomNav.itemIconTintList = navColors
+        bottomNav.itemTextColor = navColors
 
         window.statusBarColor = bgBar
         window.navigationBarColor = bgBar
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !dark
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = !dark
     }
 
     @SuppressLint("SetJavaScriptEnabled")
