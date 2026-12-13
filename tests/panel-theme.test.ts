@@ -108,14 +108,15 @@ describe('设置页跟随爬楼主题（不再自带明暗开关）', () => {
     expect(optionsTs).not.toContain('dark-toggle');
   });
 
-  it('五套彩色主题 + 明亮默认都在（暗夜/深蓝共用 dark 色系）', () => {
+  it('五套彩色主题 + 明亮默认都在，且各自独立成块', () => {
     for (const theme of ['dark', 'night', 'mint', 'sepia', 'ocean']) {
       expect(optionsHtml).toContain(`body[data-theme="${theme}"]`);
     }
     expect(optionsHtml).toContain('color-scheme: light;');
-    // 深色系专用的零散覆盖走 theme-dark（不再写死 body.dark）
+    // 不再靠 body.dark / body.theme-dark 的「明暗两态」兜底：
+    // 那样深蓝会拿到暗夜的灰，浅绿/米色/海盐的背景也会是同一张浅绿渐变
     expect(optionsHtml).not.toContain('body.dark');
-    expect(optionsHtml).toContain('body.theme-dark');
+    expect(optionsHtml).not.toContain('body.theme-dark');
   });
 
   it('设置页读的是爬楼那同一个键，旧 darkMode 只作兼容回落', () => {
