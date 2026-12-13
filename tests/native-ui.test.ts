@@ -1580,16 +1580,14 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(shadow.textContent).toContain('第 201 层内容');
   });
 
-  it('自动刷新开关：默认关，点一下变开并记住；开着才可能自动刷', async () => {
+  it('楼内已移除自动刷新开关，只保留手动「↻ 刷新最新」按钮', async () => {
     const page = talksPage(0, 1, 1, ['c1'], replyForm(true));
     globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
-    const { dom, shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
+    const { shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
 
-    const chip = shadow.querySelector<HTMLElement>('[data-act="toggle-auto"]')!;
-    expect(chip.textContent).toContain('自动刷新关');
-    chip.click();
-    expect(shadow.querySelector<HTMLElement>('[data-act="toggle-auto"]')!.textContent).toContain('自动刷新开');
-    expect(dom.window.localStorage.getItem('da_auto_refresh_v1')).toBe('1');
+    expect(shadow.querySelector('[data-act="toggle-auto"]')).toBeNull();
+    expect(shadow.textContent).not.toContain('自动刷新');
+    expect(shadow.querySelector<HTMLElement>('[data-act="refresh-latest"]')?.textContent).toContain('刷新最新');
   });
 
   it('只跳到最后一页时，页脚不能说「已缓存全部」——要按真实页数说话', async () => {

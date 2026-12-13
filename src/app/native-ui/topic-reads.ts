@@ -6,9 +6,9 @@
  */
 
 export interface TopicReadRecord {
-  /** 上次打开时的回复数（列表里那个「N 回复」） */
+  /** 上次看到的最大楼层号（或列表上的回复数；不一致时取较大值，偏向已读） */
   seenReplies: number;
-  /** 上次打开时间 */
+  /** 上次打开/离开时间 */
   at: number;
 }
 
@@ -63,7 +63,7 @@ function persist(state: TopicReadState): void {
   }
 }
 
-/** 打开某楼时记一笔（回复数取列表上那个数字） */
+/** 打开或离开某楼时记一笔（取历史记录与当前楼层号/回复数的较大值，只进不退） */
 export function markTopicRead(
   topicId: string,
   replies: number,
@@ -72,9 +72,11 @@ export function markTopicRead(
 ): TopicReadState {
   if (!topicId) return state ?? loadTopicReads();
   const base = state ?? loadTopicReads();
+  const normalized = Math.max(0, Math.round(replies) || 0);
+  const prev = base[topicId]?.seenReplies ?? 0;
   const next: TopicReadState = {
     ...base,
-    [topicId]: { seenReplies: Math.max(0, Math.round(replies) || 0), at },
+    [topicId]: { seenReplies: Math.max(prev, normalized), at },
   };
   const ids = Object.keys(next);
   if (ids.length > MAX_ENTRIES) {
