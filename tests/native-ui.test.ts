@@ -1179,6 +1179,48 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(sent.type).toBe('image/png');
   });
 
+  it('底部「刷新最新」只重抓最后一页，把新增楼层接在末尾（带时间提示）', async () => {
+    const page = talksPage(0, 1, 1, ['c1'], replyForm(true));
+    const pageWithNew = talksPage(0, 1, 1, ['c1', 'c2', 'c3'], replyForm(true));
+    const fetched: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      fetched.push(url);
+      const hasNew = fetched.length > 1;
+      return new Response(hasNew ? pageWithNew : page, { status: 200 });
+    }) as typeof fetch;
+
+    const { shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
+    expect(shadow.querySelectorAll('.nu-comment')).toHaveLength(1);
+    // 进楼时刚拉过最后一页，所以一开始就显示「刚刚刷新」
+    expect(shadow.textContent).toContain('刚刚刷新');
+
+    const btn = shadow.querySelector<HTMLElement>('[data-act="refresh-latest"]')!;
+    expect(btn.textContent).toContain('刷新最新');
+    btn.click();
+    await new Promise((r) => setTimeout(r, 80));
+
+    // 旧楼层还在，新楼层接在后面
+    expect(shadow.querySelectorAll('.nu-comment')).toHaveLength(3);
+    expect(shadow.textContent).toContain('刚刚刷新');
+    // 只请求了最后一页（这楼只有一页 → 就是不带 start 的那次）
+    const topicFetches = fetched.filter((u) => u.includes('/group/topic/9/'));
+    expect(topicFetches).toHaveLength(1);
+    expect(topicFetches[0]).not.toContain('start=');
+  });
+
+  it('自动刷新开关：默认关，点一下变开并记住；开着才可能自动刷', async () => {
+    const page = talksPage(0, 1, 1, ['c1'], replyForm(true));
+    globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
+    const { dom, shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
+
+    const chip = shadow.querySelector<HTMLElement>('[data-act="toggle-auto"]')!;
+    expect(chip.textContent).toContain('自动刷新关');
+    chip.click();
+    expect(shadow.querySelector<HTMLElement>('[data-act="toggle-auto"]')!.textContent).toContain('自动刷新开');
+    expect(dom.window.localStorage.getItem('da_auto_refresh_v1')).toBe('1');
+  });
+
   it('只跳到最后一页时，页脚不能说「已缓存全部」——要按真实页数说话', async () => {
     // 9 页的话题，直接开在第 9 页（start=800）：后面没有下一页了，但前面 8 页没缓存
     const last = talksPage(800, 9, 9, ['z1'], replyForm(true));

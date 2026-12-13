@@ -30,6 +30,12 @@ import { recordAction } from './douban-actions.js';
 import { realClick, findCommentVoteControl, readOriginalCommentLiked } from './orig-actions.js';
 import { DOUBAN_IMAGE_ACCEPT, normalizeReplyImage } from './reply-image.js';
 import {
+  formatSince,
+  pollDecision,
+  readAutoRefresh,
+  writeAutoRefresh,
+} from './auto-refresh.js';
+import {
   fetchPoll,
   fetchQuiz,
   quizVerdict,
@@ -912,6 +918,22 @@ const NATIVE_UI_CSS = `
   font: 500 11.5px/1.2 system-ui, sans-serif;
   white-space: nowrap;
 }
+.nu-refresh-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 12px 2px;
+  flex-wrap: wrap;
+}
+.nu-refresh-btn {
+  border: 1px solid var(--nu-border);
+  background: var(--nu-card);
+  color: var(--nu-fg);
+  border-radius: 999px;
+  padding: 7px 14px;
+  font: 600 13px/1.2 system-ui, sans-serif;
+}
+.nu-refresh-btn[disabled] { opacity: 0.6; }
 .nu-page-short {
   margin: 6px 12px;
   padding: 7px 10px;
@@ -1291,6 +1313,9 @@ function setHideOriginalPage(hide: boolean): void {
   const aiHost = document.getElementById('douban-ai-analyzer-host');
   if (aiHost) aiHost.classList.toggle('da-hide-trigger', hide);
 }
+
+/** 全 App 任意两次自动刷新之间的间隔（多处共用，避免连开几座楼一起刷） */
+let lastGlobalAutoPollAt = 0;
 
 function showMiniToast(shadow: ShadowRoot, msg: string): void {
   shadow.querySelector('.nu-toast')?.remove();
@@ -1693,6 +1718,105 @@ function renderTopicShell(
       });
   };
 
+  // ---------- 刷新最新：底部手动按钮 + 可选的自动刷新 ----------
+  let autoRefresh = readAutoRefresh();
+  let lastPollAt = Date.now();
+  let emptyStreak = 0;
+  let errorStreak = 0;
+  let refreshingLatest = false;
+
+  /** 把「2026-12-11 22:00」这种时间戳转成毫秒，转不出来当 0 */
+  const parseStamp = (s: string): number => {
+    const m = /(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{2}):(\d{2}))?/.exec(s ?? '');
+    if (!m) return 0;
+    const t = new Date(
+      Number(m[1]),
+      Number(m[2]) - 1,
+      Number(m[3]),
+      Number(m[4] ?? '0'),
+      Number(m[5] ?? '0'),
+    ).getTime();
+    return Number.isFinite(t) ? t : 0;
+  };
+
+  const atBottomNow = (): boolean => {
+    const sh = document.documentElement?.scrollHeight ?? 0;
+    return (window.scrollY || 0) + (window.innerHeight || 0) >= sh - 240;
+  };
+
+  /**
+   * 只重抓**最后一页**并把新增楼层接在末尾。
+   * 手动点一次就刷一次；自动刷新由 pollDecision 控制节奏（前台 + 到底 + 楼还活 + 12h 内有新回复）。
+   */
+  const refreshLatest = async (source: 'manual' | 'auto'): Promise<void> => {
+    if (refreshingLatest) return;
+    refreshingLatest = true;
+    const anchor = captureAnchor();
+    paint();
+    const lastStart = Math.max(0, (totalPages - 1) * pageSize);
+    let added = 0;
+    try {
+      const fresh = await fetchPage(lastStart);
+      const before = pages.get(lastStart) ?? [];
+      const seen = new Set(before.map((c) => c.cid));
+      const merged = [...before, ...fresh.filter((c) => !seen.has(c.cid))];
+      added = merged.length - before.length;
+      pages.set(lastStart, merged);
+      writeCachedTopicPage({
+        topicId: post.topicId,
+        url: post.url,
+        title: post.title,
+        pageSize,
+        totalPages,
+        start: lastStart,
+        comments: merged,
+      });
+      errorStreak = 0;
+      if (added > 0) emptyStreak = 0;
+      else if (source === 'auto') emptyStreak += 1;
+      if (source === 'manual') {
+        showMiniToast(shadow, added > 0 ? `新增 ${added} 层` : '没有新回复');
+      }
+    } catch (err) {
+      errorStreak += 1;
+      if (source === 'manual') {
+        showMiniToast(shadow, `刷新失败：${err instanceof Error ? err.message : String(err)}`);
+      } else if (errorStreak >= 2) {
+        showMiniToast(shadow, '自动刷新已暂停（网络或风控），可手动刷新');
+      }
+    } finally {
+      refreshingLatest = false;
+      lastPollAt = Date.now();
+      if (source === 'auto') lastGlobalAutoPollAt = lastPollAt;
+      paint();
+      restoreAnchor(anchor);
+    }
+  };
+
+  /** 每 15 秒看一次「该不该自动刷」，具体间隔由 pollDecision 算 */
+  const autoTimer = window.setInterval(() => {
+    if (!wrap.isConnected) {
+      window.clearInterval(autoTimer);
+      return;
+    }
+    if (!autoRefresh || refreshingLatest) return;
+    const list = flatComments();
+    const lastReplyAt = parseStamp(list[list.length - 1]?.createdAt ?? '');
+    const decision = pollDecision({
+      enabled: autoRefresh,
+      visible: document.visibilityState !== 'hidden',
+      atBottom: atBottomNow(),
+      canReply: post.canReply,
+      lastReplyAt,
+      now: Date.now(),
+      lastPollAt,
+      globalLastPollAt: lastGlobalAutoPollAt,
+      emptyStreak,
+      errorStreak,
+    });
+    if (decision === 0) void refreshLatest('auto');
+  }, 15_000);
+
   const paint = (): void => {
     const flat = flatComments();
     let view = [...flat];
@@ -1869,6 +1993,16 @@ function renderTopicShell(
                 })
                 .join('')
         }
+      </div>
+
+      <div class="nu-refresh-row">
+        <button class="nu-act-btn nu-refresh-btn" data-act="refresh-latest" ${refreshingLatest ? 'disabled' : ''}>${
+          refreshingLatest ? '刷新中…' : '↻ 刷新最新'
+        }</button>
+        <span class="nu-sub" data-role="refreshed-at">${escapeHtml(formatSince(lastPollAt, Date.now()))}</span>
+        <button class="nu-chip ${autoRefresh ? 'on' : ''}" data-act="toggle-auto" title="只在「页面在前台 + 滚到最底 + 楼还能回复 + 12 小时内有新回复」时自动刷">
+          自动刷新${autoRefresh ? '开' : '关'}
+        </button>
       </div>
 
       ${
@@ -2571,6 +2705,18 @@ function renderTopicShell(
         if (foldedCollapsed.has(cid)) foldedCollapsed.delete(cid);
         else foldedCollapsed.add(cid);
         paint();
+        break;
+      }
+      case 'refresh-latest':
+        void refreshLatest('manual');
+        break;
+      case 'toggle-auto': {
+        autoRefresh = !autoRefresh;
+        writeAutoRefresh(autoRefresh);
+        emptyStreak = 0;
+        errorStreak = 0;
+        paint();
+        showMiniToast(shadow, autoRefresh ? '已开自动刷新（滚到最底才生效）' : '已关自动刷新');
         break;
       }
       case 'entity-retry': {
