@@ -5,6 +5,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
 import { installNativeViews } from '../src/app/native-ui/native-views.js';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { isAccountSettingUrl, parseAccountFromDoc } from '../src/app/native-ui/account-parser.js';
 
 const origWindow = globalThis.window;
@@ -127,5 +129,15 @@ describe('账号设置套壳', () => {
     )!;
     avatarBtn.click();
     expect(leftNative).toEqual([true]);
+  });
+});
+
+describe('账号页的「原网页残留」不能被露出来', () => {
+  it('没有 #wrapper 的页面也有兜底隐藏规则（body 直接子节点）', () => {
+    // accounts.douban.com 没有 #wrapper，只靠 #wrapper 的规则藏不住，
+    // 以前套壳下面会露出整页未套壳的原网页。
+    const src = readFileSync(join(process.cwd(), 'src/app/native-ui/native-views.ts'), 'utf8');
+    expect(src).toContain('body > *:not(#da-native-root)');
+    expect(src).toContain('body > *:not(#da-native-root):not(#douban-ai-analyzer-host)');
   });
 });
