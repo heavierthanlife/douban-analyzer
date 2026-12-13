@@ -58,6 +58,8 @@ export interface ParsedTopicComment {
   isLiked: boolean;
   quoteAuthor: string;
   quoteText: string;
+  /** 被引用楼层的 cid（豆瓣写在 data-ref-cid 上）——按它跳才认得「只发图没打字」的楼层 */
+  quoteCid?: string;
   /** 豆瓣把这条折叠了（内容可能还在，只是默认收起） */
   isFolded?: boolean;
 }
@@ -210,9 +212,17 @@ export function parseCommentsFromDoc(
     const quoteBox = li.querySelector('.reply-quote');
     let quoteAuthor = '';
     let quoteText = '';
+    let quoteCid = '';
     if (quoteBox) {
       quoteAuthor = cleanText(quoteBox.querySelector('.pubdate a, .all + span a')?.textContent);
       quoteText = cleanText(quoteBox.querySelector('.all, .short')?.textContent || quoteBox.textContent);
+      // 引用块上有 data-ref-cid（实测：<div class="reply-quote-content" data-ref-cid="6873415866">）
+      quoteCid = (quoteBox.querySelector('[data-ref-cid]')?.getAttribute('data-ref-cid') ?? '').trim();
+      if (!quoteAuthor) {
+        const authorId = quoteBox.querySelector('[data-author-id]')?.getAttribute('data-author-id') ?? '';
+        const authorLink = authorId ? quoteBox.querySelector<HTMLAnchorElement>(`a[href*="/people/${authorId}"]`) : null;
+        quoteAuthor = cleanText(authorLink?.textContent);
+      }
     }
 
     const contentEl = li.querySelector('.reply-content, p.reply-content');
@@ -293,6 +303,7 @@ export function parseCommentsFromDoc(
       isLiked,
       quoteAuthor,
       quoteText,
+      ...(quoteCid ? { quoteCid } : {}),
       ...(folded ? { isFolded: true } : {}),
     });
   });

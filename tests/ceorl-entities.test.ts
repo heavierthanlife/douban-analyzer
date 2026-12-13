@@ -69,9 +69,13 @@ describe('ceorl 接口：填空答题与投票', () => {
   });
 
   it('提交答案走 /ceorl/poll/question/<id>/answer，且 answer 要 encodeURIComponent', async () => {
-    const calls: Array<{ url: string; body: string }> = [];
+    const calls: Array<{ url: string; body: string; contentType: string }> = [];
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      calls.push({ url: String(input), body: String(init?.body ?? '') });
+      calls.push({
+        url: String(input),
+        body: String(init?.body ?? ''),
+        contentType: String((init?.headers as Record<string, string>)?.['Content-Type'] ?? ''),
+      });
       if ((init?.method ?? 'GET') === 'POST') {
         return new Response(JSON.stringify({ ...quizJson, posted_answer: '那英', correct_answer: '那英' }), { status: 200 });
       }
@@ -85,8 +89,11 @@ describe('ceorl 接口：填空答题与投票', () => {
 
     const after = await submitQuiz('11561595', '那 英', 'ck12');
     expect(calls[1]?.url).toContain('/ceorl/poll/question/11561595/answer');
-    expect(JSON.parse(calls[1]!.body).answer).toBe(encodeURIComponent('那 英'));
-    expect(after?.postedAnswer).toBe('那英');
+    // 提交必须是表单编码（JSON 会触发跨域 preflight，实测直接被挡）
+    expect(calls[1]?.contentType).toContain('application/x-www-form-urlencoded');
+    expect(new URLSearchParams(calls[1]!.body).get('answer')).toBe(encodeURIComponent('那 英'));
+    expect(after.ok).toBe(true);
+    expect(after.state?.postedAnswer).toBe('那英');
   });
 
   it('投票：选项与票数解析得出来，投票传逗号分隔的 option_ids', async () => {
@@ -114,10 +121,11 @@ describe('ceorl 接口：填空答题与投票', () => {
 
     const after = await submitPoll('11570643', ['1', '2'], 'ck12');
     expect(calls[0]?.url).toContain('/ceorl/poll/11570643/vote');
-    const body = JSON.parse(calls[0]!.body);
-    expect(body.option_ids).toBe('1,2');
-    expect(body.ck).toBe('ck12');
-    expect(after?.options[0]?.isVoted).toBe(true);
+    const form = new URLSearchParams(calls[0]!.body);
+    expect(form.get('option_ids')).toBe('1,2');
+    expect(form.get('ck')).toBe('ck12');
+    expect(after.ok).toBe(true);
+    expect(after.state?.options[0]?.isVoted).toBe(true);
   });
 
   it('接口 500 时老实返回 null，不假装成功', async () => {

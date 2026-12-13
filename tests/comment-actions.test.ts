@@ -138,6 +138,28 @@ describe('折叠评论的识别', () => {
   });
 });
 
+describe('引用的解析', () => {
+  it('引用块上的 data-ref-cid 会被记成 quoteCid（只发图的楼层只能靠它定位）', () => {
+    const dom = new JSDOM(`<!doctype html><html><body><div id="content"><ul id="comments">
+      <li class="comment-item" data-cid="img1"><div class="reply-doc">
+        <h4><a href="/people/u1/">发图的</a></h4>
+        <p class="reply-content"><img src="https://img.example/only.png" /></p>
+      </div></li>
+      <li class="comment-item" data-cid="q1"><div class="reply-doc">
+        <h4><a href="/people/u2/">引用的</a></h4>
+        <div class="reply-quote"><div class="reply-quote-content" data-ref-cid="img1" data-author-id="u1">
+          <span class="all">[图片]</span></div></div>
+        <p class="reply-content">楼上那张图</p>
+      </div></li>
+    </ul></div></body></html>`);
+    const list = parseCommentsFromDoc(dom.window.document, 0, 'op', 'op', 'https://www.douban.com/group/topic/9/');
+    expect(list[1]?.quoteCid).toBe('img1');
+    // 只发图的楼层自己没有文字，正文里只有图片
+    expect(list[0]?.quoteText ?? '').toBe('');
+    expect(list[0]?.images.length).toBe(1);
+  });
+});
+
 describe('认出「我」：不能把楼主当成自己', () => {
   it('优先取顶栏账号入口，而不是正文里的作者链接', async () => {
     const dom = new JSDOM(`<!doctype html><html><body>
