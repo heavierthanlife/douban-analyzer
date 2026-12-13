@@ -59,6 +59,23 @@ import {
 } from './ceorl.js';
 import { parseGroupFromDoc, parseGroupThreadsFromDoc, type ParsedGroupPage, type ParsedGroupThread } from './group-parser.js';
 import {
+  addCustomGroup,
+  dragIndexFrom,
+  isCustomGroup,
+  moveCustomGroup,
+  parseGroupIdInput,
+  removeCustomGroup,
+} from './my-groups.js';
+import {
+  clearTopicHistory,
+  formatAgo,
+  historyUrl,
+  recordTopicVisit,
+  recentTopics,
+  updateHistoryFloor,
+} from './topic-history.js';
+import { appShareUrl, copyText, shareText, shareViaSystem, webShareUrl } from './share-link.js';
+import {
   parseCommentsFromDoc,
   parseTopicFromDoc,
   readTopicPagination,
@@ -1043,6 +1060,56 @@ const NATIVE_UI_CSS = `
   font: 500 11.5px/1.2 system-ui, sans-serif;
   white-space: nowrap;
 }
+.nu-joined-badge,
+.nu-custom-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-style: normal;
+  font-weight: 650;
+  vertical-align: 1px;
+}
+.nu-joined-badge {
+  color: #1f7a34;
+  background: rgba(46, 150, 61, 0.12);
+  border: 1px solid rgba(46, 150, 61, 0.35);
+}
+.nu-custom-badge {
+  color: #8a5a00;
+  background: #fff4d6;
+  border: 1px solid #e6b422;
+}
+.nu-wrap.dark .nu-custom-badge { color: #ffd66b; background: #3a2a00; border-color: #7a5a00; }
+.nu-dir-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.nu-drag {
+  cursor: grab;
+  color: var(--nu-muted);
+  font-size: 15px;
+  letter-spacing: -2px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  touch-action: none;
+  user-select: none;
+}
+.nu-drag:active { background: var(--nu-accent-soft); cursor: grabbing; }
+.nu-dir-del {
+  border: 1px solid var(--nu-border);
+  background: var(--nu-card);
+  color: var(--nu-muted);
+  border-radius: 8px;
+  width: 26px;
+  height: 26px;
+  line-height: 1;
+  cursor: pointer;
+}
+.nu-dir-del:active { background: var(--nu-accent-soft); }
 .nu-refresh-row {
   display: flex;
   align-items: center;
@@ -2163,6 +2230,7 @@ function renderTopicShell(
             ? `<button class="nu-chip nu-page-chip" data-act="page-pick">第 ${visiblePageNo()}/${totalPages} 页</button>`
             : ''
         }
+        <button class="nu-chip" data-act="share" title="复制官方格式的分享链接">↗ 分享</button>
         <button class="nu-chip" data-act="font-size" title="正文字号：小 / 中 / 大">Aa ${FONT_LABELS[fontScale]}</button>
         <button class="nu-chip" data-act="dark">${darkIcon}</button>
       </div>
@@ -2941,6 +3009,41 @@ function renderTopicShell(
         paint();
         break;
       }
+      case 'share': {
+        const appUrl = appShareUrl(post.topicId);
+        const webUrl = webShareUrl(post.topicId);
+        const body = openSheet(
+          '分享这一楼',
+          `<div class="nu-doulist">
+             <button class="nu-doulist-row" data-share="app">📎 复制 App 链接（官方格式，App 里能开）</button>
+             <button class="nu-doulist-row" data-share="web">🔗 复制网页链接</button>
+             <button class="nu-doulist-row" data-share="text">📝 复制标题 + 链接</button>
+             <button class="nu-doulist-row" data-share="system">📤 系统分享（微信 / QQ）</button>
+           </div>
+           <p class="nu-sheet-hint">${escapeHtml(appUrl)}</p>`,
+        );
+        body.addEventListener('click', (sheetEv) => {
+          const btn = (sheetEv.target as HTMLElement).closest<HTMLElement>('[data-share]');
+          if (!btn) return;
+          const kind = btn.dataset['share'];
+          const textAll = shareText(post.title, appUrl, post.groupName);
+          const done = (label: string): void => {
+            closeSheets();
+            showMiniToast(shadow, label);
+          };
+          if (kind === 'app') {
+            void copyText(appUrl).then((ok) => done(ok ? '已复制 App 链接' : '复制失败，可长按上面的链接'));
+          } else if (kind === 'web') {
+            void copyText(webUrl).then((ok) => done(ok ? '已复制网页链接' : '复制失败'));
+          } else if (kind === 'text') {
+            void copyText(textAll).then((ok) => done(ok ? '已复制标题 + 链接' : '复制失败'));
+          } else if (kind === 'system') {
+            if (shareViaSystem(post.title, textAll)) done('已打开系统分享');
+            else void copyText(textAll).then(() => done('没有系统分享，已复制到剪贴板'));
+          }
+        });
+        break;
+      }
       case 'font-size':
         fontScale = nextFontScale(fontScale);
         writeFontScale(fontScale);
@@ -3448,6 +3551,7 @@ function renderTopicShell(
     if (floor > 0 && floor !== lastSavedFloor) {
       lastSavedFloor = floor;
       writeCachedReadFloor(post.topicId, floor);
+      updateHistoryFloor(post.topicId, floor);
     }
   };
 
@@ -3595,6 +3699,16 @@ function renderTopicShell(
       likeBtn.textContent = `👍 ${post.likeCount || '赞'}`;
     }
   });
+
+  // 历史条目会带 ?da_floor=N：这一层优先于缓存里的阅读位置
+  const urlFloor = (() => {
+    try {
+      return Number(new URL(post.url).searchParams.get('da_floor') ?? '') || 0;
+    } catch {
+      return 0;
+    }
+  })();
+  if (urlFloor > 0) restoreFloor = urlFloor;
 
   // ---------- 恢复上次阅读位置（必要时先把那一页补下来） ----------
   if (restoreFloor > 0) {
@@ -3871,7 +3985,13 @@ function renderMyGroupsShell(
   let loadingMine = !isOnJoins || Boolean(document.querySelector('.paginator .next a[href]'));
 
   const paint = (): void => {
-    const sorted = loadingMine && groups.length === 0 ? [] : sortDirectoryGroups(groups, meta);
+    // 已加入的组由 /joins 同步而来，自定义组来自本地列表；两者合并后再排序
+    const joinedIds = new Set(groups.map((g) => g.groupId));
+    const merged = [...groups];
+    for (const g of meta.customGroups ?? []) {
+      if (!merged.some((x) => x.groupId === g.groupId)) merged.push(g);
+    }
+    const sorted = loadingMine && groups.length === 0 ? [] : sortDirectoryGroups(merged, meta);
     const q = query.trim().toLowerCase();
     const visible = q ? sorted.filter((g) => g.name.toLowerCase().includes(q)) : sorted;
     const darkIcon = wrap.classList.contains('dark') ? '☀️' : '🌙';
@@ -3881,6 +4001,8 @@ function renderMyGroupsShell(
       <div class="nu-dir-bar">
         <input class="nu-dir-search" data-role="dir-search" placeholder="${escapeHtml(placeholder)}" value="${escapeHtml(query)}" />
         ${loadingMine && groups.length > 0 ? '<span class="nu-chip" style="opacity:.75;cursor:default">同步中…</span>' : ''}
+        <button class="nu-chip" data-mact="add">＋ 添加</button>
+        <button class="nu-chip" data-mact="history">🕘 最近</button>
         <button class="nu-chip" data-mact="cache">🗄️ 缓存</button>
         <button class="nu-chip" data-mact="dark">${darkIcon}</button>
         <button class="nu-chip" data-mact="orig">原网页</button>
@@ -3893,12 +4015,15 @@ function renderMyGroupsShell(
               }</div>`
             : visible
                 .map((g) => {
+                  const custom = isCustomGroup(meta, g.groupId);
+                  const joined = joinedIds.has(g.groupId);
                   const subParts = [
+                    joined ? '已加入' : '',
                     g.visitCount > 0 ? `常逛 ${g.visitCount} 次` : '',
                     g.membersText ? `${g.membersText} 成员` : '',
                   ].filter(Boolean);
                   return `
-            <div class="nu-dir-card">
+            <div class="nu-dir-card" data-gid="${escapeHtml(g.groupId)}">
               <a class="nu-dir-main" href="${escapeHtml(g.url)}">
                 ${
                   g.icon
@@ -3906,13 +4031,23 @@ function renderMyGroupsShell(
                     : `<div class="nu-dir-icon">💬</div>`
                 }
                 <div class="nu-dir-info">
-                  <div class="nu-dir-name">${escapeHtml(g.name)}</div>
+                  <div class="nu-dir-name">${escapeHtml(g.name)}${
+                    joined ? '<i class="nu-joined-badge">已加入</i>' : ''
+                  }${custom ? '<i class="nu-custom-badge">自定义</i>' : ''}</div>
                   <div class="nu-dir-sub">${escapeHtml(subParts.join(' · ') || '点击进入小组')}</div>
                 </div>
               </a>
-              <button class="nu-dir-pin ${g.pinned ? 'on' : ''}" data-mact="pin" data-gid="${escapeHtml(g.groupId)}" title="${g.pinned ? '取消置顶' : '置顶该小组'}">
-                ${g.pinned ? '📌 已置顶' : '置顶'}
-              </button>
+              <div class="nu-dir-actions">
+                ${custom ? `<span class="nu-drag" data-drag="${escapeHtml(g.groupId)}" title="按住拖动排序">⋮⋮</span>` : ''}
+                <button class="nu-dir-pin ${g.pinned ? 'on' : ''}" data-mact="pin" data-gid="${escapeHtml(g.groupId)}" title="${g.pinned ? '取消置顶' : '置顶该小组'}">
+                  ${g.pinned ? '📌 已置顶' : '置顶'}
+                </button>
+                ${
+                  custom
+                    ? `<button class="nu-dir-del" data-mact="remove" data-gid="${escapeHtml(g.groupId)}" title="从列表移除（不影响豆瓣上的加入状态）">✕</button>`
+                    : ''
+                }
+              </div>
             </div>`;
                 })
                 .join('')
@@ -3950,10 +4085,205 @@ function renderMyGroupsShell(
       meta = toggleDirectoryPin(meta, gid, groups);
       void saveDirectoryMeta(meta);
       paint();
+    } else if (act === 'remove') {
+      const gid = actEl.dataset['gid'] ?? '';
+      if (!gid) return;
+      if (!isCustomGroup(meta, gid)) {
+        showMiniToast(shadow, '这是你加入的小组，要移除请先去豆瓣退出');
+        return;
+      }
+      meta = removeCustomGroup(meta, gid);
+      void saveDirectoryMeta(meta);
+      paint();
+      showMiniToast(shadow, '已从列表移除（豆瓣上的加入状态没变）');
+    } else if (act === 'add') {
+      openAddDialog();
+    } else if (act === 'history') {
+      openHistorySheet();
     } else if (act === 'cache') {
       openCacheSheet();
     }
   });
+
+  // ---- 自定义组拖动排序（用 pointer 事件，手机和桌面都能用） ----
+  let dragGid = '';
+
+  const dragIndexAt = (clientY: number): number => {
+    const rows = [...wrap.querySelectorAll<HTMLElement>('[data-drag]')];
+    const rects = rows.map((row) => {
+      const box = row.closest<HTMLElement>('.nu-dir-card')?.getBoundingClientRect();
+      return { top: box?.top ?? 0, height: box?.height ?? 0 };
+    });
+    return dragIndexFrom(rects, clientY);
+  };
+
+  const repaintKeepScroll = (): void => {
+    const y = window.scrollY || 0;
+    paint();
+    try {
+      window.scrollTo?.(0, y);
+    } catch {
+      /* 测试环境没有 scrollTo */
+    }
+  };
+
+  wrap.addEventListener('pointerdown', (ev) => {
+    const handle = (ev.target as HTMLElement).closest<HTMLElement>('[data-drag]');
+    if (!handle) return;
+    const gid = handle.dataset['drag'] ?? '';
+    if (!gid) return;
+    dragGid = gid;
+    ev.preventDefault?.();
+    handle.setPointerCapture?.(ev.pointerId);
+  });
+
+  wrap.addEventListener('pointermove', (ev) => {
+    if (!dragGid) return;
+    const order = (meta.customOrder ?? []).filter((id) => isCustomGroup(meta, id));
+    const from = order.indexOf(dragGid);
+    const to = dragIndexAt(ev.clientY);
+    if (from < 0 || to < 0 || from === to) return;
+    meta = moveCustomGroup(meta, dragGid, to);
+    repaintKeepScroll();
+  });
+
+  const endDrag = (): void => {
+    if (!dragGid) return;
+    dragGid = '';
+    void saveDirectoryMeta(meta);
+    repaintKeepScroll();
+  };
+  wrap.addEventListener('pointerup', endDrag);
+  wrap.addEventListener('pointercancel', endDrag);
+
+  /** 添加小组：粘链接或组号，抓一次组页拿名字/图标，落进 meta.customGroups */
+  const openAddDialog = (): void => {
+    shadow.querySelector('.nu-sheet-backdrop')?.remove();
+    const backdrop = document.createElement('div');
+    backdrop.className = 'nu-sheet-backdrop';
+    const close = (): void => {
+      backdrop.remove();
+      setNativeOverlayLock('sheet', false);
+    };
+    backdrop.innerHTML = `
+      <div class="nu-sheet">
+        <div class="nu-sheet-head">
+          <span>＋ 添加小组</span>
+          <button class="nu-act-btn" data-a="close">关闭</button>
+        </div>
+        <div class="nu-sheet-body">
+          <input class="nu-dir-search" data-role="add-input" placeholder="粘贴小组链接或组号，如 728481" />
+          <p class="nu-sheet-hint">你已加入的小组会自动同步过来（带「已加入」标记，不能在 App 里删）；这里加的是固定入口。</p>
+          <div class="nu-sheet-foot">
+            <button class="nu-primary" data-a="confirm">添加</button>
+          </div>
+          <p class="nu-sheet-hint" data-role="add-msg"></p>
+        </div>
+      </div>`;
+    backdrop.addEventListener('click', (ev) => {
+      const el = ev.target as HTMLElement;
+      if (el === backdrop || el.closest('[data-a="close"]')) close();
+      else if (el.closest('[data-a="confirm"]')) void confirm();
+    });
+    shadow.appendChild(backdrop);
+    setNativeOverlayLock('sheet', true, close);
+    backdrop.querySelector<HTMLInputElement>('[data-role="add-input"]')?.focus();
+
+    const confirm = async (): Promise<void> => {
+      const input = backdrop.querySelector<HTMLInputElement>('[data-role="add-input"]');
+      const msg = backdrop.querySelector<HTMLElement>('[data-role="add-msg"]');
+      const gid = parseGroupIdInput(input?.value ?? '');
+      if (!msg) return;
+      if (!gid) {
+        msg.textContent = '看不出是哪个组，粘贴 https://www.douban.com/group/123456/ 这样的链接或纯组号';
+        return;
+      }
+      if (isCustomGroup(meta, gid)) {
+        msg.textContent = '这个组已经在列表里了';
+        return;
+      }
+      msg.textContent = '正在读取小组信息…';
+      try {
+        const url = `https://www.douban.com/group/${gid}/`;
+        const resp = await fetch(url, { credentials: 'include' });
+        const html = await resp.text();
+        const doc = parseHtml(html);
+        const parsed = parseGroupFromDoc(doc, url);
+        const name = parsed?.header.groupName || `小组 ${gid}`;
+        meta = addCustomGroup(meta, {
+          groupId: gid,
+          name,
+          url,
+          icon: parsed?.header.icon || '',
+          membersText: parsed?.header.memberText || '',
+        });
+        await saveDirectoryMeta(meta);
+        paint();
+        close();
+        showMiniToast(shadow, `已添加「${name}」`);
+      } catch {
+        msg.textContent = '读取失败：检查链接，或稍后再试';
+      }
+    };
+  };
+
+  /** 最近看过：一周内进过的帖子，点条目带楼层直接跳回上次读到的地方 */
+  const openHistorySheet = (): void => {
+    shadow.querySelector('.nu-sheet-backdrop')?.remove();
+    const backdrop = document.createElement('div');
+    backdrop.className = 'nu-sheet-backdrop';
+    const close = (): void => {
+      backdrop.remove();
+      setNativeOverlayLock('sheet', false);
+    };
+    const render = (): void => {
+      const list = recentTopics(Date.now(), 60);
+      backdrop.innerHTML = `
+        <div class="nu-sheet">
+          <div class="nu-sheet-head">
+            <span>🕘 最近看过（7 天）</span>
+            <button class="nu-act-btn" data-h="close">关闭</button>
+          </div>
+          <div class="nu-sheet-body">
+            ${
+              list.length === 0
+                ? '<p class="nu-sheet-hint">还没有记录。进过的楼会出现在这里，一周后自动过期。</p>'
+                : list
+                    .map(
+                      (e) => `<a class="nu-doulist-row" href="${escapeHtml(historyUrl(e))}">
+                        <span style="flex:1;min-width:0">
+                          <span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(
+                            e.title || `话题 ${e.topicId}`,
+                          )}</span>
+                          <span class="nu-sub">${escapeHtml(
+                            [e.groupName, formatAgo(e.at, Date.now()), e.lastFloor > 0 ? `读到 #${e.lastFloor}` : '']
+                              .filter(Boolean)
+                              .join(' · '),
+                          )}</span>
+                        </span>
+                      </a>`,
+                    )
+                    .join('')
+            }
+            <div class="nu-sheet-foot">
+              <button class="nu-act-btn danger" data-h="clear">清空记录</button>
+            </div>
+          </div>
+        </div>`;
+    };
+    render();
+    backdrop.addEventListener('click', (ev) => {
+      const el = ev.target as HTMLElement;
+      if (el === backdrop || el.closest('[data-h="close"]')) close();
+      else if (el.closest('[data-h="clear"]')) {
+        clearTopicHistory();
+        render();
+        showMiniToast(shadow, '已清空最近看过');
+      }
+    });
+    shadow.appendChild(backdrop);
+    setNativeOverlayLock('sheet', true, close);
+  };
 
   /** 阅读缓存的总览 / 上限 / 手动清理（只在页面上下文里才读得到 localStorage） */
   const openCacheSheet = (): void => {
@@ -4232,6 +4562,17 @@ export function installNativeViews(): NativeUiController {
     const dirGroups = isDirectory ? parseJoinedGroupsFromDoc(document, href) : null;
     const groupData =
       !topicData && !isDirectory && /\/group\/[^/]+/i.test(href) ? parseGroupFromDoc(document, href) : null;
+
+    if (topicData) {
+      // 记一条「最近看过」：楼层用缓存里上次读到的位置，方便从历史一键回到那层
+      recordTopicVisit({
+        topicId: topicData.post.topicId,
+        title: topicData.post.title,
+        groupName: topicData.post.groupName,
+        groupUrl: topicData.post.groupUrl,
+        lastFloor: readCachedTopic(topicData.post.topicId)?.readFloor ?? 0,
+      });
+    }
 
     if (topicData && topicData.post.groupUrl) {
       const gid = extractGroupIdFromUrl(topicData.post.groupUrl);
