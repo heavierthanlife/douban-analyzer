@@ -851,6 +851,12 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(shadow.textContent).toContain('《歌手》冠军是谁');
     expect(shadow.textContent).toContain('下期你看谁');
 
+    // 重绘一次（换字号会触发整页重绘）之后，答题卡片必须还在：
+    // 以前只在挂载后往空槽里注入，任何重绘都会把它抹掉——「闪一下就没了」
+    shadow.querySelector<HTMLElement>('[data-act="font-size"]')!.click();
+    expect(shadow.querySelector('.nu-entity')).toBeTruthy();
+    expect(shadow.textContent).toContain('《歌手》冠军是谁');
+
     // 填答案 → 提交 → 立刻能看答案与对错
     const input = shadow.querySelector<HTMLTextAreaElement>('[data-entity-input="11561595"]')!;
     input.value = '那英';
