@@ -48,11 +48,11 @@
             android:layout_width="wrap_content"
             android:layout_height="24dp"
             android:layout_marginEnd="4dp"
-            android:background="@color/temp_pill_bg"
+            android:background="@drawable/pill_soft"
             android:gravity="center"
             android:paddingHorizontal="8dp"
             android:text="@string/back_to_group"
-            android:textColor="@color/temp_pill_fg"
+            android:textColor="@color/text_primary"
             android:textSize="11.5sp"
             android:textStyle="bold"
             android:visibility="gone" />
@@ -62,13 +62,13 @@
             android:layout_width="wrap_content"
             android:layout_height="28dp"
             android:layout_marginEnd="2dp"
-            android:background="@color/temp_pill_bg"
+            android:background="@drawable/pill_soft"
             android:contentDescription="搜索小组或帖子"
             android:gravity="center"
-            android:paddingHorizontal="9dp"
-            android:text="🔍 搜索"
-            android:textColor="@color/temp_pill_fg"
-            android:textSize="12sp"
+            android:paddingHorizontal="8dp"
+            android:text="@string/search_entry"
+            android:textColor="@color/text_primary"
+            android:textSize="11.5sp"
             android:textStyle="bold" />
 
         <TextView
@@ -111,7 +111,8 @@
         <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
             android:id="@+id/swipe_refresh"
             android:layout_width="match_parent"
-            android:layout_height="match_parent">
+            android:layout_height="match_parent"
+            android:background="@color/bg_surface">
 
             <WebView
                 android:id="@+id/web_main"

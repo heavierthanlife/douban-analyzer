@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 顶栏小胶囊的通用底（圆角实心）。底色由 MainActivity.applyShellTheme 用
+     backgroundTintList 染成当前主题的强调色，所以这里只给一个中性白。
+     注意：必须是 shape drawable —— @color/xxx 生成的 ColorDrawable 不接受 tint。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#FFFFFF" />
+    <corners android:radius="14dp" />
+</shape>

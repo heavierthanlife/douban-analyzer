@@ -9,4 +9,10 @@
     <string name="mode_desktop">电脑原版</string>
     <string name="back_to_group">回小组</string>
     <string name="back_again_to_exit">再按一次退出</string>
+    <string name="search_entry">🔍 搜组/帖</string>
+    <string name="search_dialog_title">搜小组 / 搜帖子</string>
+    <string name="search_dialog_hint">输入小组名或帖子关键词</string>
+    <string name="search_dialog_group">搜小组</string>
+    <string name="search_dialog_topic">搜帖子</string>
+    <string name="search_need_keyword">请先输入关键词</string>
 </resources>

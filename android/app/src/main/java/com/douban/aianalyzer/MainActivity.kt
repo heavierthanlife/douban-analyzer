@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -74,6 +75,8 @@ class MainActivity : AppCompatActivity() {
     /** 默认开启准原生界面（1B），点顶栏可热切换回原网页兜底 */
     private var isNativeUiMode = true
     private var isDarkMode = false
+    /** 当前原生壳配色对应的主题名（light/dark/mint/sepia/ocean/night），切层时据此重套 */
+    private var currentTheme: String = "light"
     private var lastWebTabId: Int = R.id.nav_group
     private var lastUtilityKind: String = ""
 
@@ -251,6 +254,12 @@ class MainActivity : AppCompatActivity() {
         CookieManager.getInstance().flush()
     }
 
+    override fun onResume() {
+        super.onResume()
+        // 从后台回来 / 系统重绘后，窗口底色可能被主题带回默认浅色：重套一次当前配色
+        applyShellTheme(currentTheme)
+    }
+
     override fun onDestroy() {
         mainWebView.destroy()
         detailWebView.destroy()
@@ -355,13 +364,19 @@ class MainActivity : AppCompatActivity() {
         val dark: Boolean
     )
 
+    /**
+     * 六套主题对应的原生壳配色（和网页里 --nu-* 那套一一对应）。
+     *
+     * 浅色系之间也要能看出区别：bar 比 surface 略亮、但各自带自己的色调，
+     * 否则「明亮 / 浅绿 / 海盐」的顶栏与底栏看起来都一样（之前全是纯白）。
+     */
     private fun paletteOf(theme: String): ShellPalette = when (theme) {
         "dark" -> ShellPalette("#101317", "#1B1F24", "#E6E8EB", "#9AA4AF", "#2C3138", "#4ADE80", true)
         "night" -> ShellPalette("#0F1724", "#182231", "#E4EBF5", "#93A5BB", "#29374A", "#7CC0F5", true)
-        "mint" -> ShellPalette("#EAF5EC", "#FFFFFF", "#1C2B21", "#5F7266", "#D6E8DA", "#1F7A34", false)
-        "sepia" -> ShellPalette("#F4ECDD", "#FFFCF4", "#3A3125", "#7C6F5C", "#E2D5BF", "#1F6B36", false)
-        "ocean" -> ShellPalette("#E9F2F9", "#FFFFFF", "#1A2A35", "#5C7284", "#D3E2EE", "#166189", false)
-        else -> ShellPalette("#F2F3F5", "#FFFFFF", "#1F2328", "#6B7770", "#E3E6EA", "#008F17", false)
+        "mint" -> ShellPalette("#EAF5EC", "#F5FBF6", "#1C2B21", "#5F7266", "#D6E8DA", "#1F7A34", false)
+        "sepia" -> ShellPalette("#F4ECDD", "#FFFBF0", "#3A3125", "#7C6F5C", "#E2D5BF", "#1F6B36", false)
+        "ocean" -> ShellPalette("#E9F2F9", "#F4FAFE", "#1A2A35", "#5C7284", "#D3E2EE", "#166189", false)
+        else -> ShellPalette("#F2F3F5", "#FBFCFD", "#1F2328", "#6B7770", "#E3E6EA", "#008F17", false)
     }
 
     /** 读网页存在共享存储里的主题名；没存过就按旧的 darkMode 回落 */
@@ -388,6 +403,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyShellTheme(theme: String) {
+        currentTheme = theme
         val p = paletteOf(theme)
         val bgSurface = Color.parseColor(p.surface)
         val bgBar = Color.parseColor(p.bar)
@@ -396,21 +412,48 @@ class MainActivity : AppCompatActivity() {
         val line = Color.parseColor(p.line)
         val accent = Color.parseColor(p.accent)
         val dark = p.dark
+        // 顶栏/底栏胶囊底：强调色 14% 透明度（比原来的写死浅橙更贴主题）
+        val pillBg = Color.argb(0x24, Color.red(accent), Color.green(accent), Color.blue(accent))
 
         rootLayout.setBackgroundColor(bgSurface)
+        swipeRefresh.setBackgroundColor(bgSurface)
         swipeDetail.setBackgroundColor(bgSurface)
         swipeUtility.setBackgroundColor(bgSurface)
+        // 下拉刷新的圆形进度底色也别再是白的
+        swipeRefresh.setProgressBackgroundColorSchemeColor(bgBar)
+        swipeDetail.setProgressBackgroundColorSchemeColor(bgBar)
+        swipeUtility.setProgressBackgroundColorSchemeColor(bgBar)
+        swipeRefresh.setColorSchemeColors(accent)
+        swipeDetail.setColorSchemeColors(accent)
+        swipeUtility.setColorSchemeColors(accent)
+        // WebView 自己也有底色：不设的话深色主题下页面边缘/加载中会漏出一块白
+        mainWebView.setBackgroundColor(bgSurface)
+        detailWebView.setBackgroundColor(bgSurface)
+        utilityWebView.setBackgroundColor(bgSurface)
+        optionsWebView.setBackgroundColor(bgSurface)
+        engineWebView.setBackgroundColor(bgSurface)
+
+        // 顶栏：先清掉 Material 主题带来的 backgroundTint，否则 setBackgroundColor 会被盖掉
+        topBar.backgroundTintList = null
         topBar.setBackgroundColor(bgBar)
+        // 底栏是 Material BottomNavigationView，默认带 backgroundTint（= M3 的 surface），
+        // 不清掉的话永远显示浅色 surface —— 这就是「换什么主题底栏都是米色」的原因
+        bottomNav.backgroundTintList = null
         bottomNav.setBackgroundColor(bgBar)
+
         divTop.setBackgroundColor(line)
         divBottom.setBackgroundColor(line)
         tvTitle.setTextColor(fgText)
         btnBack.imageTintList = ColorStateList.valueOf(fgText)
         btnRefresh.imageTintList = ColorStateList.valueOf(fgMuted)
+        progressBar.progressTintList = ColorStateList.valueOf(accent)
+
         btnSearch.setTextColor(accent)
         btnUaMode.setTextColor(accent)
-        // 「搜索」那个胶囊的底色跟着主题走（原来是写死的浅橙）
-        btnSearch.backgroundTintList = ColorStateList.valueOf(Color.argb(0x1c, Color.red(accent), Color.green(accent), Color.blue(accent)))
+        // 胶囊底必须染在 shape drawable 上（@drawable/pill_soft）；对 ColorDrawable tint 无效
+        btnSearch.backgroundTintList = ColorStateList.valueOf(pillBg)
+        btnBackGroup.setTextColor(accent)
+        btnBackGroup.backgroundTintList = ColorStateList.valueOf(pillBg)
 
         // 底栏：选中用强调色，未选中用次要文字色
         val navStates = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
@@ -418,6 +461,11 @@ class MainActivity : AppCompatActivity() {
         bottomNav.itemIconTintList = navColors
         bottomNav.itemTextColor = navColors
 
+        // targetSdk 35 上 statusBarColor / navigationBarColor 会被系统忽略（强制 edge-to-edge），
+        // 状态栏与导航栏区域露出来的是窗口/装饰视图的底色，所以这里也用 bar 色，
+        // 让顶栏与底栏看起来是「一直延伸到屏幕边缘」
+        window.setBackgroundDrawable(ColorDrawable(bgBar))
+        window.decorView.setBackgroundColor(bgBar)
         window.statusBarColor = bgBar
         window.navigationBarColor = bgBar
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !dark
@@ -759,6 +807,7 @@ class MainActivity : AppCompatActivity() {
         btnUaMode.visibility = View.VISIBLE
         loadDoubanUrl(detailWebView, url)
         updateTopBarForUrl(url, "加载中…")
+        applyShellTheme(currentTheme)
     }
 
     /** 详情页是不是「还在入口那一页上」（是的话返回键应该整层退出，而不是回退到一个空白页） */
@@ -827,6 +876,7 @@ class MainActivity : AppCompatActivity() {
         detailOriginLayer = "main"
         val activeView = if (swipeUtility.visibility == View.VISIBLE) utilityWebView else mainWebView
         updateTopBarForUrl(activeView.url ?: "", activeView.title)
+        applyShellTheme(currentTheme)
     }
 
     private fun launchFileChooser(
@@ -957,6 +1007,8 @@ class MainActivity : AppCompatActivity() {
         btnUaMode.visibility = View.VISIBLE
         val activeView = if (swipeDetail.visibility == View.VISIBLE) detailWebView else mainWebView
         updateTopBarForUrl(activeView.url ?: "", activeView.title)
+        // 切层的瞬间把原生壳配色重套一次：WebView 换页面时窗口底色会被系统/主题带回默认浅色
+        applyShellTheme(currentTheme)
         if (swipeDetail.visibility != View.VISIBLE) {
             mainWebView.evaluateJavascript("window.__daGroupResume?.();", null)
         }
@@ -983,6 +1035,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             updateTopBarForUrl(cur, utilityWebView.title)
         }
+        applyShellTheme(currentTheme)
     }
 
     private fun showOptionsTab(hash: String) {
@@ -993,6 +1046,7 @@ class MainActivity : AppCompatActivity() {
         btnBackGroup.visibility = View.GONE
         btnBack.alpha = 1f
         tvTitle.text = getString(R.string.tab_ai)
+        applyShellTheme(currentTheme)
         if (hash.isNotBlank()) {
             optionsWebView.evaluateJavascript("window.location.hash='#$hash';", null)
         }
@@ -1011,7 +1065,7 @@ class MainActivity : AppCompatActivity() {
         val padV = (12 * density).toInt()
 
         val input = EditText(this).apply {
-            hint = "输入小组名或讨论关键词"
+            hint = getString(R.string.search_dialog_hint)
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEARCH
         }
@@ -1023,7 +1077,7 @@ class MainActivity : AppCompatActivity() {
         fun go(searchTopics: Boolean, dialog: AlertDialog) {
             val q = input.text?.toString()?.trim().orEmpty()
             if (q.isEmpty()) {
-                Toast.makeText(this, "请先输入关键词", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, getString(R.string.search_need_keyword), Toast.LENGTH_SHORT).show()
                 return
             }
             dialog.dismiss()
@@ -1034,10 +1088,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         val dialog = AlertDialog.Builder(this)
-            .setTitle("搜索豆瓣小组")
+            .setTitle(R.string.search_dialog_title)
             .setView(box)
-            .setPositiveButton("搜小组", null)
-            .setNeutralButton("搜帖子", null)
+            .setPositiveButton(R.string.search_dialog_group, null)
+            .setNeutralButton(R.string.search_dialog_topic, null)
             .setNegativeButton("取消", null)
             .create()
 
