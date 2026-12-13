@@ -194,6 +194,7 @@ const NATIVE_UI_CSS = `
   all: initial;
   /* 宿主绝不能成为滚动容器，否则里面 position:sticky 的工具栏就失效了 */
   overflow: visible;
+  /* 基础（明亮）变量：弹层不在 .nu-wrap 里，靠这里兜底；深色/彩色由 .nu-theme-scope 覆盖 */
   --nu-bg: #f2f3f5;
   --nu-card: #ffffff;
   --nu-fg: #1f2328;
@@ -209,7 +210,7 @@ const NATIVE_UI_CSS = `
   color: var(--nu-fg);
   background: var(--nu-bg);
 }
-.nu-wrap.dark {
+.nu-theme-scope.dark {
   --nu-bg: #101317;
   --nu-card: #1b1f24;
   --nu-fg: #e6e8eb;
@@ -220,7 +221,7 @@ const NATIVE_UI_CSS = `
   --nu-accent-soft: rgba(74, 222, 128, 0.14);
   --nu-quote-bg: #25292d;
 }
-.nu-wrap[data-theme="mint"] {
+.nu-theme-scope[data-theme="mint"] {
   --nu-bg: #eaf5ec;
   --nu-card: #ffffff;
   --nu-fg: #1c2b21;
@@ -231,7 +232,7 @@ const NATIVE_UI_CSS = `
   --nu-accent-soft: rgba(46, 150, 61, 0.12);
   --nu-quote-bg: #e7f4ea;
 }
-.nu-wrap[data-theme="sepia"] {
+.nu-theme-scope[data-theme="sepia"] {
   --nu-bg: #f4ecdd;
   --nu-card: #fffcf4;
   --nu-fg: #3a3125;
@@ -242,7 +243,7 @@ const NATIVE_UI_CSS = `
   --nu-accent-soft: rgba(47, 125, 67, 0.12);
   --nu-quote-bg: #f0e7d5;
 }
-.nu-wrap[data-theme="ocean"] {
+.nu-theme-scope[data-theme="ocean"] {
   --nu-bg: #e9f2f9;
   --nu-card: #ffffff;
   --nu-fg: #1a2a35;
@@ -253,7 +254,7 @@ const NATIVE_UI_CSS = `
   --nu-accent-soft: rgba(31, 123, 176, 0.12);
   --nu-quote-bg: #e5f0f8;
 }
-.nu-wrap[data-theme="night"] {
+.nu-theme-scope[data-theme="night"] {
   --nu-bg: #0f1724;
   --nu-card: #182231;
   --nu-fg: #e4ebf5;
@@ -485,7 +486,7 @@ const NATIVE_UI_CSS = `
   box-shadow: inset 4px 0 0 #f0a020;
   background-image: linear-gradient(90deg, rgba(240, 160, 32, 0.12), rgba(240, 160, 32, 0) 60%);
 }
-.nu-wrap.dark .nu-comment.mine {
+.nu-theme-scope.dark .nu-comment.mine {
   background-image: linear-gradient(90deg, rgba(240, 160, 32, 0.2), rgba(240, 160, 32, 0) 60%);
 }
 .nu-me-badge {
@@ -526,9 +527,9 @@ const NATIVE_UI_CSS = `
   background: #fbeee1;
   border-color: #c98a4b;
 }
-.nu-wrap.dark .nu-water-badge.gold { color: #ffd66b; background: #3a2a00; }
-.nu-wrap.dark .nu-water-badge.silver { color: #d7dee6; background: #262c31; }
-.nu-wrap.dark .nu-water-badge.bronze { color: #ffc38a; background: #33210f; }
+.nu-theme-scope.dark .nu-water-badge.gold { color: #ffd66b; background: #3a2a00; }
+.nu-theme-scope.dark .nu-water-badge.silver { color: #d7dee6; background: #262c31; }
+.nu-theme-scope.dark .nu-water-badge.bronze { color: #ffc38a; background: #33210f; }
 .nu-rich {
   font-size: var(--nu-read);
   line-height: var(--nu-read-ratio);
@@ -728,7 +729,7 @@ const NATIVE_UI_CSS = `
   font: 600 13.5px/1 system-ui, sans-serif;
   cursor: pointer;
 }
-.nu-wrap.dark .nu-primary { color: #0e2112; }
+.nu-theme-scope.dark .nu-primary { color: #0e2112; }
 
 /* ── 小组列表卡片样式 ── */
 .nu-group-head {
@@ -766,7 +767,7 @@ const NATIVE_UI_CSS = `
   text-decoration: none;
   font: 600 12.5px/1 system-ui, sans-serif;
 }
-.nu-wrap.dark .nu-group-join { color: #0e2112; }
+.nu-theme-scope.dark .nu-group-join { color: #0e2112; }
 .nu-intro-bar {
   border: 1px dashed var(--nu-border);
   border-radius: 8px;
@@ -1165,7 +1166,7 @@ const NATIVE_UI_CSS = `
   background: #fff4d6;
   border: 1px solid #e6b422;
 }
-.nu-wrap.dark .nu-custom-badge { color: #ffd66b; background: #3a2a00; border-color: #7a5a00; }
+.nu-theme-scope.dark .nu-custom-badge { color: #ffd66b; background: #3a2a00; border-color: #7a5a00; }
 .nu-dir-actions {
   display: flex;
   align-items: center;
@@ -1840,6 +1841,7 @@ function openThemeSheet(
     close();
     onPick(next);
   });
+  applyThemeScope(backdrop, current);
   shadow.appendChild(backdrop);
   setNativeOverlayLock('sheet', true, close);
 }
@@ -1867,6 +1869,19 @@ function syncChromeTheme(theme: ThemeName): void {
   retry?.(() => {
     send();
   }, 300);
+}
+
+/**
+ * 给弹层套上和当前界面一致的主题作用域。
+ *
+ * 弹层（抽屉 / 确认框 / 提示条）是挂到 shadow 根的，不在 .nu-wrap 里，
+ * 所以拿不到 .nu-theme-scope 上的主题变量 —— 以前所有抽屉都是「明亮主题」的配色。
+ * 建弹层时调一次这个，抽屉就会跟着当前主题走。
+ */
+function applyThemeScope(el: HTMLElement, theme: ThemeName): void {
+  el.classList.add('nu-theme-scope');
+  el.dataset['theme'] = theme;
+  el.classList.toggle('dark', themeIsDark(theme));
 }
 
 /**
@@ -1974,7 +1989,7 @@ function renderTopicShell(
   shadow.appendChild(style);
 
   const wrap = document.createElement('div');
-  wrap.className = isDarkPreferred() ? 'nu-wrap has-bar dark' : 'nu-wrap has-bar';
+  wrap.className = isDarkPreferred() ? 'nu-wrap nu-theme-scope has-bar dark' : 'nu-wrap nu-theme-scope has-bar';
   shadow.appendChild(wrap);
 
   // 下拉「加载上一页」的提示条单独挂（不参与 paint 的 innerHTML 重绘，否则每帧都会闪）
@@ -2960,6 +2975,7 @@ function renderTopicShell(
       renderSheet();
     });
 
+    applyThemeScope(backdrop, themeName);
     shadow.appendChild(backdrop);
     renderSheet();
     setNativeOverlayLock('reply', true, closeReply);
@@ -3116,6 +3132,7 @@ function renderTopicShell(
     backdrop.addEventListener('click', (ev) => {
       if (ev.target === backdrop || (ev.target as HTMLElement).closest('[data-sheet="close"]')) closeSheets();
     });
+    applyThemeScope(backdrop, themeName);
     shadow.appendChild(backdrop);
     setNativeOverlayLock('sheet', true, closeSheets);
     return backdrop.querySelector<HTMLElement>('.nu-sheet-body')!;
@@ -3333,7 +3350,8 @@ function renderTopicShell(
           else showMiniToast(shadow, '没认出豆列 ID，请粘贴形如 /doulist/12345/ 的链接');
         }
       });
-      shadow.appendChild(backdrop);
+      applyThemeScope(backdrop, themeName);
+    shadow.appendChild(backdrop);
       setNativeOverlayLock('sheet', true, () => done(null));
     });
 
@@ -3915,6 +3933,7 @@ function renderTopicShell(
         });
       }
     });
+    applyThemeScope(backdrop, themeName);
     shadow.appendChild(backdrop);
     setNativeOverlayLock('sheet', true, close);
   };
@@ -4267,7 +4286,7 @@ function renderGroupShell(
   shadow.appendChild(style);
 
   const wrap = document.createElement('div');
-  wrap.className = isDarkPreferred() ? 'nu-wrap dark' : 'nu-wrap';
+  wrap.className = isDarkPreferred() ? 'nu-wrap nu-theme-scope dark' : 'nu-wrap nu-theme-scope';
   shadow.appendChild(wrap);
 
   const threads: ParsedGroupThread[] = [...initial.threads];
@@ -4690,7 +4709,7 @@ function renderMyGroupsShell(
   shadow.appendChild(style);
 
   const wrap = document.createElement('div');
-  wrap.className = isDarkPreferred() ? 'nu-wrap dark' : 'nu-wrap';
+  wrap.className = isDarkPreferred() ? 'nu-wrap nu-theme-scope dark' : 'nu-wrap nu-theme-scope';
   shadow.appendChild(wrap);
 
   const isOnJoins = isGroupJoinsUrl(currentUrl);
@@ -5008,6 +5027,7 @@ function renderMyGroupsShell(
         showMiniToast(shadow, `已添加「${hit.name}」`);
       }
     });
+    applyThemeScope(backdrop, themeName);
     shadow.appendChild(backdrop);
     setNativeOverlayLock('sheet', true, close);
     backdrop.querySelector<HTMLInputElement>('[data-role="add-input"]')?.focus();
@@ -5067,6 +5087,7 @@ function renderMyGroupsShell(
         showMiniToast(shadow, '已清空最近看过');
       }
     });
+    applyThemeScope(backdrop, themeName);
     shadow.appendChild(backdrop);
     setNativeOverlayLock('sheet', true, close);
   };
@@ -5177,6 +5198,7 @@ function renderMyGroupsShell(
           .catch(() => showMiniToast(shadow, '这个环境不支持复制，请截图这一段'));
       }
     });
+    applyThemeScope(backdrop, themeName);
     shadow.appendChild(backdrop);
     setNativeOverlayLock('sheet', true, close);
   };
@@ -5333,7 +5355,7 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
   shadow.appendChild(style);
 
   const wrap = document.createElement('div');
-  wrap.className = 'nu-wrap';
+  wrap.className = 'nu-wrap nu-theme-scope';
   shadow.appendChild(wrap);
 
   let tab: MineTab = 'doulists';
@@ -5556,6 +5578,7 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
         switchOriginal();
       }
     });
+    applyThemeScope(backdrop, themeName);
     shadow.appendChild(backdrop);
     setNativeOverlayLock('sheet', true, close);
   };

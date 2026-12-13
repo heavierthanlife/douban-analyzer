@@ -42,13 +42,14 @@ interface Booted {
   saved: Array<{ name: string; mime: string; base64: string }>;
 }
 
-function boot(seedCaches = true): Booted {
+function boot(seedCaches = true, theme = 'light'): Booted {
   const dom = new JSDOM(NOTICE_HTML, { url: 'https://www.douban.com/notification/' });
   (globalThis as unknown as { window: unknown }).window = dom.window;
   (globalThis as unknown as { document: unknown }).document = dom.window.document;
 
   // 冷却键设成「刚同步过」，避免测试里真的去 iframe 抓豆列页（会等到超时）
   dom.window.localStorage.setItem('da_mine_last_sync_v1', String(Date.now()));
+  dom.window.localStorage.setItem('da_theme_v1', theme);
   if (seedCaches) {
     writeMineCache(MINE_KEYS.doulists, [
       {
@@ -177,6 +178,28 @@ describe('「我的」页：三段 + 列表 + 跳转', () => {
     shadow.querySelector<HTMLElement>('[data-mine="tab"][data-tab="replies"]')!.click();
     expect(shadow.textContent).toContain('回复了我');
     expect(shadow.textContent).toContain('邻居小王');
+  });
+});
+
+describe('弹层主题：抽屉不再是永远明亮', () => {
+  it('界面容器与弹层都带主题作用域（变量才生效）', () => {
+    const { shadow } = boot();
+    const wrap = shadow.querySelector<HTMLElement>('.nu-wrap')!;
+    expect(wrap.classList.contains('nu-theme-scope')).toBe(true);
+
+    shadow.querySelector<HTMLElement>('[data-mine="more"]')!.click();
+    const backdrop = shadow.querySelector<HTMLElement>('.nu-sheet-backdrop')!;
+    expect(backdrop.classList.contains('nu-theme-scope')).toBe(true);
+    expect(backdrop.dataset['theme']).toBe('light');
+    expect(backdrop.classList.contains('dark')).toBe(false);
+  });
+
+  it('切到深色主题后，抽屉也带 dark 与 night', () => {
+    const { shadow } = boot(true, 'night');
+    shadow.querySelector<HTMLElement>('[data-mine="more"]')!.click();
+    const backdrop = shadow.querySelector<HTMLElement>('.nu-sheet-backdrop')!;
+    expect(backdrop.dataset['theme']).toBe('night');
+    expect(backdrop.classList.contains('dark')).toBe(true);
   });
 });
 
