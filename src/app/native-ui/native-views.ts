@@ -36,6 +36,15 @@ import {
   writeAutoRefresh,
 } from './auto-refresh.js';
 import {
+  THEMES,
+  isThemeName,
+  readTheme,
+  themeById,
+  themeIsDark,
+  writeTheme,
+  type ThemeName,
+} from './theme.js';
+import {
   COLLAPSE_CHARS,
   FONT_LABELS,
   nextFontScale,
@@ -196,6 +205,50 @@ const NATIVE_UI_CSS = `
   --nu-accent-fg: #4ade80;
   --nu-accent-soft: rgba(74, 222, 128, 0.14);
   --nu-quote-bg: #25292d;
+}
+.nu-wrap[data-theme="mint"] {
+  --nu-bg: #eaf5ec;
+  --nu-card: #ffffff;
+  --nu-fg: #1c2b21;
+  --nu-muted: #5f7266;
+  --nu-border: #d6e8da;
+  --nu-accent: #2e963d;
+  --nu-accent-fg: #1f7a34;
+  --nu-accent-soft: rgba(46, 150, 61, 0.12);
+  --nu-quote-bg: #e7f4ea;
+}
+.nu-wrap[data-theme="sepia"] {
+  --nu-bg: #f4ecdd;
+  --nu-card: #fffcf4;
+  --nu-fg: #3a3125;
+  --nu-muted: #7c6f5c;
+  --nu-border: #e2d5bf;
+  --nu-accent: #2f7d43;
+  --nu-accent-fg: #1f6b36;
+  --nu-accent-soft: rgba(47, 125, 67, 0.12);
+  --nu-quote-bg: #f0e7d5;
+}
+.nu-wrap[data-theme="ocean"] {
+  --nu-bg: #e9f2f9;
+  --nu-card: #ffffff;
+  --nu-fg: #1a2a35;
+  --nu-muted: #5c7284;
+  --nu-border: #d3e2ee;
+  --nu-accent: #1f7bb0;
+  --nu-accent-fg: #166189;
+  --nu-accent-soft: rgba(31, 123, 176, 0.12);
+  --nu-quote-bg: #e5f0f8;
+}
+.nu-wrap[data-theme="night"] {
+  --nu-bg: #0f1724;
+  --nu-card: #182231;
+  --nu-fg: #e4ebf5;
+  --nu-muted: #93a5bb;
+  --nu-border: #29374a;
+  --nu-accent: #5aa9e6;
+  --nu-accent-fg: #7cc0f5;
+  --nu-accent-soft: rgba(90, 169, 230, 0.18);
+  --nu-quote-bg: #1e2a3b;
 }
 .nu-wrap {
   --nu-read: 14.5px;
@@ -1080,7 +1133,7 @@ const NATIVE_UI_CSS = `
 .nu-joined-badge,
 .nu-custom-badge {
   display: inline-block;
-  margin-left: 6px;
+  margin-right: 6px;
   padding: 1px 6px;
   border-radius: 999px;
   font-size: 10.5px;
@@ -1139,6 +1192,44 @@ const NATIVE_UI_CSS = `
   scrollbar-width: none;
 }
 .nu-topic-bar::-webkit-scrollbar { display: none; }
+.nu-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.nu-theme-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 6px;
+  border-radius: 12px;
+  border: 1px solid var(--nu-border);
+  background: var(--nu-card);
+  color: var(--nu-fg);
+  font: 600 12.5px/1.2 system-ui, sans-serif;
+  cursor: pointer;
+}
+.nu-theme-item.on {
+  border-color: var(--nu-accent);
+  box-shadow: inset 0 0 0 1px var(--nu-accent);
+}
+.nu-theme-swatch {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--nu-border);
+  box-shadow: inset 0 0 0 6px currentColor;
+}
+.nu-theme-name { color: var(--nu-fg); }
+.nu-theme-tag {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--nu-accent-soft);
+  color: var(--nu-accent-fg);
+  font-size: 10.5px;
+  font-weight: 650;
+}
 .nu-more-font {
   display: flex;
   align-items: center;
@@ -1568,6 +1659,54 @@ function setHideOriginalPage(hide: boolean): void {
 /** 全 App 任意两次自动刷新之间的间隔（多处共用，避免连开几座楼一起刷） */
 let lastGlobalAutoPollAt = 0;
 
+/** 主题下拉菜单：六套配色，点一套立刻生效 */
+function openThemeSheet(
+  shadow: ShadowRoot,
+  current: ThemeName,
+  onPick: (next: ThemeName) => void,
+): void {
+  shadow.querySelector('.nu-sheet-backdrop')?.remove();
+  const backdrop = document.createElement('div');
+  backdrop.className = 'nu-sheet-backdrop';
+  const close = (): void => {
+    backdrop.remove();
+    setNativeOverlayLock('sheet', false);
+  };
+  backdrop.innerHTML = `
+    <div class="nu-sheet">
+      <div class="nu-sheet-head">
+        <span>🎨 主题</span>
+        <button class="nu-act-btn" data-t="close">关闭</button>
+      </div>
+      <div class="nu-sheet-body">
+        <div class="nu-theme-grid">
+          ${THEMES.map(
+            (th) => `<button class="nu-theme-item ${th.id === current ? 'on' : ''}" data-t="pick" data-theme-id="${th.id}">
+              <span class="nu-theme-swatch" style="background:${th.swatch};color:${th.swatch}"></span>
+              <span class="nu-theme-name">${th.label}</span>
+              ${th.isDark ? '<span class="nu-theme-tag">深色</span>' : ''}
+            </button>`,
+          ).join('')}
+        </div>
+        <p class="nu-sheet-hint">深色主题会把原网页与 AI 面板一起转暗；浅绿 / 米色 / 海盐只换阅读区配色。</p>
+      </div>
+    </div>`;
+  backdrop.addEventListener('click', (ev) => {
+    const el = ev.target as HTMLElement;
+    if (el === backdrop || el.closest('[data-t="close"]')) {
+      close();
+      return;
+    }
+    const pick = el.closest<HTMLElement>('[data-t="pick"]');
+    const next = pick?.dataset['themeId'];
+    if (!isThemeName(next)) return;
+    close();
+    onPick(next);
+  });
+  shadow.appendChild(backdrop);
+  setNativeOverlayLock('sheet', true, close);
+}
+
 /**
  * 滚动到某层。scrollIntoView 在个别环境（老 WebView / 测试环境）不存在，
  * 这里统一兜底成 scrollTo，别让一个跳转把整段逻辑抛崩。
@@ -1693,6 +1832,8 @@ function renderTopicShell(
   const foldedCollapsed = new Set<string>();
   /** 正文字号三档（只影响阅读区，按钮不变） */
   let fontScale = readFontScale();
+  /** 主题（明 / 暗 / 浅绿 / 米色 / 海盐 / 深蓝） */
+  let themeName: ThemeName = readTheme();
   /** 展开过的长文（按 'post' 或楼层 cid 记）——默认只露前 300 字 */
   const expandedTexts = new Set<string>();
   /** 「我」是谁：认出后给自己的楼层高亮 */
@@ -2143,6 +2284,8 @@ function renderTopicShell(
   const paint = (): void => {
     waterRank = computeWaterRank(flatComments());
     wrap.dataset['fontSize'] = fontScale;
+    wrap.dataset['theme'] = themeName;
+    wrap.classList.toggle('dark', themeIsDark(themeName));
     const flat = flatComments();
     let view = [...flat];
     if (filter === 'op') {
@@ -2280,16 +2423,15 @@ function renderTopicShell(
     wrap.innerHTML = `
       <div class="nu-sticky nu-topic-bar">
         <button class="nu-chip ai" data-act="ai">AI 总结</button>
-        <span class="nu-seg">
-          <button class="nu-chip seg ${filter === 'all' ? 'on' : ''}" data-act="f-all">全楼</button>
-          <button class="nu-chip seg ${filter === 'op' ? 'on' : ''}" data-act="f-op">楼主</button>
-        </span>
         ${
           totalPages > 1
             ? `<button class="nu-chip nu-page-chip" data-act="page-pick">第 ${visiblePageNo()}/${totalPages} 页</button>`
             : ''
         }
-        <button class="nu-chip" data-act="more" title="更多：高赞 / 分享 / 字号 / 夜间">⋯</button>
+        <button class="nu-chip" data-act="share" title="分享这一楼">↗ 分享</button>
+        <button class="nu-chip" data-act="font-size" title="正文字号：小 / 中 / 大">Aa ${FONT_LABELS[fontScale]}</button>
+        <button class="nu-chip" data-act="theme" title="主题：明暗与多种配色">🎨</button>
+        <button class="nu-chip" data-act="more" title="更多：高赞 / 全楼·楼主">⋯</button>
       </div>
 
       <article class="nu-card">
@@ -2372,7 +2514,6 @@ function renderTopicShell(
         <button class="nu-fake-input" data-act="open-reply">${post.canReply ? '写点什么…' : '登录后可回帖'}</button>
         <button class="nu-bar-btn ${post.isLiked ? 'on' : ''}" data-act="like-post">👍 ${post.likeCount || '赞'}</button>
         <button class="nu-bar-btn ${post.isCollected ? 'on' : ''}" data-act="fav-post">${post.isCollected ? '⭐ 已藏' : '☆ 收藏'}</button>
-        <button class="nu-bar-btn" data-act="orig">原网页</button>
       </div>
     `;
     syncJumpLatest();
@@ -2857,26 +2998,18 @@ function renderTopicShell(
         });
   };
 
-  /** 「更多」抽屉：把不常用的工具收起来，工具栏只留 4 个入口 */
+  /** 「更多」抽屉：高赞 + 筛选（全楼 / 只看楼主） */
   const openMoreSheet = (): void => {
     const body = openSheet(
       '更多',
       `<div class="nu-doulist">
          <button class="nu-doulist-row" data-more="hot">🔥 高赞 Top5（只在抽屉里看排名）</button>
-         <button class="nu-doulist-row" data-more="share">↗ 分享这一楼</button>
-         <button class="nu-doulist-row" data-more="dark">${wrap.classList.contains('dark') ? '☀️ 白天模式' : '🌙 夜间模式'}</button>
        </div>
        <div class="nu-more-font">
-         <span class="nu-sheet-hint">正文字号</span>
+         <span class="nu-sheet-hint">楼层筛选</span>
          <span class="nu-more-font-row">
-           ${(['s', 'm', 'l'] as const)
-             .map(
-               (s) =>
-                 `<button class="nu-chip ${fontScale === s ? 'on' : ''}" data-more="font" data-size="${s}">${
-                   FONT_LABELS[s]
-                 }</button>`,
-             )
-             .join('')}
+           <button class="nu-chip ${filter === 'all' ? 'on' : ''}" data-more="filter" data-filter="all">全楼</button>
+           <button class="nu-chip ${filter === 'op' ? 'on' : ''}" data-more="filter" data-filter="op">只看楼主</button>
          </span>
        </div>`,
     );
@@ -2887,21 +3020,10 @@ function renderTopicShell(
       if (kind === 'hot') {
         closeSheets();
         openHotSheet();
-      } else if (kind === 'share') {
+      } else if (kind === 'filter') {
+        filter = btn.dataset['filter'] === 'op' ? 'op' : 'all';
         closeSheets();
-        openShareSheet();
-      } else if (kind === 'dark') {
-        closeSheets();
-        toggleDarkEverywhere(!wrap.classList.contains('dark'));
-      } else if (kind === 'font') {
-        const size = btn.dataset['size'];
-        if (size === 's' || size === 'm' || size === 'l') {
-          fontScale = size;
-          writeFontScale(fontScale);
-          closeSheets();
-          paint();
-          showMiniToast(shadow, `正文字号：${FONT_LABELS[fontScale]}`);
-        }
+        paint();
       }
     });
   };
@@ -3153,6 +3275,18 @@ function renderTopicShell(
       }
       case 'more':
         openMoreSheet();
+        break;
+      case 'theme':
+        openThemeSheet(shadow, themeName, (next) => {
+          const wasDark = themeIsDark(themeName);
+          themeName = next;
+          writeTheme(themeName);
+          const nowDark = themeIsDark(themeName);
+          // 明暗边界变了才去动原网页 / AI 面板，浅色系之间互相切换不折腾
+          if (wasDark !== nowDark) toggleDarkEverywhere(nowDark);
+          paint();
+          showMiniToast(shadow, `主题：${themeById(themeName).label}`);
+        });
         break;
       case 'share':
         openShareSheet();
@@ -3997,9 +4131,12 @@ function renderGroupShell(
     observer.observe(btn);
   };
 
+  let themeName: ThemeName = readTheme();
+
   const paint = (): void => {
+    wrap.dataset['theme'] = themeName;
+    wrap.classList.toggle('dark', themeIsDark(themeName));
     const h = initial.header;
-    const darkIcon = wrap.classList.contains('dark') ? '☀️' : '🌙';
     wrap.innerHTML = `
       <div class="nu-group-head">
         <div class="nu-group-top">
@@ -4029,7 +4166,7 @@ function renderGroupShell(
         ${h.newTopicUrl ? `<a class="nu-chip" href="${escapeHtml(h.newTopicUrl)}" style="text-decoration:none">✏️ 发帖</a>` : ''}
         ${initial.isSpecificGroup ? '<button class="nu-chip" data-gact="lexicon">📖 词典</button>' : ''}
         ${initial.isSpecificGroup ? '<button class="nu-chip ai" data-gact="batch">批量分析</button>' : ''}
-        <button class="nu-chip" data-gact="dark">${darkIcon}</button>
+        <button class="nu-chip" data-gact="theme" title="主题">🎨 ${themeById(themeName).label}</button>
         <button class="nu-chip" data-gact="orig">原网页</button>
       </div>
 
@@ -4045,8 +4182,14 @@ function renderGroupShell(
     if (act === 'toggle-intro') {
       introOpen = !introOpen;
       paint();
-    } else if (act === 'dark') {
-      toggleDarkEverywhere(!wrap.classList.contains('dark'));
+    } else if (act === 'theme') {
+      openThemeSheet(shadow, themeName, (next) => {
+        const wasDark = themeIsDark(themeName);
+        themeName = next;
+        writeTheme(themeName);
+        if (wasDark !== themeIsDark(themeName)) toggleDarkEverywhere(themeIsDark(themeName));
+        paint();
+      });
     } else if (act === 'batch') {
       openAiPanel('batch');
     } else if (act === 'lexicon') {
@@ -4106,14 +4249,17 @@ function renderMyGroupsShell(
     return out;
   };
 
+  let themeName: ThemeName = readTheme();
+
   const paint = (): void => {
+    wrap.dataset['theme'] = themeName;
+    wrap.classList.toggle('dark', themeIsDark(themeName));
     // 已加入的组由 /joins 同步而来，自定义组来自本地列表；两者合并后再排序
     const joinedIds = new Set(groups.map((g) => g.groupId));
     const merged = mergedGroups();
     const sorted = loadingMine && groups.length === 0 ? [] : sortDirectoryGroups(merged, meta);
     const q = query.trim().toLowerCase();
     const visible = q ? sorted.filter((g) => g.name.toLowerCase().includes(q)) : sorted;
-    const darkIcon = wrap.classList.contains('dark') ? '☀️' : '🌙';
     const placeholder = sorted.length > 0 ? `筛选我的小组（共 ${sorted.length} 个）…` : '筛选我的小组…';
 
     wrap.innerHTML = `
@@ -4123,7 +4269,7 @@ function renderMyGroupsShell(
         <button class="nu-chip" data-mact="add">＋ 添加</button>
         <button class="nu-chip" data-mact="history">🕘 最近</button>
         <button class="nu-chip" data-mact="cache">🗄️ 缓存</button>
-        <button class="nu-chip" data-mact="dark">${darkIcon}</button>
+        <button class="nu-chip" data-mact="theme" title="主题">🎨 ${themeById(themeName).label}</button>
         <button class="nu-chip" data-mact="orig">原网页</button>
       </div>
       <div class="nu-thread-list">
@@ -4139,7 +4285,6 @@ function renderMyGroupsShell(
                   // 只要不是「已加入」，都可以从列表里删掉（含以前逛过、没加入的组）
                   const removable = !joined;
                   const subParts = [
-                    joined ? '已加入' : '',
                     g.visitCount > 0 ? `常逛 ${g.visitCount} 次` : '',
                     g.membersText ? `${g.membersText} 成员` : '',
                   ].filter(Boolean);
@@ -4152,10 +4297,10 @@ function renderMyGroupsShell(
                     : `<div class="nu-dir-icon">💬</div>`
                 }
                 <div class="nu-dir-info">
-                  <div class="nu-dir-name">${escapeHtml(g.name)}${
-                    joined ? '<i class="nu-joined-badge">已加入</i>' : ''
-                  }${custom ? '<i class="nu-custom-badge">自定义</i>' : ''}</div>
-                  <div class="nu-dir-sub">${escapeHtml(subParts.join(' · ') || '点击进入小组')}</div>
+                  <div class="nu-dir-name">${escapeHtml(g.name)}${custom ? '<i class="nu-custom-badge">自定义</i>' : ''}</div>
+                  <div class="nu-dir-sub">${joined ? '<i class="nu-joined-badge">已加入</i>' : ''}${escapeHtml(
+                    subParts.join(' · ') || '点击进入小组',
+                  )}</div>
                 </div>
               </a>
               <div class="nu-dir-actions">
@@ -4196,8 +4341,14 @@ function renderMyGroupsShell(
     const actEl = (ev.target as HTMLElement).closest<HTMLElement>('[data-mact]');
     if (!actEl) return;
     const act = actEl.dataset['mact'];
-    if (act === 'dark') {
-      toggleDarkEverywhere(!wrap.classList.contains('dark'));
+    if (act === 'theme') {
+      openThemeSheet(shadow, themeName, (next) => {
+        const wasDark = themeIsDark(themeName);
+        themeName = next;
+        writeTheme(themeName);
+        if (wasDark !== themeIsDark(themeName)) toggleDarkEverywhere(themeIsDark(themeName));
+        paint();
+      });
     } else if (act === 'orig') {
       switchOriginal();
     } else if (act === 'pin') {
