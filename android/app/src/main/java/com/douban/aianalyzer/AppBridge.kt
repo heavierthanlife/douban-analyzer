@@ -44,7 +44,8 @@ class BridgeHost(
     private val onNativeUiChanged: (on: Boolean) -> Unit,
     private val onContentReady: (layer: String) -> Unit,
     private val onOpenInApp: (url: String) -> Unit,
-    private val onOpenExternal: (url: String) -> Unit
+    private val onOpenExternal: (url: String) -> Unit,
+    private val onThemeChanged: (String) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val prefs: SharedPreferences =
@@ -108,6 +109,17 @@ class BridgeHost(
         val arr = JSONArray()
         for (item in netLog) arr.put(item)
         return arr.toString()
+    }
+
+    /**
+     * 网页（准原生界面 / 设置页）换了主题时调这个。
+     * 宿主据此把标题栏、底栏、状态栏一起换成同一套配色——原生控件不会自己跟着网页变。
+     */
+    @JavascriptInterface
+    fun setChromeTheme(theme: String) {
+        val name = theme.trim().lowercase()
+        if (name.isBlank()) return
+        mainHandler.post { onThemeChanged(name) }
     }
 
     fun openExternal(url: String) {

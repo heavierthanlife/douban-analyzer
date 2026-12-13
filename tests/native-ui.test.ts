@@ -1341,6 +1341,10 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     const page = talksPage(0, 1, 1, ['c1'], replyForm(true));
     globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
     const { dom, shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
+    const chromeThemes: string[] = [];
+    (dom.window as unknown as { __DA_ANDROID__?: unknown }).__DA_ANDROID__ = {
+      setChromeTheme: (t: string) => chromeThemes.push(t),
+    };
 
     shadow.querySelector<HTMLElement>('[data-act="theme"]')!.click();
     const items = shadow.querySelectorAll('[data-theme-id]');
@@ -1359,6 +1363,9 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     wrap = shadow.querySelector('.nu-wrap')!;
     expect(wrap.getAttribute('data-theme')).toBe('night');
     expect(wrap.classList.contains('dark')).toBe(true);
+    // 原生壳（标题栏/底栏）也要跟着换：桥里有 setChromeTheme 就必须被调到
+    expect(chromeThemes).toContain('mint');
+    expect(chromeThemes).toContain('night');
   });
 
   it('分享：抽屉里能给官方 App 链接，复制走原生桥', async () => {

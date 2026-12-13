@@ -63,7 +63,13 @@ async function applyStoredTheme(): Promise<void> {
       theme = 'light';
     }
   }
-  if (isThemeName(theme)) applyThemeToDocument(theme);
+  if (isThemeName(theme)) {
+    applyThemeToDocument(theme);
+    // 顺手把宿主壳（标题栏/底栏）也同步过去，免得设置页换了、隔壁还是旧配色
+    (window as unknown as { __DA_ANDROID__?: { setChromeTheme?: (t: string) => void } }).__DA_ANDROID__?.setChromeTheme?.(
+      theme,
+    );
+  }
 }
 
 // 宿主每次切到「AI 设置」时调它：设置页是常驻 WebView，不会因为别处换了主题就重新加载
