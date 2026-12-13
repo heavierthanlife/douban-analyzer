@@ -38,6 +38,8 @@ import {
 import {
   THEMES,
   isThemeName,
+  readSharedTheme,
+  writeSharedTheme,
   readTheme,
   themeById,
   themeIsDark,
@@ -3281,6 +3283,7 @@ function renderTopicShell(
           const wasDark = themeIsDark(themeName);
           themeName = next;
           writeTheme(themeName);
+          void writeSharedTheme(themeName);
           const nowDark = themeIsDark(themeName);
           // 明暗边界变了才去动原网页 / AI 面板，浅色系之间互相切换不折腾
           if (wasDark !== nowDark) toggleDarkEverywhere(nowDark);
@@ -3851,6 +3854,13 @@ function renderTopicShell(
   paint();
   syncPullGestureMode();
   for (const e of postEntities) loadEntity(e.id);
+  // 设置页可能刚换过主题：进楼时对齐一次
+  void readSharedTheme().then((shared) => {
+    if (!shared || shared === themeName) return;
+    themeName = shared;
+    writeTheme(shared);
+    paint();
+  });
 
   /**
    * 最后一页永远重抓。
@@ -4187,6 +4197,7 @@ function renderGroupShell(
         const wasDark = themeIsDark(themeName);
         themeName = next;
         writeTheme(themeName);
+        void writeSharedTheme(themeName);
         if (wasDark !== themeIsDark(themeName)) toggleDarkEverywhere(themeIsDark(themeName));
         paint();
       });
@@ -4211,6 +4222,12 @@ function renderGroupShell(
 
   paint();
   armAutoLoad();
+  void readSharedTheme().then((shared) => {
+    if (!shared || shared === themeName) return;
+    themeName = shared;
+    writeTheme(shared);
+    paint();
+  });
   return {
     setDark: (dark: boolean) => {
       wrap.classList.toggle('dark', dark);
@@ -4346,6 +4363,7 @@ function renderMyGroupsShell(
         const wasDark = themeIsDark(themeName);
         themeName = next;
         writeTheme(themeName);
+        void writeSharedTheme(themeName);
         if (wasDark !== themeIsDark(themeName)) toggleDarkEverywhere(themeIsDark(themeName));
         paint();
       });
@@ -4721,6 +4739,13 @@ function renderMyGroupsShell(
   };
 
   paint();
+
+  void readSharedTheme().then((shared) => {
+    if (!shared || shared === themeName) return;
+    themeName = shared;
+    writeTheme(shared);
+    paint();
+  });
 
   const metaPromise = loadDirectoryMeta().then((loaded) => {
     meta = loaded;

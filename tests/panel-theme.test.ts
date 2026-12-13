@@ -98,3 +98,29 @@ describe('弹窗必须是紧凑、暗色可读的', () => {
     expect(popup).toContain('id="act-lexicon"');
   });
 });
+
+describe('设置页跟随爬楼主题（不再自带明暗开关）', () => {
+  const optionsHtml = readFileSync('src/pages/options.html', 'utf8');
+  const optionsTs = readFileSync('src/pages/options.ts', 'utf8');
+
+  it('设置页没有自己的暗色开关了', () => {
+    expect(optionsHtml).not.toContain('dark-toggle');
+    expect(optionsTs).not.toContain('dark-toggle');
+  });
+
+  it('五套彩色主题 + 明亮默认都在（暗夜/深蓝共用 dark 色系）', () => {
+    for (const theme of ['dark', 'night', 'mint', 'sepia', 'ocean']) {
+      expect(optionsHtml).toContain(`body[data-theme="${theme}"]`);
+    }
+    expect(optionsHtml).toContain('color-scheme: light;');
+    // 深色系专用的零散覆盖走 theme-dark（不再写死 body.dark）
+    expect(optionsHtml).not.toContain('body.dark');
+    expect(optionsHtml).toContain('body.theme-dark');
+  });
+
+  it('设置页读的是爬楼那同一个键，旧 darkMode 只作兼容回落', () => {
+    expect(optionsTs).toContain('applyStoredTheme');
+    expect(optionsTs).toContain('readSharedTheme');
+    expect(optionsTs).toContain("chrome.storage.local.get(['darkMode'])");
+  });
+});

@@ -33,12 +33,38 @@ import {
 } from '../shared/diagnose.js';
 import { hasSeenTour, markTourSeen, openTour } from '../shared/tutorial.js';
 import { FREE_PRESET_NOTE, TOUR_CATALOG, tourFor, type TourScope } from '../shared/tutorial-steps.js';
+import {
+  THEME_STORAGE_KEY,
+  applyThemeToDocument,
+  isThemeName,
+  readSharedTheme,
+  type ThemeName,
+} from '../app/native-ui/theme.js';
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
   if (!el) throw new Error(`缺少元素 #${id}`);
   return el as T;
 };
+
+
+/**
+ * 设置页不再自带明暗开关：直接跟随「爬楼界面」那套主题。
+ * 两边读同一个键（da_theme_v1），旧版只存过 darkMode 的按 dark / light 兼容。
+ */
+async function applyStoredTheme(): Promise<void> {
+  let theme: ThemeName | null = await readSharedTheme();
+  if (!theme) {
+    try {
+      const legacy = (await chrome.storage.local.get(['darkMode'])) as { darkMode?: boolean };
+      theme = legacy.darkMode === true ? 'dark' : 'light';
+      void chrome.storage.local.set({ [THEME_STORAGE_KEY]: theme });
+    } catch {
+      theme = 'light';
+    }
+  }
+  if (isThemeName(theme)) applyThemeToDocument(theme);
+}
 
 interface Status {
   config: ConfigV2 | null;
@@ -705,7 +731,7 @@ function openScopeTour(scope: TourScope): void {
     steps,
     mount: document.body,
     queryRoot: document,
-    dark: document.body.classList.contains('dark'),
+    dark: document.body.classList.contains('theme-dark'),
     onClose: () => {
       void markTourSeen(scope);
     },
@@ -1972,23 +1998,13 @@ async function init(): Promise<void> {
     return;
   }
 
-  const stored = (await chrome.storage.local.get(['recentProviders', 'darkMode'])) as {
+  const stored = (await chrome.storage.local.get(['recentProviders'])) as {
     recentProviders?: string[];
-    darkMode?: boolean;
   };
   state.recent = stored.recentProviders ?? [];
 
-  // 默认亮色；只有用户在插件里主动切过才变暗，不跟随系统偏好
-  if (stored.darkMode === true) {
-    document.body.classList.add('dark');
-  }
-  ($('dark-toggle') as HTMLInputElement).checked = stored.darkMode === true;
-  $('dark-toggle').addEventListener('change', () => {
-    const on = ($('dark-toggle') as HTMLInputElement).checked;
-    document.body.classList.toggle('dark', on);
-    void chrome.storage.local.set({ darkMode: on });
-    (window as unknown as { __DA_ANDROID__?: { setDarkMode?: (d: boolean) => void } }).__DA_ANDROID__?.setDarkMode?.(on);
-  });
+  // 明暗/配色统一由爬楼界面的主题决定，这里只负责套上
+  await applyStoredTheme();
 
   renderProviderList();
   bindSettings();
