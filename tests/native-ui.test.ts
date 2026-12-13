@@ -1166,6 +1166,20 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(sent.type).toBe('image/png');
   });
 
+  it('只跳到最后一页时，页脚不能说「已缓存全部」——要按真实页数说话', async () => {
+    // 9 页的话题，直接开在第 9 页（start=800）：后面没有下一页了，但前面 8 页没缓存
+    const last = talksPage(800, 9, 9, ['z1'], replyForm(true));
+    globalThis.fetch = (async () => new Response(last, { status: 200 })) as typeof fetch;
+    const { shadow } = bootTopic(last, 'https://www.douban.com/group/topic/777/?start=800');
+
+    expect(shadow.textContent).not.toContain('已缓存全部');
+    expect(shadow.textContent).toContain('已缓存 1/9 页');
+    // 并且给一个往前补的入口（补的第 8 页）
+    const back = shadow.querySelector<HTMLElement>('[data-act="load-gap"][data-start="700"]');
+    expect(back).toBeTruthy();
+    expect(back!.textContent).toContain('前面还有 8 页没缓存');
+  });
+
   it('缓存里的中间页被豆瓣删楼「挤短」后，重进楼会在后台补抓，楼层不再凭空跳号', async () => {
     const page1 = talksPage(0, 1, 3, ['a1', 'a2'], replyForm(true));
     const page2 = talksPage(100, 2, 3, ['b1'], replyForm(true));
