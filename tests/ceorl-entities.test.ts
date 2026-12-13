@@ -68,6 +68,14 @@ describe('ceorl 接口：填空答题与投票', () => {
     expect(quizVerdict(wrong)).toBe('wrong');
   });
 
+  it('我的答案回来是 URL 编码的：展示要还原成汉字，判对也要按还原后的比', () => {
+    const encoded = parseQuiz({ ...quizJson, posted_answer: '%E5%91%B5%E5%91%B5', correct_answer: '呵呵' })!;
+    expect(encoded.postedAnswer).toBe('呵呵');
+    expect(quizVerdict(encoded)).toBe('correct');
+    // 没有 %xx 的老数据原样返回
+    expect(parseQuiz({ ...quizJson, posted_answer: '那英' })!.postedAnswer).toBe('那英');
+  });
+
   it('提交答案走 /ceorl/poll/question/<id>/answer，且 answer 要 encodeURIComponent', async () => {
     const calls: Array<{ url: string; body: string; contentType: string }> = [];
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
