@@ -3,6 +3,8 @@ import { JSDOM } from 'jsdom';
 import {
   classifyNoticeKind,
   countNoticeNodes,
+  parseDoumailFromDoc,
+  parseDoumailUnread,
   parseMyDoulistsFromDoc,
   parseNotificationsFromDoc,
   parseTopicLink,
@@ -148,5 +150,53 @@ describe('我的豆列解析：真实结构', () => {
   it('没有豆列时返回空数组（新号/被设置挡住都走这条）', () => {
     const empty = docOf('<!doctype html><html><body><div class="doulist-list"></div></body></html>');
     expect(parseMyDoulistsFromDoc(empty)).toEqual([]);
+  });
+});
+
+/** 实测 /doumail/ 的真实结构（2026-12，登录态） */
+const DOUMAIL_HTML = `<!doctype html><html><body><div id="content">
+  <div class="doumail-toolbar"><div class="inbox-filter"><a class="label" href="/doumail/">我的豆邮</a><span>豆邮 (2未读)</span></div></div>
+  <div class="doumail-list"><ul>
+    <li>
+      <div class="pic"><a href="https://www.douban.com/people/140152931/"><img src="https://img3.doubanio.com/icon/u140152931-28.webp"></a></div>
+      <div class="title">
+        <div class="sender"><span class="time">2026-06-10</span><span class="from">仿身泪滴</span></div>
+        <p><a href="https://www.douban.com/doumail/140152931/" class="url">加绿泡了~</a></p>
+      </div>
+      <div class="select"><input type="checkbox" name="mc_140152931" value="140152931"></div>
+      <div class="operations"><a class="post_link report" href="javascript:;">投诉</a></div>
+    </li>
+    <li>
+      <div class="pic"><a href="https://www.douban.com/people/999/"><img src="https://img3.doubanio.com/icon/u999-1.webp"></a></div>
+      <div class="title">
+        <div class="sender"><span class="time">2025-12-04</span><span class="from">Sijie</span></div>
+        <p><a href="https://www.douban.com/doumail/999/" class="url">刚看见[喜极而泣]</a></p>
+      </div>
+    </li>
+  </ul></div>
+</div></body></html>`;
+
+describe('私信列表解析：真实结构', () => {
+  const doc = docOf(DOUMAIL_HTML, 'https://www.douban.com/doumail/');
+
+  it('读出会话对象、昵称、时间、摘要与链接', () => {
+    const list = parseDoumailFromDoc(doc, 'https://www.douban.com/doumail/');
+    expect(list).toHaveLength(2);
+    expect(list[0]).toMatchObject({
+      id: '140152931',
+      name: '仿身泪滴',
+      createdAt: '2026-06-10',
+      excerpt: '加绿泡了~',
+      url: 'https://www.douban.com/doumail/140152931/',
+    });
+    expect(list[0]?.avatar).toContain('u140152931');
+    // 日期能转成时间戳，用于排序与清理
+    expect(list[0]?.at).toBeGreaterThan(0);
+  });
+
+  it('未读数从「豆邮 (N未读)」解析', () => {
+    expect(parseDoumailUnread(doc)).toBe(2);
+    const empty = docOf('<!doctype html><html><body>豆邮 (0未读)</body></html>');
+    expect(parseDoumailUnread(empty)).toBe(0);
   });
 });

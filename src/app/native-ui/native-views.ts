@@ -53,11 +53,19 @@ import {
   mineExportFilename,
   readMineCache,
   writeMineCache,
+  MINE_CACHE_MAX,
+  type DoumailEntry,
   type MineTab,
   type MyDoulist,
   type NoticeEntry,
 } from './mine-data.js';
-import { countNoticeNodes, parseMyDoulistsFromDoc, parseNotificationsFromDoc } from './notice-parser.js';
+import {
+  countNoticeNodes,
+  parseDoumailFromDoc,
+  parseDoumailUnread,
+  parseMyDoulistsFromDoc,
+  parseNotificationsFromDoc,
+} from './notice-parser.js';
 import {
   COLLAPSE_CHARS,
   FONT_LABELS,
@@ -1614,7 +1622,7 @@ const NATIVE_UI_CSS = `
   border-radius: 9px;
   background: transparent;
   color: var(--nu-muted);
-  font: 600 12px/1 system-ui, sans-serif;
+  font: 600 11.5px/1 system-ui, sans-serif;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5362,6 +5370,10 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
   let doulists: MyDoulist[] = readMineCache<MyDoulist>(MINE_KEYS.doulists)?.items ?? [];
   let likes: NoticeEntry[] = readMineCache<NoticeEntry>(MINE_KEYS.likes)?.items ?? [];
   let replies: NoticeEntry[] = readMineCache<NoticeEntry>(MINE_KEYS.replies)?.items ?? [];
+  let dms: DoumailEntry[] = readMineCache<DoumailEntry>(MINE_KEYS.dm)?.items ?? [];
+  let dmUnread = 0;
+  let dmLoaded = dms.length > 0;
+  let dmBusy = false;
   const syncedAt: Partial<Record<MineTab, number>> = {
     doulists: readMineCache(MINE_KEYS.doulists)?.updatedAt || 0,
     likes: readMineCache(MINE_KEYS.likes)?.updatedAt || 0,
@@ -5436,6 +5448,50 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
     return list;
   };
 
+  /** 私信列表（/doumail/）；会话内容仍用豆瓣原页面，这里只取列表 */
+  const readDoumail = async (): Promise<DoumailEntry[]> => {
+    if (/\/doumail/.test(window.location.pathname)) {
+      dmUnread = parseDoumailUnread(document);
+      return parseDoumailFromDoc(document, window.location.href);
+    }
+    const html = await fetchHtmlViaIframe('https://www.douban.com/doumail/', 9000, 900);
+    if (!html) {
+      recordAction('mine-dm', 'iframe-empty');
+      return [];
+    }
+    const doc = parseHtml(html);
+    dmUnread = parseDoumailUnread(doc);
+    const list = parseDoumailFromDoc(doc, 'https://www.douban.com/doumail/');
+    recordAction('mine-dm', `found=${list.length} unread=${dmUnread}`);
+    return list;
+  };
+
+  /** 私信段按需加载：第一次切到这段才去抓，进「我的」时不白跑一个请求 */
+  const loadDm = async (manual = false): Promise<void> => {
+    if (dmBusy) return;
+    dmBusy = true;
+    paint();
+    const now = Date.now();
+    try {
+      const fresh = await readDoumail();
+      if (fresh.length > 0) {
+        // 私信是完整快照且顺序由豆瓣给定，不合并去重，直接替换
+        dms = fresh.slice(0, MINE_CACHE_MAX);
+        dmLoaded = true;
+        syncedAt.dm = now;
+        writeMineCache(MINE_KEYS.dm, dms, now);
+      }
+      status = fresh.length > 0 ? `私信 ${dms.length} 条${dmUnread > 0 ? ` · ${dmUnread} 未读` : ''}` : '这次没读到私信列表';
+      if (manual) showMiniToast(shadow, status);
+    } catch (err) {
+      status = `私信读取失败：${err instanceof Error ? err.message : String(err)}`;
+      if (manual) showMiniToast(shadow, status);
+    } finally {
+      dmBusy = false;
+      paint();
+    }
+  };
+
   const refresh = async (manual = false): Promise<void> => {
     if (busy) return;
     busy = true;
@@ -5454,6 +5510,8 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
         writeMineCache(MINE_KEYS.likes, likes, now);
         writeMineCache(MINE_KEYS.replies, replies, now);
       }
+
+      if (tab === 'dm') await loadDm();
 
       const freshDoulists = await readDoulists();
       if (freshDoulists.length > 0) {
@@ -5484,7 +5542,7 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
   };
 
   const exportCache = (format: 'md' | 'json'): void => {
-    const input = { doulists, likes, replies, syncedAt };
+    const input = { doulists, likes, replies, dms, syncedAt };
     const text = format === 'md' ? buildMineMarkdown(input) : buildMineJson(input);
     const name = mineExportFilename(format);
     const mime = format === 'md' ? 'text/markdown;charset=utf-8' : 'application/json;charset=utf-8';
@@ -5616,6 +5674,30 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
         .join('');
     }
 
+    if (tab === 'dm') {
+      if (dms.length === 0) {
+        return `<div class="nu-mine-empty">${
+          dmBusy ? '正在读取私信…' : '还没有读到私信列表。'
+        }<br />点上面的「↻ 刷新」可以再读一次；打开一条会话后可以直接在豆瓣页面里回复。</div>`;
+      }
+      return dms
+        .map(
+          (d) => `<button class="nu-mine-row" data-mine="open-dm" data-id="${escapeHtml(d.id)}">
+            ${
+              d.avatar
+                ? `<img class="nu-mine-avatar" src="${escapeHtml(d.avatar)}" alt="" loading="lazy" />`
+                : '<div class="nu-mine-avatar">✉️</div>'
+            }
+            <div class="nu-mine-main">
+              <div class="nu-mine-title">${escapeHtml(d.name)}：${escapeHtml(d.excerpt || '（没有文字）')}</div>
+              <div class="nu-mine-sub">${escapeHtml(d.createdAt || '')}</div>
+            </div>
+            <span class="nu-mine-go">回复 ›</span>
+          </button>`,
+        )
+        .join('');
+    }
+
     const list = tab === 'likes' ? likes : replies;
     if (list.length === 0) {
       return `<div class="nu-mine-empty">${
@@ -5649,18 +5731,21 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
       const at = syncedAt[k] ?? 0;
       return at > 0 ? `${Math.max(1, Math.round((Date.now() - at) / 60000))} 分钟前` : '未同步';
     };
-    const list = tab === 'likes' ? likes : tab === 'replies' ? replies : doulists;
+    const list = tab === 'likes' ? likes : tab === 'replies' ? replies : tab === 'dm' ? dms : doulists;
     wrap.innerHTML = `
       <div class="nu-sticky nu-mine-bar">
         <div class="nu-mine-tabs">
-          <button class="nu-mine-tab ${tab === 'doulists' ? 'on' : ''}" data-mine="tab" data-tab="doulists">📚 豆列 ${
+          <button class="nu-mine-tab ${tab === 'doulists' ? 'on' : ''}" data-mine="tab" data-tab="doulists">豆列 ${
             doulists.length
           }</button>
-          <button class="nu-mine-tab ${tab === 'likes' ? 'on' : ''}" data-mine="tab" data-tab="likes" title="赞了我的回应">👍 获赞 ${
+          <button class="nu-mine-tab ${tab === 'likes' ? 'on' : ''}" data-mine="tab" data-tab="likes" title="赞了我的回应">获赞 ${
             likes.length
           }</button>
-          <button class="nu-mine-tab ${tab === 'replies' ? 'on' : ''}" data-mine="tab" data-tab="replies" title="回复了我">💬 回复 ${
+          <button class="nu-mine-tab ${tab === 'replies' ? 'on' : ''}" data-mine="tab" data-tab="replies" title="回复了我">回复 ${
             replies.length
+          }</button>
+          <button class="nu-mine-tab ${tab === 'dm' ? 'on' : ''}" data-mine="tab" data-tab="dm" title="我的私信">私信 ${
+            dms.length
           }</button>
         </div>
         <button class="nu-mine-icon" data-mine="refresh" ${busy ? 'disabled' : ''} title="${busy ? '刷新中…' : '刷新'}">↻</button>
@@ -5669,7 +5754,13 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
 
       <div class="nu-mine-head">
         <span class="nu-mine-headline">${
-          tab === 'doulists' ? '我创建的豆列' : tab === 'likes' ? '赞了我的回应' : '回复了我'
+          tab === 'doulists'
+            ? '我创建的豆列'
+            : tab === 'likes'
+              ? '赞了我的回应'
+              : tab === 'replies'
+                ? '回复了我'
+                : `我的私信${dmUnread > 0 ? `（${dmUnread} 未读）` : ''}`
         }</span>
         <span class="nu-sub">同步：${syncText(tab)} · 共 ${list.length} 条</span>
       </div>
@@ -5685,9 +5776,10 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
     const act = el.dataset['mine'];
     if (act === 'tab') {
       const next = el.dataset['tab'];
-      if (next === 'doulists' || next === 'likes' || next === 'replies') {
+      if (next === 'doulists' || next === 'likes' || next === 'replies' || next === 'dm') {
         tab = next;
         paint();
+        if (tab === 'dm' && !dmLoaded) void loadDm();
       }
     } else if (act === 'refresh') {
       void refresh(true);
@@ -5703,6 +5795,9 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
       const id = el.dataset['id'] ?? '';
       const hit = doulists.find((d) => d.id === id);
       if (hit) openDoulist(hit);
+    } else if (act === 'open-dm') {
+      const id = el.dataset['id'] ?? '';
+      if (id) openInApp(`https://www.douban.com/doumail/${id}/`);
     } else if (act === 'open-notice') {
       const t = el.dataset['tab'] === 'likes' ? likes : replies;
       const i = Number.parseInt(el.dataset['i'] ?? '', 10);

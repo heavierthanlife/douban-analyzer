@@ -908,7 +908,7 @@ class MainActivity : AppCompatActivity() {
         // 回到原来那一层：私信就在私信，小组就在小组，页面与滚动位置都不动
         when (detailOriginLayer) {
             "utility" -> {
-                val kind = lastUtilityKind.ifBlank { "doumail" }
+                val kind = lastUtilityKind.ifBlank { "account" }
                 showUtilityTab(kind, if (kind == "account") DoubanRouter.ACCOUNT_URL else DoubanRouter.DOUMAIL_HOME)
             }
             "mine" -> showMineTab()
@@ -1001,12 +1001,7 @@ class MainActivity : AppCompatActivity() {
                     showMineTab()
                     true
                 }
-                R.id.nav_doumail -> {
-                    lastWebTabId = R.id.nav_doumail
-                    if (swipeDetail.visibility == View.VISIBLE) closeDetailPage()
-                    showUtilityTab("doumail", DoubanRouter.DOUMAIL_HOME)
-                    true
-                }
+
                 R.id.nav_account -> {
                     lastWebTabId = R.id.nav_account
                     if (swipeDetail.visibility == View.VISIBLE) closeDetailPage()
@@ -1040,9 +1035,7 @@ class MainActivity : AppCompatActivity() {
                 R.id.nav_mine -> {
                     if (swipeMine.visibility == View.VISIBLE) mineWebView.reload()
                 }
-                R.id.nav_doumail -> {
-                    showUtilityTab("doumail", DoubanRouter.DOUMAIL_HOME, forceReload = true)
-                }
+
                 R.id.nav_account -> {
                     showUtilityTab("account", DoubanRouter.ACCOUNT_URL, forceReload = true)
                 }

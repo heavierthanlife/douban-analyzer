@@ -9,7 +9,7 @@
  * 取数（网络/页面解析）不在这里，见 notice-parser.ts。
  */
 
-export type MineTab = 'doulists' | 'likes' | 'replies';
+export type MineTab = 'doulists' | 'likes' | 'replies' | 'dm';
 
 export interface MyDoulist {
   id: string;
@@ -26,6 +26,23 @@ export interface MyDoulist {
   cover?: string;
   /** 「2026-12-12 18:53:55 更新」里的时间文案 */
   updatedAt?: string;
+  url: string;
+}
+
+/** 一条私信会话（列表里的一行） */
+export interface DoumailEntry {
+  /** 会话对象 uid（豆瓣私信按对端 uid 组织链接） */
+  id: string;
+  /** 发信人昵称 */
+  name: string;
+  avatar?: string;
+  /** 最新一条的摘要 */
+  excerpt: string;
+  /** 页面给的日期/时间文案 */
+  createdAt: string;
+  /** 解析出的毫秒时间戳（解析不出为 0） */
+  at: number;
+  /** 点开就是这一条会话 */
   url: string;
 }
 
@@ -71,6 +88,7 @@ export const MINE_KEYS = {
   doulists: 'da_mine_doulists_v1',
   likes: 'da_mine_likes_v1',
   replies: 'da_mine_replies_v1',
+  dm: 'da_mine_dm_v1',
 } as const;
 
 function store(): Storage | null {
@@ -156,6 +174,7 @@ export interface MineExportInput {
   doulists: MyDoulist[];
   likes: NoticeEntry[];
   replies: NoticeEntry[];
+  dms?: DoumailEntry[];
   /** 各类缓存最后同步时间（毫秒） */
   syncedAt?: Partial<Record<MineTab, number>>;
 }
@@ -190,8 +209,10 @@ export function buildMineMarkdown(input: MineExportInput, now = Date.now()): str
   lines.push('# 我的豆瓣缓存', '');
   lines.push(`导出时间：${timeText(now)}`);
   const synced = input.syncedAt ?? {};
-  const syncLine = (['doulists', 'likes', 'replies'] as MineTab[])
-    .map((k) => `${k === 'doulists' ? '豆列' : k === 'likes' ? '获赞' : '回复'} ${synced[k] ? timeText(synced[k]!) : '未同步'}`)
+  const tabLabel = (k: MineTab): string =>
+    k === 'doulists' ? '豆列' : k === 'likes' ? '获赞' : k === 'replies' ? '回复' : '私信';
+  const syncLine = (['doulists', 'likes', 'replies', 'dm'] as MineTab[])
+    .map((k) => `${tabLabel(k)} ${synced[k] ? timeText(synced[k]!) : '未同步'}`)
     .join(' · ');
   lines.push(`数据同步：${syncLine}`, '');
 
@@ -214,6 +235,14 @@ export function buildMineMarkdown(input: MineExportInput, now = Date.now()): str
   if (input.replies.length === 0) lines.push('（空）');
   for (const n of input.replies) lines.push(noticeLine(n));
   lines.push('');
+
+  const dms = input.dms ?? [];
+  lines.push(`## 私信（${dms.length}）`, '');
+  if (dms.length === 0) lines.push('（空）');
+  for (const d of dms) {
+    lines.push(`- ${d.name} — ${d.excerpt.replace(/\s+/g, ' ').slice(0, 80)} （${d.createdAt || timeText(d.at)}）`);
+  }
+  lines.push('');
   return lines.join('\n');
 }
 
@@ -226,6 +255,7 @@ export function buildMineJson(input: MineExportInput, now = Date.now()): string 
       doulists: input.doulists,
       likes: input.likes,
       replies: input.replies,
+      dms: input.dms ?? [],
     },
     null,
     2,
