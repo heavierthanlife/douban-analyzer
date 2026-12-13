@@ -845,6 +845,19 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(shadow.querySelector<HTMLElement>('.nu-comment[data-cid="mixed"]')!.classList.contains('flash')).toBe(true);
   });
 
+  it('宿主在 document-start 蒙的启动遮罩，会在挂载后摘掉（这就是闪原网页的根）', async () => {
+    const html = talksPage(0, 1, 1, ['c1'], replyForm(true)).replace(
+      '<body>',
+      '<body><style id="da-boot-mask">html{background:#F7F9F7}body{visibility:hidden!important}</style>',
+    );
+    globalThis.fetch = (async () => new Response(html, { status: 200 })) as typeof fetch;
+    const { dom, shadow } = bootTopic(html, 'https://www.douban.com/group/topic/9/');
+
+    // 遮罩必须已经摘掉，否则整页（包括我们的壳）都是隐藏的
+    expect(dom.window.document.getElementById('da-boot-mask')).toBeNull();
+    expect(shadow.querySelector('.nu-topic-title')).toBeTruthy();
+  });
+
   it('豆瓣标「已折叠」的回复默认照常显示，只有自己点收起才隐藏', async () => {
     const html = `<!doctype html><html><body><div id="content">
       <h1>折叠测试楼</h1>
