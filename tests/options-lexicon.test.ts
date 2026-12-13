@@ -258,8 +258,15 @@ function boot(
     },
     storage: {
       local: {
-        get: async (k?: unknown) =>
-          typeof k === 'string' ? (k in storage ? { [k]: storage[k] } : {}) : {},
+        get: async (k?: unknown) => {
+          if (typeof k === 'string') return k in storage ? { [k]: storage[k] } : {};
+          if (Array.isArray(k)) {
+            const out: Record<string, unknown> = {};
+            for (const key of k) if (typeof key === 'string' && key in storage) out[key] = storage[key];
+            return out;
+          }
+          return {};
+        },
         set: async (patch: Record<string, unknown>) => {
           Object.assign(storage, patch);
         },
@@ -764,5 +771,46 @@ describe('设置页冷启动兜底：先渲染列表 + 自动重试恢复', () =
     expect(detailText).toContain('DeepSeek');
     expect(detailText).toContain('测试连接');
     expect(h.window.document.getElementById('saved-list')?.textContent).not.toContain('读取中');
+  });
+});
+
+describe('设置页跟随爬楼主题', () => {
+  it('启动时按共享键套上主题（暗夜 + theme-dark）', async () => {
+    const h = boot({}, { onboardingSeenAt: 1, da_theme_v1: 'night' });
+    await wait(80);
+    const body = h.window.document.body;
+    expect(body.dataset['theme']).toBe('night');
+    expect(body.classList.contains('theme-dark')).toBe(true);
+    expect(h.window.document.documentElement.style.colorScheme).toBe('dark');
+  });
+
+  it('浅色主题不打 theme-dark；没有共享值时回落到旧 darkMode', async () => {
+    const light = boot({}, { onboardingSeenAt: 1, da_theme_v1: 'mint' });
+    await wait(80);
+    expect(light.window.document.body.dataset['theme']).toBe('mint');
+    expect(light.window.document.body.classList.contains('theme-dark')).toBe(false);
+
+    // 旧版只存过 storage.darkMode：照样能还原成暗夜
+    const legacy = boot({}, { onboardingSeenAt: 1, darkMode: true });
+    await wait(80);
+    expect(legacy.window.document.body.dataset['theme']).toBe('dark');
+  });
+
+  it('宿主切回设置页时，__DA_APPLY_THEME__ 能重新读一次主题', async () => {
+    const h = boot({}, { onboardingSeenAt: 1, da_theme_v1: 'ocean' });
+    await wait(80);
+    expect(h.window.document.body.dataset['theme']).toBe('ocean');
+
+    // 模拟在爬楼界面换了主题（同一个共享键），宿主再切回来
+    (h.window as unknown as { __DA_APPLY_THEME__?: () => void }).__DA_APPLY_THEME__?.();
+    await wait(30);
+    expect(h.window.document.body.dataset['theme']).toBe('ocean');
+
+    // 直接改存储后再调一次，应立刻跟着变
+    (h.window as unknown as { chrome: { storage: { local: { set: (i: Record<string, unknown>) => Promise<void> } } } })
+      .chrome.storage.local.set({ da_theme_v1: 'sepia' });
+    (h.window as unknown as { __DA_APPLY_THEME__?: () => void }).__DA_APPLY_THEME__?.();
+    await wait(30);
+    expect(h.window.document.body.dataset['theme']).toBe('sepia');
   });
 });

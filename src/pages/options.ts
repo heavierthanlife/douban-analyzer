@@ -66,6 +66,11 @@ async function applyStoredTheme(): Promise<void> {
   if (isThemeName(theme)) applyThemeToDocument(theme);
 }
 
+// 宿主每次切到「AI 设置」时调它：设置页是常驻 WebView，不会因为别处换了主题就重新加载
+(window as unknown as { __DA_APPLY_THEME__?: () => void }).__DA_APPLY_THEME__ = () => {
+  void applyStoredTheme();
+};
+
 interface Status {
   config: ConfigV2 | null;
   selected: ProviderPreset | null;
