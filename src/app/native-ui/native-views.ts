@@ -29,6 +29,15 @@ import { describeRequests, findRequest } from './net-spy.js';
 import { recordAction } from './douban-actions.js';
 import { realClick, findCommentVoteControl, readOriginalCommentLiked } from './orig-actions.js';
 import { DOUBAN_IMAGE_ACCEPT, normalizeReplyImage } from './reply-image.js';
+import {
+  fetchPoll,
+  fetchQuiz,
+  quizVerdict,
+  submitPoll,
+  submitQuiz,
+  type PollState,
+  type QuizState,
+} from './ceorl.js';
 import { parseGroupFromDoc, parseGroupThreadsFromDoc, type ParsedGroupPage, type ParsedGroupThread } from './group-parser.js';
 import {
   parseCommentsFromDoc,
@@ -789,6 +798,95 @@ const NATIVE_UI_CSS = `
   border-color: var(--nu-warn);
   color: var(--nu-warn);
 }
+.nu-entity {
+  margin: 10px 0 0;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--nu-quote-bg);
+  border: 1px solid var(--nu-border);
+}
+.nu-entity-head {
+  font: 600 12px/1.3 system-ui, sans-serif;
+  color: var(--nu-muted);
+  margin-bottom: 6px;
+}
+.nu-entity-title {
+  font: 600 14.5px/1.5 system-ui, sans-serif;
+  color: var(--nu-fg);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.nu-entity-input {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 8px;
+  padding: 10px;
+  min-height: 62px;
+  border-radius: 10px;
+  border: 1px solid var(--nu-border);
+  background: var(--nu-card);
+  color: var(--nu-fg);
+  font: 500 14px/1.5 system-ui, sans-serif;
+  resize: vertical;
+}
+.nu-entity-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.nu-entity-tip {
+  color: var(--nu-muted);
+  font: 500 11.5px/1.4 system-ui, sans-serif;
+}
+.nu-entity-row {
+  margin-top: 8px;
+  color: var(--nu-fg);
+  font: 500 13.5px/1.5 system-ui, sans-serif;
+  word-break: break-word;
+}
+.nu-entity-verdict { margin-left: 6px; font-style: normal; font-weight: 650; }
+.nu-entity-verdict.ok { color: #1f9c3a; }
+.nu-entity-verdict.bad { color: #d9534f; }
+.nu-poll-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--nu-card);
+  border: 1px solid var(--nu-border);
+  overflow: hidden;
+}
+.nu-poll-row.pick { cursor: pointer; }
+.nu-poll-row.mine { border-color: #4a9c62; }
+.nu-poll-bar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--nu-accent-soft);
+  z-index: 0;
+}
+.nu-poll-label {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-width: 0;
+  color: var(--nu-fg);
+  font: 500 13.5px/1.4 system-ui, sans-serif;
+  word-break: break-word;
+}
+.nu-poll-num {
+  position: relative;
+  z-index: 1;
+  color: var(--nu-muted);
+  font: 500 11.5px/1.2 system-ui, sans-serif;
+  white-space: nowrap;
+}
 .nu-page-short {
   margin: 6px 12px;
   padding: 7px 10px;
@@ -1329,6 +1427,225 @@ function renderTopicShell(
     if (Math.abs(delta) >= 1) window.scrollBy(0, delta);
   };
 
+  // ---------- 主楼互动挂件：填空答题 / 投票 ----------
+  // 服务端只给壳，题目/答案/票数要登录态再拉；接口见 ceorl.ts
+  const postEntities = post.entities ?? [];
+  const quizStates = new Map<string, QuizState>();
+  const pollStates = new Map<string, PollState>();
+  const quizDraft = new Map<string, string>();
+  const pollPicks = new Map<string, Set<string>>();
+  const entityErrors = new Set<string>();
+  const entityBusy = new Set<string>();
+  const entityLoading = new Set<string>();
+
+  const entityOf = (id: string) => postEntities.find((e) => e.id === id) ?? null;
+
+  const percent = (part: number, total: number): string => (total > 0 ? ((part / total) * 100).toFixed(1) : '0.0');
+
+  const quizCardHtml = (id: string): string => {
+    const meta = entityOf(id);
+    const state = quizStates.get(id);
+    const baseTitle = escapeHtml(state?.title || meta?.title || '填空答题');
+    if (entityLoading.has(id) && !state) {
+      return `<div class="nu-entity"><div class="nu-entity-head">✏️ 填空答题</div><div class="nu-entity-title">${baseTitle}</div><div class="nu-entity-tip">正在读取…</div></div>`;
+    }
+    if (entityErrors.has(id) && !state) {
+      return `<div class="nu-entity"><div class="nu-entity-head">✏️ 填空答题</div><div class="nu-entity-title">${baseTitle}</div>
+        <button class="nu-act-btn" data-act="entity-retry" data-eid="${escapeHtml(id)}">读不到答案，点这里重试</button></div>`;
+    }
+    if (!state) {
+      return `<div class="nu-entity"><div class="nu-entity-head">✏️ 填空答题</div><div class="nu-entity-title">${baseTitle}</div></div>`;
+    }
+    const answered = Boolean(state.postedAnswer);
+    const verdict = quizVerdict(state);
+    const verdictHtml = answered
+      ? verdict === 'correct'
+        ? '<span class="nu-entity-verdict ok">✔ 答对了</span>'
+        : verdict === 'wrong'
+          ? '<span class="nu-entity-verdict bad">✘ 答错了</span>'
+          : ''
+      : '';
+    const answerRows = answered
+      ? `<div class="nu-entity-row">我的答案：<b>${escapeHtml(state.postedAnswer)}</b>${verdictHtml}</div>
+         ${
+           state.correctAnswer
+             ? `<div class="nu-entity-row">正确答案：<b>${escapeHtml(state.correctAnswer)}</b></div>`
+             : state.hideCorrectAnswer
+               ? '<div class="nu-entity-tip">楼主设置了不公开答案</div>'
+               : ''
+         }`
+      : `<textarea class="nu-entity-input" data-entity-input="${escapeHtml(id)}" placeholder="填写后提交，提交就能看答案">${escapeHtml(
+          quizDraft.get(id) ?? '',
+        )}</textarea>
+         <div class="nu-entity-actions">
+           <button class="nu-primary" data-act="entity-submit" data-eid="${escapeHtml(id)}" ${
+             entityBusy.has(id) ? 'disabled' : ''
+           }>${entityBusy.has(id) ? '提交中…' : '提交并看答案'}</button>
+           <span class="nu-entity-tip">${state.postedUserCount > 0 ? `${state.postedUserCount} 人参与` : ''}</span>
+         </div>`;
+    return `<div class="nu-entity">
+      <div class="nu-entity-head">✏️ 填空答题${state.postedUserCount > 0 ? ` · ${state.postedUserCount} 人参与` : ''}</div>
+      <div class="nu-entity-title">${escapeHtml(state.title || meta?.title || '')}</div>
+      ${answerRows}
+    </div>`;
+  };
+
+  const pollCardHtml = (id: string): string => {
+    const meta = entityOf(id);
+    const state = pollStates.get(id);
+    const title = escapeHtml(state?.title || meta?.title || '投票');
+    if (entityLoading.has(id) && !state) {
+      return `<div class="nu-entity"><div class="nu-entity-head">🗳 投票</div><div class="nu-entity-title">${title}</div><div class="nu-entity-tip">正在读取…</div></div>`;
+    }
+    if (entityErrors.has(id) && !state) {
+      return `<div class="nu-entity"><div class="nu-entity-head">🗳 投票</div><div class="nu-entity-title">${title}</div>
+        <button class="nu-act-btn" data-act="entity-retry" data-eid="${escapeHtml(id)}">读不到投票，点这里重试</button></div>`;
+    }
+    if (!state || state.options.length === 0) {
+      return `<div class="nu-entity"><div class="nu-entity-head">🗳 投票</div><div class="nu-entity-title">${title}</div></div>`;
+    }
+    const voted = state.options.some((o) => o.isVoted);
+    const picks = pollPicks.get(id) ?? new Set<string>();
+    const total = state.votedUserCount || state.options.reduce((sum, o) => sum + o.votedUserCount, 0);
+    const mode = state.voteLimit === 1 ? 'radio' : 'checkbox';
+    const rows = state.options
+      .map((o) => {
+        const mine = o.isVoted || picks.has(o.id);
+        if (voted) {
+          return `<div class="nu-poll-row ${mine ? 'mine' : ''}">
+            <div class="nu-poll-bar" style="width:${percent(o.votedUserCount, total)}%"></div>
+            <span class="nu-poll-label">${escapeHtml(o.title)}${mine ? ' ✓' : ''}${
+              state.hasCorrectAnswer ? (o.isCorrect ? ' <i class="nu-entity-verdict ok">正确项</i>' : '') : ''
+            }</span>
+            <span class="nu-poll-num">${percent(o.votedUserCount, total)}% · ${o.votedUserCount}</span>
+          </div>`;
+        }
+        return `<label class="nu-poll-row pick ${mine ? 'mine' : ''}">
+          <input type="${mode}" name="poll-${escapeHtml(id)}" ${mine ? 'checked' : ''} data-poll-opt="${escapeHtml(
+            id,
+          )}" value="${escapeHtml(o.id)}" />
+          <span class="nu-poll-label">${escapeHtml(o.title)}</span>
+        </label>`;
+      })
+      .join('');
+    const foot = voted
+      ? `<div class="nu-entity-tip">已投票 · ${total} 人参与${state.voteLimit > 1 ? ` · 最多选 ${state.voteLimit} 项` : ''}</div>`
+      : `<div class="nu-entity-actions">
+           <button class="nu-primary" data-act="entity-vote" data-eid="${escapeHtml(id)}" ${
+             picks.size === 0 || entityBusy.has(id) ? 'disabled' : ''
+           }>${entityBusy.has(id) ? '提交中…' : picks.size > 0 ? `投这 ${picks.size} 项` : '选择后投票'}</button>
+           <span class="nu-entity-tip">${state.voteLimit > 1 ? `最多选 ${state.voteLimit} 项` : '单选'}${
+             total > 0 ? ` · ${total} 人参与` : ''
+           }</span>
+         </div>`;
+    return `<div class="nu-entity">
+      <div class="nu-entity-head">🗳 投票${total > 0 ? ` · ${total} 人参与` : ''}</div>
+      <div class="nu-entity-title">${title}</div>
+      ${rows}
+      ${foot}
+    </div>`;
+  };
+
+  const entityHtmlOf = (id: string): string => {
+    const meta = entityOf(id);
+    if (!meta) return '';
+    return meta.type === 'question' ? quizCardHtml(id) : pollCardHtml(id);
+  };
+
+  const refreshEntity = (id: string): void => {
+    const slot = wrap.querySelector<HTMLElement>(`[data-entity-slot="${id}"]`);
+    if (!slot) return;
+    slot.innerHTML = entityHtmlOf(id);
+  };
+
+  const loadEntity = (id: string): void => {
+    const meta = entityOf(id);
+    if (!meta) return;
+    if (quizStates.has(id) || pollStates.has(id) || entityLoading.has(id)) return;
+    entityLoading.add(id);
+    refreshEntity(id);
+    const done = (ok: boolean): void => {
+      entityLoading.delete(id);
+      if (!ok) entityErrors.add(id);
+      else entityErrors.delete(id);
+      refreshEntity(id);
+    };
+    if (meta.type === 'question') {
+      void fetchQuiz(id, post.ck).then((state) => {
+        if (state) quizStates.set(id, state);
+        done(Boolean(state));
+      });
+    } else {
+      void fetchPoll(id, post.ck).then((state) => {
+        if (state) pollStates.set(id, state);
+        done(Boolean(state));
+      });
+    }
+  };
+
+  /** 投票选项点击：单选只留一个，多选在上限内加减 */
+  const togglePollPick = (id: string, optionId: string): void => {
+    const state = pollStates.get(id);
+    const picks = new Set(pollPicks.get(id) ?? []);
+    if (picks.has(optionId)) picks.delete(optionId);
+    else {
+      const limit = state?.voteLimit ?? 1;
+      if (limit === 1) picks.clear();
+      else if (picks.size >= limit) {
+        showMiniToast(shadow, `最多只能选 ${limit} 项`);
+        return;
+      }
+      picks.add(optionId);
+    }
+    pollPicks.set(id, picks);
+    refreshEntity(id);
+  };
+
+  const submitEntityAnswer = (id: string): void => {
+    const answer = (quizDraft.get(id) ?? '').trim();
+    if (!answer) {
+      showMiniToast(shadow, '先填答案');
+      return;
+    }
+    entityBusy.add(id);
+    refreshEntity(id);
+    void submitQuiz(id, answer, post.ck)
+      .then((state) => {
+        if (state) {
+          quizStates.set(id, state);
+          quizDraft.delete(id);
+          showMiniToast(shadow, quizVerdict(state) === 'correct' ? '答对了' : '已提交，答案在下面');
+        } else {
+          showMiniToast(shadow, '提交没成功，稍后再试');
+        }
+      })
+      .finally(() => {
+        entityBusy.delete(id);
+        refreshEntity(id);
+      });
+  };
+
+  const submitEntityVote = (id: string): void => {
+    const picks = [...(pollPicks.get(id) ?? [])];
+    if (picks.length === 0) return;
+    entityBusy.add(id);
+    refreshEntity(id);
+    void submitPoll(id, picks, post.ck)
+      .then((state) => {
+        if (state) {
+          pollStates.set(id, state);
+          pollPicks.delete(id);
+          showMiniToast(shadow, '投票成功');
+        } else {
+          showMiniToast(shadow, '投票没成功，稍后再试');
+        }
+      })
+      .finally(() => {
+        entityBusy.delete(id);
+        refreshEntity(id);
+      });
+  };
+
   const paint = (): void => {
     const flat = flatComments();
     let view = [...flat];
@@ -1428,6 +1745,7 @@ function renderTopicShell(
           </div>
         </div>
         <div class="nu-rich" data-role="op-content">${post.contentHtml || '<p class="nu-sub">（无正文内容）</p>'}</div>
+        ${(post.entities ?? []).map((e) => `<div class="nu-entity-slot" data-entity-slot="${escapeHtml(e.id)}"></div>`).join('')}
       </article>
 
       ${
@@ -2105,6 +2423,22 @@ function renderTopicShell(
     });
   };
 
+  // 投票选项：单选/多选都由我们自己管（重绘后仍保留选择）
+  wrap.addEventListener('click', (ev) => {
+    const opt = (ev.target as HTMLElement).closest<HTMLInputElement>('[data-poll-opt]');
+    if (!opt) return;
+    ev.preventDefault();
+    const eid = opt.dataset['pollOpt'] ?? '';
+    if (eid) togglePollPick(eid, opt.value);
+  });
+
+  // 填空草稿：重绘（比如加载下一页）后不丢
+  wrap.addEventListener('input', (ev) => {
+    const el = ev.target as HTMLTextAreaElement;
+    if (!el?.matches?.('[data-entity-input]')) return;
+    quizDraft.set(el.dataset['entityInput'] ?? '', el.value);
+  });
+
   wrap.addEventListener('click', (ev) => {
     const target = ev.target as HTMLElement;
     const img = target.closest<HTMLImageElement>('img[data-da-img]');
@@ -2139,6 +2473,24 @@ function renderTopicShell(
         if (foldedCollapsed.has(cid)) foldedCollapsed.delete(cid);
         else foldedCollapsed.add(cid);
         paint();
+        break;
+      }
+      case 'entity-retry': {
+        const eid = actEl.dataset['eid'] ?? '';
+        if (eid) {
+          entityErrors.delete(eid);
+          loadEntity(eid);
+        }
+        break;
+      }
+      case 'entity-submit': {
+        const eid = actEl.dataset['eid'] ?? '';
+        if (eid) submitEntityAnswer(eid);
+        break;
+      }
+      case 'entity-vote': {
+        const eid = actEl.dataset['eid'] ?? '';
+        if (eid) submitEntityVote(eid);
         break;
       }
       case 'page-pick':
@@ -2613,6 +2965,7 @@ function renderTopicShell(
 
   paint();
   syncPullGestureMode();
+  for (const e of postEntities) loadEntity(e.id);
 
   /**
    * 最后一页永远重抓。

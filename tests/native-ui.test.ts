@@ -669,6 +669,77 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(shadow.textContent).toContain('已经到底了');
   });
 
+  it('主楼填空答题与投票：卡片能拉到状态、能提交，答案与票数就地显示', async () => {
+    const html = `<!doctype html><html><body><div id="content">
+      <h1>有空题和投票的楼</h1>
+      <div class="topic-content"><div class="topic-doc">
+        <h3><span class="from">来自: <a href="/people/op1/">楼主</a></span><span class="create-time">2026-12-13 09:00</span></h3>
+        <div class="topic-richtext">
+          <p>先答题再看</p>
+          <div data-entity-type="question" data-id="11561595"><div class="question-wrapper"><div class="question-title"><span>《歌手》冠军是谁</span></div></div></div>
+          <p>顺手投个票</p>
+          <div data-entity-type="poll" data-id="11570643"><div class="poll-wrapper"><div class="poll-title"><span>下期你看谁</span></div></div></div>
+        </div>
+      </div></div>
+      <ul id="comments"><li class="comment-item" data-cid="c1"><div class="reply-doc"><div class="bg-img-green"><h4><a href="/people/u1/">甲</a></h4></div><p class="reply-content">一楼</p></div></li></ul>
+      ${replyForm(true)}
+    </div></body></html>`;
+
+    const quiz = { id: '11561595', title: '《歌手》冠军是谁', input_type: 'text', posted_user_count: 6925, posted_answer: '', correct_answer: '', user_stat: {} };
+    const poll = {
+      id: '11570643',
+      title: '下期你看谁',
+      vote_limit: 1,
+      voted_user_count: 10,
+      options: [
+        { id: '1', title: '甲', voted_user_count: 6, is_voted: false },
+        { id: '2', title: '乙', voted_user_count: 4, is_voted: false },
+      ],
+    };
+    const calls: Array<{ url: string; body: string }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, body: String(init?.body ?? '') });
+      const json = (data: unknown): Response =>
+        new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      if (url.includes('/ceorl/poll/question/11561595/answer')) {
+        return json({ ...quiz, posted_answer: '那英', correct_answer: '那英' });
+      }
+      if (url.includes('/ceorl/poll/question/11561595')) return json(quiz);
+      if (url.includes('/ceorl/poll/11570643/vote')) {
+        return json({ ...poll, options: poll.options.map((o) => ({ ...o, is_voted: o.id === '1' })) });
+      }
+      if (url.includes('/ceorl/poll/11570643')) return json(poll);
+      return new Response(html, { status: 200 });
+    }) as typeof fetch;
+
+    const { dom, shadow } = bootTopic(html, 'https://www.douban.com/group/topic/9/');
+    await new Promise((r) => setTimeout(r, 60));
+
+    // 两件挂件都换成了我们自己的卡片，空壳已经不在正文里
+    expect(shadow.textContent).toContain('填空答题');
+    expect(shadow.textContent).toContain('《歌手》冠军是谁');
+    expect(shadow.textContent).toContain('下期你看谁');
+
+    // 填答案 → 提交 → 立刻能看答案与对错
+    const input = shadow.querySelector<HTMLTextAreaElement>('[data-entity-input="11561595"]')!;
+    input.value = '那英';
+    input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    shadow.querySelector<HTMLElement>('[data-act="entity-submit"][data-eid="11561595"]')!.click();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(calls.some((c) => c.url.includes('/question/11561595/answer') && c.body.includes('answer'))).toBe(true);
+    expect(shadow.textContent).toContain('答对了');
+    expect(shadow.textContent).toContain('正确答案');
+
+    // 投票：选一项 → 按钮出现 → 投完显示票数与百分比
+    shadow.querySelector<HTMLElement>('[data-poll-opt="11570643"]')!.click();
+    await new Promise((r) => setTimeout(r, 20));
+    shadow.querySelector<HTMLElement>('[data-act="entity-vote"][data-eid="11570643"]')!.click();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(shadow.textContent).toContain('已投票');
+    expect(shadow.textContent).toContain('60.0%');
+  });
+
   it('豆瓣标「已折叠」的回复默认照常显示，只有自己点收起才隐藏', async () => {
     const html = `<!doctype html><html><body><div id="content">
       <h1>折叠测试楼</h1>
