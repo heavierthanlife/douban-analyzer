@@ -6,6 +6,4 @@
     <color name="text_primary">#1F2328</color>
     <color name="text_muted">#6B7770</color>
     <color name="line_border">#DFE8DF</color>
-    <color name="temp_pill_bg">#FFF4E5</color>
-    <color name="temp_pill_fg">#9A5B00</color>
 </resources>

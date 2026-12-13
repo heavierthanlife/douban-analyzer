@@ -1368,6 +1368,22 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(chromeThemes).toContain('night');
   });
 
+  it('桥晚一步挂上时，原生壳配色也会补发（不会整次启动停在宿主默认色）', async () => {
+    const page = talksPage(0, 1, 1, ['c1'], replyForm(true));
+    globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
+    const { dom } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
+    // 选了浅绿之后重新挂载一次：挂载那一刻桥还不存在
+    dom.window.document.getElementById('da-native-root')!.remove();
+    dom.window.localStorage.setItem('da_theme_v1', 'mint');
+    installNativeViews();
+    const chromeThemes: string[] = [];
+    (dom.window as unknown as { __DA_ANDROID__?: unknown }).__DA_ANDROID__ = {
+      setChromeTheme: (t: string) => chromeThemes.push(t),
+    };
+    await new Promise((r) => setTimeout(r, 400));
+    expect(chromeThemes).toContain('mint');
+  });
+
   it('分享：抽屉里能给官方 App 链接，复制走原生桥', async () => {
     const page = talksPage(0, 1, 1, ['c1'], replyForm(true));
     globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;

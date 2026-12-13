@@ -1704,14 +1704,29 @@ function openThemeSheet(
   setNativeOverlayLock('sheet', true, close);
 }
 
-/** 把主题同步给原生壳（标题栏、底栏、状态栏不会自己跟着网页变） */
+/**
+ * 把主题同步给原生壳（标题栏、底栏、状态栏不会自己跟着网页变）。
+ *
+ * 桥有可能是晚一步才挂上的（或者旧的宿主根本没有这个方法）：这种情况下
+ * 现在放弃就意味着一整次启动都停在宿主默认配色上，所以没发出去就稍后补发一次。
+ */
 function syncChromeTheme(theme: ThemeName): void {
-  const bridge = (window as unknown as { __DA_ANDROID__?: { setChromeTheme?: (t: string) => void } }).__DA_ANDROID__;
-  try {
-    bridge?.setChromeTheme?.(theme);
-  } catch {
-    /* 老版本宿主没有这个方法，忽略 */
-  }
+  const send = (): boolean => {
+    const bridge = (window as unknown as { __DA_ANDROID__?: { setChromeTheme?: (t: string) => void } }).__DA_ANDROID__;
+    if (typeof bridge?.setChromeTheme !== 'function') return false;
+    try {
+      bridge.setChromeTheme(theme);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (send()) return;
+  // 300ms 后再试：这时候桥通常已经注入完成，再发不出去就说明是老宿主，放弃
+  const retry = (window as unknown as { setTimeout?: (fn: () => void, ms: number) => number }).setTimeout;
+  retry?.(() => {
+    send();
+  }, 300);
 }
 
 /**
