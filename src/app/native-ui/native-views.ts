@@ -185,6 +185,22 @@ const HIDE_ORIG_CSS = `
   pointer-events: none !important;
   z-index: -1 !important;
 }
+/*
+ * 兜底：有些页面没有 #wrapper（例如 accounts.douban.com/passport/setting），
+ * 只靠上面那条规则藏不住，套壳下面会露出整页原网页。
+ * 这里把 body 的直接子节点也挪到视口外 —— 同样保留布局，不用 display:none。
+ * 例外：准原生宿主本身、AI 面板宿主、以及脚本/样式节点。
+ */
+body > *:not(#da-native-root):not(#douban-ai-analyzer-host):not(script):not(style):not(link):not(noscript):not(template) {
+  position: fixed !important;
+  top: 0 !important;
+  left: -300vw !important;
+  width: 100vw !important;
+  max-width: 100vw !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  z-index: -1 !important;
+}
 body {
   margin: 0 !important;
   padding: 0 !important;
@@ -4279,7 +4295,9 @@ function renderTopicShell(
   }
 
   // ---------- 恢复上次阅读位置（必要时先把那一页补下来） ----------
-  if (restoreFloor > 0) {
+  // 注意：从「我的 → 获赞 / 回复」点进来时（jumpCid）**不能**跳回上次阅读位置，
+  // 否则那个定位会把用户拽回老地方，看起来就像「跳转没生效」。
+  if (restoreFloor > 0 && !jumpCid) {
     const targetFloor = restoreFloor;
     const jump = (): boolean => {
       const el = wrap.querySelector<HTMLElement>(`.nu-comment[data-floor="${targetFloor}"]`);

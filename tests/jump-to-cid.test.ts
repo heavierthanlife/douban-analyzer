@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
 import { installNativeViews } from '../src/app/native-ui/native-views.js';
 import { loadTopicReads } from '../src/app/native-ui/topic-reads.js';
-import { readCachedTopic } from '../src/app/native-ui/topic-cache.js';
+import { readCachedTopic, writeCachedReadFloor, writeCachedTopicPage } from '../src/app/native-ui/topic-cache.js';
 
 const origWindow = globalThis.window;
 const origDocument = globalThis.document;
@@ -116,4 +116,33 @@ describe('从通知点进来：定位到那条回复，但不记进度', () => {
 
     expect(loadTopicReads()['903']?.seenReplies).toBe(3);
   });
+});
+
+describe('定位阅读与「上次阅读位置」不能打架', () => {
+  it('带 da_cid 进楼时不跳到上次读书的位置，也不弹「上次读到」', async () => {
+    const html = topicPage(0, 1, 1, ['c1', 'c2', 'c3', 'c4', 'c5']);
+    globalThis.fetch = (async () => new Response(html, { status: 200 })) as typeof fetch;
+
+    // 先给这栋楼留下「上次读到第 3 层」的缓存
+    writeCachedTopicPage({
+      topicId: '904',
+      url: 'https://www.douban.com/group/topic/904/',
+      title: '定位测试楼',
+      pageSize: 100,
+      totalPages: 1,
+      start: 0,
+      comments: [],
+    });
+    writeCachedReadFloor('904', 3);
+
+    const { dom } = boot(html, 'https://www.douban.com/group/topic/904/?da_cid=c3');
+    const shadow = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
+    await new Promise((r) => setTimeout(r, 80));
+
+    // 目标层被高亮（定位生效）
+    expect(focusCids(shadow)).toEqual(['c3']);
+    // 「上次读到 #3」的恢复条没有弹出来（否则就是被拽回老位置）
+    expect(shadow.querySelector('.nu-resume-bar')?.hasAttribute('hidden')).toBe(true);
+  });
+
 });
