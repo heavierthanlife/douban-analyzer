@@ -62,9 +62,8 @@ import {
   addCustomGroup,
   dragIndexFrom,
   isCustomGroup,
-  moveCustomGroup,
-  parseGroupIdInput,
-  removeCustomGroup,
+  moveGroup,
+  removeDirectoryGroup,
 } from './my-groups.js';
 import {
   clearTopicHistory,
@@ -75,6 +74,7 @@ import {
   updateHistoryFloor,
 } from './topic-history.js';
 import { appShareUrl, copyText, shareText, shareViaSystem, webShareUrl } from './share-link.js';
+import { searchGroups, type GroupSearchHit } from './group-search.js';
 import {
   parseCommentsFromDoc,
   parseTopicFromDoc,
@@ -823,9 +823,26 @@ const NATIVE_UI_CSS = `
   top: 0;
   z-index: 20;
 }
+.nu-dir-bar {
+  flex-wrap: wrap;
+}
+.nu-add-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.nu-add-hit {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--nu-border);
+}
+.nu-add-hit-info { flex: 1; min-width: 0; }
 .nu-dir-search {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 180px;
+  min-width: 140px;
   height: 32px;
   border-radius: 16px;
   border: 1px solid var(--nu-border);
@@ -1089,12 +1106,18 @@ const NATIVE_UI_CSS = `
   flex: 0 0 auto;
 }
 .nu-drag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   cursor: grab;
-  color: var(--nu-muted);
-  font-size: 15px;
-  letter-spacing: -2px;
-  padding: 4px 6px;
-  border-radius: 8px;
+  color: var(--nu-accent-fg);
+  background: var(--nu-accent-soft);
+  border: 1px solid var(--nu-border);
+  font-size: 11.5px;
+  font-weight: 650;
+  padding: 6px 8px;
+  min-height: 30px;
+  border-radius: 9px;
   touch-action: none;
   user-select: none;
 }
@@ -3984,13 +4007,19 @@ function renderMyGroupsShell(
   let query = '';
   let loadingMine = !isOnJoins || Boolean(document.querySelector('.paginator .next a[href]'));
 
+  /** 已加入 + 自定义 合并后的完整列表（拖动时也要用它查组信息） */
+  const mergedGroups = (): DirectoryGroup[] => {
+    const out = [...groups];
+    for (const g of meta.customGroups ?? []) {
+      if (!out.some((x) => x.groupId === g.groupId)) out.push(g);
+    }
+    return out;
+  };
+
   const paint = (): void => {
     // 已加入的组由 /joins 同步而来，自定义组来自本地列表；两者合并后再排序
     const joinedIds = new Set(groups.map((g) => g.groupId));
-    const merged = [...groups];
-    for (const g of meta.customGroups ?? []) {
-      if (!merged.some((x) => x.groupId === g.groupId)) merged.push(g);
-    }
+    const merged = mergedGroups();
     const sorted = loadingMine && groups.length === 0 ? [] : sortDirectoryGroups(merged, meta);
     const q = query.trim().toLowerCase();
     const visible = q ? sorted.filter((g) => g.name.toLowerCase().includes(q)) : sorted;
@@ -4017,6 +4046,8 @@ function renderMyGroupsShell(
                 .map((g) => {
                   const custom = isCustomGroup(meta, g.groupId);
                   const joined = joinedIds.has(g.groupId);
+                  // 只要不是「已加入」，都可以从列表里删掉（含以前逛过、没加入的组）
+                  const removable = !joined;
                   const subParts = [
                     joined ? '已加入' : '',
                     g.visitCount > 0 ? `常逛 ${g.visitCount} 次` : '',
@@ -4038,12 +4069,12 @@ function renderMyGroupsShell(
                 </div>
               </a>
               <div class="nu-dir-actions">
-                ${custom ? `<span class="nu-drag" data-drag="${escapeHtml(g.groupId)}" title="按住拖动排序">⋮⋮</span>` : ''}
+                ${removable ? `<span class="nu-drag" data-drag="${escapeHtml(g.groupId)}" title="按住拖动排序">⣿ 拖</span>` : ''}
                 <button class="nu-dir-pin ${g.pinned ? 'on' : ''}" data-mact="pin" data-gid="${escapeHtml(g.groupId)}" title="${g.pinned ? '取消置顶' : '置顶该小组'}">
                   ${g.pinned ? '📌 已置顶' : '置顶'}
                 </button>
                 ${
-                  custom
+                  removable
                     ? `<button class="nu-dir-del" data-mact="remove" data-gid="${escapeHtml(g.groupId)}" title="从列表移除（不影响豆瓣上的加入状态）">✕</button>`
                     : ''
                 }
@@ -4088,11 +4119,12 @@ function renderMyGroupsShell(
     } else if (act === 'remove') {
       const gid = actEl.dataset['gid'] ?? '';
       if (!gid) return;
-      if (!isCustomGroup(meta, gid)) {
+      const joinedNow = groups.some((g) => g.groupId === gid);
+      if (joinedNow) {
         showMiniToast(shadow, '这是你加入的小组，要移除请先去豆瓣退出');
         return;
       }
-      meta = removeCustomGroup(meta, gid);
+      meta = removeDirectoryGroup(meta, gid);
       void saveDirectoryMeta(meta);
       paint();
       showMiniToast(shadow, '已从列表移除（豆瓣上的加入状态没变）');
@@ -4142,8 +4174,12 @@ function renderMyGroupsShell(
     const order = (meta.customOrder ?? []).filter((id) => isCustomGroup(meta, id));
     const from = order.indexOf(dragGid);
     const to = dragIndexAt(ev.clientY);
-    if (from < 0 || to < 0 || from === to) return;
-    meta = moveCustomGroup(meta, dragGid, to);
+    if (to < 0) return;
+    const moving = mergedGroups().find((g) => g.groupId === dragGid);
+    if (!moving) return;
+    // 不是自定义组也允许拖：moveGroup 会先把它收进自定义列表
+    if (from === to && isCustomGroup(meta, dragGid)) return;
+    meta = moveGroup(meta, moving, to);
     repaintKeepScroll();
   });
 
@@ -4156,7 +4192,10 @@ function renderMyGroupsShell(
   wrap.addEventListener('pointerup', endDrag);
   wrap.addEventListener('pointercancel', endDrag);
 
-  /** 添加小组：粘链接或组号，抓一次组页拿名字/图标，落进 meta.customGroups */
+  /**
+   * 添加小组：按名字模糊搜索豆瓣的小组，点正确的那一个加进来。
+   * 搜索结果自带名字/图标/人数，所以选中后不用再抓一次组页。
+   */
   const openAddDialog = (): void => {
     shadow.querySelector('.nu-sheet-backdrop')?.remove();
     const backdrop = document.createElement('div');
@@ -4165,66 +4204,111 @@ function renderMyGroupsShell(
       backdrop.remove();
       setNativeOverlayLock('sheet', false);
     };
-    backdrop.innerHTML = `
-      <div class="nu-sheet">
-        <div class="nu-sheet-head">
-          <span>＋ 添加小组</span>
-          <button class="nu-act-btn" data-a="close">关闭</button>
-        </div>
-        <div class="nu-sheet-body">
-          <input class="nu-dir-search" data-role="add-input" placeholder="粘贴小组链接或组号，如 728481" />
-          <p class="nu-sheet-hint">你已加入的小组会自动同步过来（带「已加入」标记，不能在 App 里删）；这里加的是固定入口。</p>
-          <div class="nu-sheet-foot">
-            <button class="nu-primary" data-a="confirm">添加</button>
+    let hits: GroupSearchHit[] = [];
+    let keyword = '';
+    let busy = false;
+    let msg = '';
+
+    const render = (): void => {
+      backdrop.innerHTML = `
+        <div class="nu-sheet">
+          <div class="nu-sheet-head">
+            <span>＋ 添加小组</span>
+            <button class="nu-act-btn" data-a="close">关闭</button>
           </div>
-          <p class="nu-sheet-hint" data-role="add-msg"></p>
-        </div>
-      </div>`;
+          <div class="nu-sheet-body">
+            <div class="nu-add-search">
+              <input class="nu-dir-search" data-role="add-input" placeholder="输入小组名字，比如：音综" value="${escapeHtml(keyword)}" />
+              <button class="nu-primary" data-a="search" ${busy ? 'disabled' : ''}>${busy ? '搜索中…' : '搜索'}</button>
+            </div>
+            <p class="nu-sheet-hint">按名字搜豆瓣小组，点结果里的「添加」把它固定到列表。你已加入的组会自动同步，不用在这里加。</p>
+            ${
+              hits.length === 0
+                ? ''
+                : hits
+                    .map((h) => {
+                      const already = isCustomGroup(meta, h.groupId);
+                      return `<div class="nu-add-hit">
+                        ${
+                          h.icon
+                            ? `<img class="nu-dir-icon" src="${escapeHtml(h.icon)}" alt="" />`
+                            : '<div class="nu-dir-icon">💬</div>'
+                        }
+                        <div class="nu-add-hit-info">
+                          <div class="nu-dir-name">${escapeHtml(h.name)}</div>
+                          <div class="nu-dir-sub">${escapeHtml([h.membersText, h.groupId].filter(Boolean).join(' · '))}</div>
+                        </div>
+                        <button class="nu-act-btn ${already ? 'on' : ''}" data-a="pick" data-gid="${escapeHtml(h.groupId)}" ${
+                          already ? 'disabled' : ''
+                        }>${already ? '已在列表' : '添加'}</button>
+                      </div>`;
+                    })
+                    .join('')
+            }
+            <p class="nu-sheet-hint" data-role="add-msg">${escapeHtml(msg)}</p>
+          </div>
+        </div>`;
+      const input = backdrop.querySelector<HTMLInputElement>('[data-role="add-input"]');
+      if (input) {
+        input.focus();
+        input.setSelectionRange(keyword.length, keyword.length);
+      }
+    };
+
+    const doSearch = async (): Promise<void> => {
+      if (!keyword.trim() || busy) return;
+      busy = true;
+      msg = '';
+      render();
+      try {
+        hits = await searchGroups(keyword);
+        msg = hits.length === 0 ? '没搜到，换个关键词试试' : '';
+      } catch (err) {
+        hits = [];
+        msg = `搜索失败：${err instanceof Error ? err.message : String(err)}`;
+      } finally {
+        busy = false;
+        render();
+      }
+    };
+
+    render();
+    backdrop.addEventListener('input', (ev) => {
+      const el = ev.target as HTMLInputElement;
+      if (el.getAttribute('data-role') === 'add-input') keyword = el.value;
+    });
+    backdrop.addEventListener('keydown', (ev) => {
+      if ((ev as KeyboardEvent).key === 'Enter') void doSearch();
+    });
     backdrop.addEventListener('click', (ev) => {
       const el = ev.target as HTMLElement;
       if (el === backdrop || el.closest('[data-a="close"]')) close();
-      else if (el.closest('[data-a="confirm"]')) void confirm();
+      else if (el.closest('[data-a="search"]')) void doSearch();
+      else if (el.closest('[data-a="pick"]')) {
+        const gid = el.closest<HTMLElement>('[data-a="pick"]')?.dataset['gid'] ?? '';
+        const hit = hits.find((h) => h.groupId === gid);
+        if (!hit) return;
+        if (isCustomGroup(meta, gid)) {
+          msg = '这个组已经在列表里了';
+          render();
+          return;
+        }
+        meta = addCustomGroup(meta, {
+          groupId: hit.groupId,
+          name: hit.name,
+          url: hit.url,
+          icon: hit.icon,
+          membersText: hit.membersText,
+        });
+        void saveDirectoryMeta(meta);
+        paint();
+        close();
+        showMiniToast(shadow, `已添加「${hit.name}」`);
+      }
     });
     shadow.appendChild(backdrop);
     setNativeOverlayLock('sheet', true, close);
     backdrop.querySelector<HTMLInputElement>('[data-role="add-input"]')?.focus();
-
-    const confirm = async (): Promise<void> => {
-      const input = backdrop.querySelector<HTMLInputElement>('[data-role="add-input"]');
-      const msg = backdrop.querySelector<HTMLElement>('[data-role="add-msg"]');
-      const gid = parseGroupIdInput(input?.value ?? '');
-      if (!msg) return;
-      if (!gid) {
-        msg.textContent = '看不出是哪个组，粘贴 https://www.douban.com/group/123456/ 这样的链接或纯组号';
-        return;
-      }
-      if (isCustomGroup(meta, gid)) {
-        msg.textContent = '这个组已经在列表里了';
-        return;
-      }
-      msg.textContent = '正在读取小组信息…';
-      try {
-        const url = `https://www.douban.com/group/${gid}/`;
-        const resp = await fetch(url, { credentials: 'include' });
-        const html = await resp.text();
-        const doc = parseHtml(html);
-        const parsed = parseGroupFromDoc(doc, url);
-        const name = parsed?.header.groupName || `小组 ${gid}`;
-        meta = addCustomGroup(meta, {
-          groupId: gid,
-          name,
-          url,
-          icon: parsed?.header.icon || '',
-          membersText: parsed?.header.memberText || '',
-        });
-        await saveDirectoryMeta(meta);
-        paint();
-        close();
-        showMiniToast(shadow, `已添加「${name}」`);
-      } catch {
-        msg.textContent = '读取失败：检查链接，或稍后再试';
-      }
-    };
   };
 
   /** 最近看过：一周内进过的帖子，点条目带楼层直接跳回上次读到的地方 */

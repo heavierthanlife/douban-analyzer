@@ -7,6 +7,7 @@ import {
   shareViaSystem,
   webShareUrl,
 } from '../src/app/native-ui/share-link.js';
+import { parseGroupSearch } from '../src/app/native-ui/group-search.js';
 import {
   HISTORY_TTL_MS,
   clearTopicHistory,
@@ -19,6 +20,8 @@ import {
 import {
   addCustomGroup,
   dragIndexFrom,
+  moveGroup,
+  removeDirectoryGroup,
   emptyDirectoryMeta,
   isCustomGroup,
   moveCustomGroup,
@@ -196,5 +199,64 @@ describe('拖动排序的落点计算', () => {
   });
   it('没有卡片时不炸', () => {
     expect(dragIndexFrom([], 50)).toBe(0);
+  });
+});
+
+describe('按名字搜小组：解析搜索结果', () => {
+  const html = `<!doctype html><html><body><div class="group-list"><ul>
+    <li><div class="pic"><a class="nbg" href="https://www.douban.com/group/728481/" title="我离不开音综"><img src="https://img/a.jpg" alt="我离不开音综"></a></div>
+      <div class="title"><h3><a href="https://www.douban.com/group/728481/">我离不开音综</a></h3></div>
+      <div class="num">12,345 人</div></li>
+    <li><div class="pic"><a class="nbg" href="/group/687169/" title="影子音综组"><img src="https://img/b.jpg"></a></div>
+      <div class="title"><h3><a href="/group/687169/">影子音综组</a></h3></div>
+      <div class="num">99 人</div></li>
+  </ul></div></body></html>`;
+
+  it('取到 id / 名字 / 图标 / 人数，重复的只留一个', () => {
+    const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://www.douban.com/' });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    const hits = parseGroupSearch(html);
+    expect(hits).toHaveLength(2);
+    expect(hits[0]).toMatchObject({ groupId: '728481', name: '我离不开音综' });
+    expect(hits[0]?.icon).toContain('img/a.jpg');
+    expect(hits[0]?.membersText).toContain('12,345');
+    expect(hits[1]?.url).toBe('https://www.douban.com/group/687169/');
+  });
+});
+
+describe('删除 / 拖动任意未加入的组', () => {
+  const g = (id: string): DirectoryGroup => ({
+    groupId: id,
+    name: `组${id}`,
+    url: `https://www.douban.com/group/${id}/`,
+    icon: '',
+    membersText: '',
+  });
+
+  it('删除会把 visits / cachedGroups 里的痕迹一起清掉（否则重新进页面又冒出来）', () => {
+    const meta = {
+      visits: { '555': { count: 3, lastVisitedAt: 1, name: '逛过的组' } },
+      pinnedIds: ['555'],
+      pinnedInitialized: true,
+      cachedGroups: [g('555')],
+      customGroups: [g('666')],
+      customOrder: ['666'],
+    };
+    const next = removeDirectoryGroup(meta, '555');
+    expect(next.visits['555']).toBeUndefined();
+    expect(next.pinnedIds).toEqual([]);
+    expect(next.cachedGroups).toEqual([]);
+
+    const afterCustom = removeDirectoryGroup(next, '666');
+    expect(afterCustom.customGroups).toEqual([]);
+    expect(afterCustom.customOrder).toEqual([]);
+  });
+
+  it('拖动一个没进过自定义列表的组：先收进自定义列表，再按新顺序排', () => {
+    let meta = emptyDirectoryMeta();
+    meta = addCustomGroup(meta, g('a'));
+    meta = moveGroup(meta, g('555'), 0);
+    expect(meta.customOrder).toEqual(['555', 'a']);
+    expect(meta.customGroups?.some((x) => x.groupId === '555')).toBe(true);
   });
 });

@@ -239,29 +239,61 @@ describe('我的小组：自定义组增删 + 最近看过', () => {
     expect(shadow.textContent).toContain('已加入');
   });
 
-  it('「＋ 添加」能认出组号/链接，抓组页后落进列表', async () => {
-    const groupPage = `<!doctype html><html><body>
-      <div id="group-info"><h1>新加的小组</h1><img src="https://img/new.jpg"><span class="member-num">1200人</span></div>
-      <table class="olt"><tr class="th"><td>讨论</td></tr>
-        <tr><td class="title"><a href="/group/topic/1/">帖子</a></td><td><a href="/people/a/">甲</a></td><td>1</td><td class="time">12-13</td></tr>
-      </table></body></html>`;
+  it('「＋ 添加」按名字搜索，点结果里的「添加」落进列表', async () => {
+    const searchHtml = `<!doctype html><html><body><div class="group-list"><ul>
+      <li><div class="pic"><a class="nbg" href="https://www.douban.com/group/777/" title="音综摸鱼组"><img src="https://img/new.jpg"></a></div>
+        <div class="title"><h3><a href="https://www.douban.com/group/777/">音综摸鱼组</a></h3></div>
+        <div class="num">1200 人</div></li>
+      <li><div class="pic"><a class="nbg" href="https://www.douban.com/group/888/" title="别的组"><img src="https://img/b.jpg"></a></div>
+        <div class="title"><h3><a href="https://www.douban.com/group/888/">别的组</a></h3></div>
+        <div class="num">10 人</div></li>
+    </ul></div></body></html>`;
+    const fetched: string[] = [];
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes('/group/777/')) return new Response(groupPage, { status: 200 });
+      fetched.push(url);
+      if (url.includes('/group/search')) return new Response(searchHtml, { status: 200 });
       return new Response(joinsPage, { status: 200 });
     }) as typeof fetch;
 
     const shadow = bootDirectory(joinsPage);
     shadow.querySelector<HTMLElement>('[data-mact="add"]')!.click();
     const input = shadow.querySelector<HTMLInputElement>('[data-role="add-input"]')!;
-    input.value = 'https://www.douban.com/group/777/';
-    shadow.querySelector<HTMLElement>('[data-a="confirm"]')!.click();
+    input.value = '音综';
+    const win = globalThis as unknown as { window: { Event: new (type: string, init?: unknown) => Event } };
+    input.dispatchEvent(new win.window.Event('input', { bubbles: true }));
+    shadow.querySelector<HTMLElement>('[data-a="search"]')!.click();
     await new Promise((r) => setTimeout(r, 80));
+
+    expect(fetched.some((u) => u.includes('/group/search') && u.includes('%E9%9F%B3%E7%BB%BC'))).toBe(true);
+    const hit = shadow.querySelector<HTMLElement>('.nu-add-hit')!;
+    expect(hit.textContent).toContain('音综摸鱼组');
+    shadow.querySelector<HTMLElement>('[data-a="pick"][data-gid="777"]')!.click();
+    await new Promise((r) => setTimeout(r, 30));
 
     const card = shadow.querySelector<HTMLElement>('.nu-dir-card[data-gid="777"]');
     expect(card).toBeTruthy();
-    expect(card!.textContent).toContain('新加的小组');
+    expect(card!.textContent).toContain('音综摸鱼组');
+    expect(card!.querySelector('[data-drag]')).toBeTruthy();
   });
+
+  it('以前逛过但没加入的组：不标「已加入」，可以删也可以拖', async () => {
+    const shadow = bootDirectory(joinsPage, {
+      visits: { '555': { count: 3, lastVisitedAt: Date.now(), name: '逛过的组', url: 'https://www.douban.com/group/555/' } },
+      pinnedIds: [],
+      pinnedInitialized: true,
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    const card = shadow.querySelector<HTMLElement>('.nu-dir-card[data-gid="555"]')!;
+    expect(card).toBeTruthy();
+    expect(card.textContent).not.toContain('已加入');
+    expect(card.querySelector('[data-mact="remove"]')).toBeTruthy();
+    expect(card.querySelector('[data-drag]')).toBeTruthy();
+
+    card.querySelector<HTMLElement>('[data-mact="remove"]')!.click();
+    expect(shadow.querySelector('.nu-dir-card[data-gid="555"]')).toBeNull();
+  });
+
 });
 
 describe('准原生视图交互：过滤、倒序、融合 AI 入口、切回原网页、大图灯箱', () => {
