@@ -1716,7 +1716,17 @@ function renderTopicShell(
 
     const darkIcon = wrap.classList.contains('dark') ? '☀️' : '🌙';
     const cachedStarts = sortedStarts();
-    const fullyLoaded = !hasNextPage();
+    // 「缓存全部」必须每一页都在，不能用「后面没有下一页」来推断：
+    // 直接跳到最后一页时后面当然没有下一页，但前面八页可能压根没加载过。
+    const pageStartsAll = (): number[] => {
+      const out: number[] = [];
+      for (let s = 0; s < totalPages * pageSize; s += pageSize) out.push(s);
+      return out;
+    };
+    const missingStarts = pageStartsAll().filter((s) => !pages.has(s));
+    const fullyLoaded = missingStarts.length === 0;
+    // 后面没有下一页、但前面还有没缓存的页：给一个「往前补」的按钮
+    const olderMissing = missingStarts.filter((s) => s < (cachedStarts[0] ?? 0));
     const prevPageNo = Math.max(1, minStart() / pageSize);
     const nextPageNo = Math.floor(maxStart() / pageSize) + 2;
 
@@ -1852,9 +1862,16 @@ function renderTopicShell(
       ${
         fullyLoaded
           ? `<div class="nu-page-edge done">已缓存全部 ${totalPages} 页（${flat.length} 层）· 可无缝上下滚动</div>`
-          : `<button class="nu-page-edge" data-act="load-more" ${loadingNext ? 'disabled' : ''}>${
-              loadingNext ? '正在加载下一页…' : `↓ 加载第 ${nextPageNo} 页（缓存 ${cachedStarts.length}/${totalPages} 页）`
-            }</button>`
+          : hasNextPage()
+            ? `<button class="nu-page-edge" data-act="load-more" ${loadingNext ? 'disabled' : ''}>${
+                loadingNext ? '正在加载下一页…' : `↓ 加载第 ${nextPageNo} 页（缓存 ${cachedStarts.length}/${totalPages} 页）`
+              }</button>`
+            : olderMissing.length > 0
+              ? `<div class="nu-page-edge done">已缓存 ${cachedStarts.length}/${totalPages} 页（${flat.length} 层）</div>
+                 <button class="nu-page-edge" data-act="load-gap" data-start="${olderMissing[olderMissing.length - 1]}">↑ 前面还有 ${
+                   olderMissing.length
+                 } 页没缓存 · 补第 ${Math.floor((olderMissing[olderMissing.length - 1] ?? 0) / pageSize) + 1} 页</button>`
+              : `<div class="nu-page-edge done">已缓存 ${cachedStarts.length}/${totalPages} 页（${flat.length} 层）</div>`
       }
 
       <div class="nu-bottom-bar">
