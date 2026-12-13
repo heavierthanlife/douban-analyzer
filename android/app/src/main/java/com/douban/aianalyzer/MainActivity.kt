@@ -338,8 +338,9 @@ class MainActivity : AppCompatActivity() {
                 applyShellTheme(theme)
             },
             onOpenInApp = { url ->
-                // 从设置页打开豆列：走 App 内的详情层，不跳出浏览器
-                bottomNav.selectedItemId = R.id.nav_group
+                // 走 App 内的详情层，不跳出浏览器。
+                // 不要在这里切底栏：详情层会自己记住「从哪一层点进来的」（main / mine / utility），
+                // 以前强行切到小组，导致从「我的 → 豆列」点进去再返回会掉回小组列表。
                 openDetailPage(url)
             },
             onNativeUiChanged = { on ->
@@ -1076,8 +1077,9 @@ class MainActivity : AppCompatActivity() {
         btnSearch.visibility = View.VISIBLE
         btnUaMode.visibility = View.VISIBLE
         btnBackGroup.visibility = View.GONE
+        // 只在从没加载过时才铺首页；切走再切回来保持离开时的页面与滚动位置
         val cur = mineWebView.url ?: ""
-        if (cur.isBlank() || cur == "about:blank" || !DoubanRouter.isNoticePage(cur)) {
+        if (cur.isBlank() || cur == "about:blank") {
             loadDoubanUrl(mineWebView, DoubanRouter.NOTICE_HOME)
             updateTopBarForUrl(DoubanRouter.NOTICE_HOME, null)
         } else {
@@ -1094,12 +1096,12 @@ class MainActivity : AppCompatActivity() {
         btnSearch.visibility = View.GONE
         btnUaMode.visibility = View.VISIBLE
         val cur = utilityWebView.url ?: ""
+        // 只在「第一次进这个功能」或明确要求刷新时加载；
+        // 切走再切回来保持离开时所在的页面（以前按 URL 猜 kind，一不匹配就整页重载成首页）
         val needLoad = forceReload ||
             lastUtilityKind != kind ||
             cur.isBlank() ||
-            cur == "about:blank" ||
-            (kind == "doumail" && !cur.contains("/doumail")) ||
-            (kind == "account" && !cur.contains("/accounts") && !cur.contains("/passport"))
+            cur == "about:blank"
         lastUtilityKind = kind
         if (needLoad) {
             pendingUtilityHistoryClear = true
