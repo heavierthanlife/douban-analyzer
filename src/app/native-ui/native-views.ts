@@ -1245,8 +1245,12 @@ function renderTopicShell(
   let loadingPrev = false;
   let restoreFloor = 0;
   let savedFloorTimer: number | null = null;
-  /** 被折叠但用户点开看过的楼层 */
-  const unfolded = new Set<string>();
+  /**
+   * 豆瓣把某些回复标成「已折叠」，但默认**照样展示**——
+   * 折叠只是豆瓣的排序倾向，不是删除；用户要能直接读到。
+   * 只有自己手动点收起的楼层才进这个集合。
+   */
+  const foldedCollapsed = new Set<string>();
 
   // ---------- 缓存：先把「上次看过的页」铺回来，能无缝上下刷 ----------
   const cachedTopic = readCachedTopic(post.topicId);
@@ -1371,12 +1375,12 @@ function renderTopicShell(
             ${
               c.isFolded
                 ? `<div class="nu-folded-tip" data-act="unfold" data-cid="${escapeHtml(c.cid)}">${
-                    unfolded.has(c.cid) ? '已折叠的回复（点击收起）' : '该回复已被折叠 · 点击展开'
+                    foldedCollapsed.has(c.cid) ? '豆瓣把这条折叠了 · 点击展开' : '豆瓣折叠了这条（内容照常显示） · 点击收起'
                   }</div>`
                 : ''
             }
             <div class="nu-comment-body" data-role="comment-body" data-cid="${escapeHtml(c.cid)}" ${
-              c.isFolded && !unfolded.has(c.cid) ? 'style="display:none"' : ''
+              c.isFolded && foldedCollapsed.has(c.cid) ? 'style="display:none"' : ''
             }>${c.contentHtml}</div>
           </div>`;
 
@@ -2109,8 +2113,8 @@ function renderTopicShell(
       case 'unfold': {
         const cid = actEl.dataset['cid'] ?? '';
         if (!cid) break;
-        if (unfolded.has(cid)) unfolded.delete(cid);
-        else unfolded.add(cid);
+        if (foldedCollapsed.has(cid)) foldedCollapsed.delete(cid);
+        else foldedCollapsed.add(cid);
         paint();
         break;
       }

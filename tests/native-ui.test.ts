@@ -669,6 +669,47 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(shadow.textContent).toContain('已经到底了');
   });
 
+  it('豆瓣标「已折叠」的回复默认照常显示，只有自己点收起才隐藏', async () => {
+    const html = `<!doctype html><html><body><div id="content">
+      <h1>折叠测试楼</h1>
+      <div class="topic-content"><div class="topic-doc">
+        <h3><span class="from">来自: <a href="/people/op1/">楼主</a></span></h3>
+        <div class="topic-richtext"><p>主楼</p></div>
+      </div></div>
+      <ul id="comments">
+        <li class="comment-item" data-cid="c1"><div class="reply-doc">
+          <div class="bg-img-green"><h4><a href="/people/u1/">甲</a></h4></div>
+          <p class="reply-content">正常回复</p>
+        </div></li>
+        <li class="comment-item folded" data-cid="c2"><div class="reply-doc">
+          <div class="bg-img-green"><h4><a href="/people/u2/">乙</a></h4></div>
+          <div class="folded-tip">该回复已被折叠</div>
+          <p class="reply-content">折叠了但我还是要看的内容</p>
+        </div></li>
+      </ul>
+    </div></body></html>`;
+    globalThis.fetch = (async () => new Response(html, { status: 200 })) as typeof fetch;
+
+    const { shadow } = bootTopic(html, 'https://www.douban.com/group/topic/9/');
+
+    // 折叠 ≠ 删除：正文默认就在，不点也能读
+    const folded = shadow.querySelector<HTMLElement>('[data-role="comment-body"][data-cid="c2"]');
+    expect(folded).toBeTruthy();
+    expect(folded!.style.display).not.toBe('none');
+    expect(folded!.textContent).toContain('折叠了但我还是要看的内容');
+    // 正常楼层不受影响
+    expect(shadow.textContent).toContain('正常回复');
+
+    // 提示写明是「豆瓣折叠」，并且可以手动收起/展开
+    const tip = shadow.querySelector<HTMLElement>('.nu-folded-tip')!;
+    expect(tip.textContent).toContain('豆瓣折叠了这条');
+    tip.click();
+    expect(shadow.querySelector<HTMLElement>('[data-role="comment-body"][data-cid="c2"]')!.style.display).toBe('none');
+    expect(shadow.querySelector<HTMLElement>('.nu-folded-tip')!.textContent).toContain('点击展开');
+    shadow.querySelector<HTMLElement>('.nu-folded-tip')!.click();
+    expect(shadow.querySelector<HTMLElement>('[data-role="comment-body"][data-cid="c2"]')!.style.display).not.toBe('none');
+  });
+
   it('第 2 页打开时，点「加载第 1 页」会把上一页拼到最前面，楼层连成一条线', async () => {
     const page2 = talksPage(100, 2, 3, ['p2a', 'p2b'], replyForm(true));
     const page1 = talksPage(0, 1, 3, ['p1a', 'p1b', 'p1c'], replyForm(true));
