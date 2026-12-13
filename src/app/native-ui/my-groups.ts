@@ -472,3 +472,43 @@ export function dragIndexFrom(rects: Array<{ top: number; height: number }>, cli
   }
   return rects.length - 1;
 }
+
+/**
+ * 从列表里彻底移除一个「不是已加入」的组。
+ *
+ * 之前只删 customGroups，于是「以前逛过、没加入」的组（来自 visits）删了又冒出来。
+ * 现在把 visits / cachedGroups 里的痕迹一并清掉；已加入的组由同步重新写回，
+ * 所以调用方要先拦住 joined 的组。
+ */
+export function removeDirectoryGroup(meta: GroupDirectoryMeta, groupId: string): GroupDirectoryMeta {
+  const visits = { ...meta.visits };
+  delete visits[groupId];
+  return {
+    ...meta,
+    visits,
+    customGroups: (meta.customGroups ?? []).filter((g) => g.groupId !== groupId),
+    customOrder: (meta.customOrder ?? []).filter((id) => id !== groupId),
+    cachedGroups: (meta.cachedGroups ?? []).filter((g) => g.groupId !== groupId),
+    pinnedIds: meta.pinnedIds.filter((id) => id !== groupId),
+  };
+}
+
+/**
+ * 把任意一个组拖到指定位置（不限自定义组）。
+ * 拖动一个「以前逛过」的组时，先把它收进 customGroups，再按新顺序排。
+ */
+export function moveGroup(
+  meta: GroupDirectoryMeta,
+  group: DirectoryGroup,
+  toIndex: number,
+): GroupDirectoryMeta {
+  const base = isCustomGroup(meta, group.groupId) ? meta : addCustomGroup(meta, group);
+  const ids = [...(base.customOrder ?? [])].filter((id) => isCustomGroup(base, id));
+  if (!ids.includes(group.groupId)) ids.push(group.groupId);
+  const from = ids.indexOf(group.groupId);
+  if (from < 0) return meta;
+  ids.splice(from, 1);
+  const to = Math.max(0, Math.min(ids.length, Math.trunc(toIndex)));
+  ids.splice(to, 0, group.groupId);
+  return { ...base, customOrder: ids };
+}

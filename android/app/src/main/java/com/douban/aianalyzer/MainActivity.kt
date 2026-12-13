@@ -63,7 +63,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnBack: ImageButton
     private lateinit var tvTitle: TextView
     private lateinit var btnBackGroup: TextView
-    private lateinit var btnSearch: ImageButton
+    private lateinit var btnSearch: TextView
     private lateinit var btnUaMode: TextView
     private lateinit var btnRefresh: ImageButton
 
@@ -359,7 +359,7 @@ class MainActivity : AppCompatActivity() {
         tvTitle.setTextColor(fgText)
         btnBack.imageTintList = ColorStateList.valueOf(fgText)
         btnRefresh.imageTintList = ColorStateList.valueOf(fgMuted)
-        btnSearch.imageTintList = ColorStateList.valueOf(accent)
+        btnSearch.setTextColor(accent)
         btnUaMode.setTextColor(accent)
         bottomNav.itemIconTintList = ColorStateList.valueOf(accent)
         bottomNav.itemTextColor = ColorStateList.valueOf(fgText)
