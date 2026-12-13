@@ -9,10 +9,6 @@
         android:icon="@drawable/ic_nav_mine"
         android:title="@string/tab_mine" />
     <item
-        android:id="@+id/nav_doumail"
-        android:icon="@drawable/ic_nav_mail"
-        android:title="@string/tab_doumail" />
-    <item
         android:id="@+id/nav_account"
         android:icon="@drawable/ic_nav_account"
         android:title="@string/tab_account" />

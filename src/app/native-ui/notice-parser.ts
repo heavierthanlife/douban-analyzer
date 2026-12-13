@@ -21,7 +21,7 @@
  * 解析一律「多策略 + 不抛错」：豆瓣改版时宁可少抓几条，也不能把整个「我的」页搞崩。
  */
 
-import type { MyDoulist, NoticeEntry } from './mine-data.js';
+import type { DoumailEntry, MyDoulist, NoticeEntry } from './mine-data.js';
 
 function text(el: Element | null | undefined): string {
   return (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
@@ -189,4 +189,71 @@ export function parseMyDoulistsFromDoc(
 /** 页面里有多少条通知（诊断用：解析不出来的直接原因是页面上就没有） */
 export function countNoticeNodes(doc: Document): number {
   return doc.querySelectorAll('.notification-list > *, .item-req').length;
+}
+
+/**
+ * 私信列表（实测 2026-12，登录态 /doumail/）：
+ *
+ *   ul > li
+ *     div.pic  > a[href=/people/<uid>/] > img       头像
+ *     div.title
+ *       div.sender > span.time(2026-06-10) span.from(发信人)
+ *       p > a.url[href=/doumail/<uid>/]             摘要 + 会话链接
+ *     div.select / div.operations                   勾选、投诉、删除（不渲染）
+ *
+ * 列表按豆瓣自己的顺序（时间倒序），不分页解析 —— 只取当前这一页（和网页一致）。
+ */
+export function parseDoumailFromDoc(doc: Document, baseUrl = 'https://www.douban.com/doumail/'): DoumailEntry[] {
+  const out: DoumailEntry[] = [];
+  const seen = new Set<string>();
+
+  let nodes = Array.from(doc.querySelectorAll('.doumail-list > li, .doumail-list li'));
+  if (nodes.length === 0) nodes = Array.from(doc.querySelectorAll('ul > li')).filter((li) =>
+    Boolean(li.querySelector('a[href*="/doumail/"]')),
+  );
+
+  for (const li of nodes) {
+    const link =
+      li.querySelector<HTMLAnchorElement>('.title p a.url[href*="/doumail/"]') ??
+      li.querySelector<HTMLAnchorElement>('a[href*="/doumail/"]');
+    const href = link?.getAttribute('href') ?? '';
+    const id = /\/doumail\/(\d+)/.exec(href)?.[1] ?? '';
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+
+    const name = text(li.querySelector('.sender .from')) || text(li.querySelector('.sender')) || '';
+    const createdAt = text(li.querySelector('.sender .time')) || text(li.querySelector('.time'));
+    const excerpt = text(link) || text(li.querySelector('.title p')) || '';
+    const avatar = li.querySelector<HTMLImageElement>('.pic img, img')?.getAttribute('src') ?? '';
+    const at = (() => {
+      const m = /(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{2}):(\d{2}))?/.exec(createdAt);
+      if (!m) return 0;
+      const t = new Date(
+        Number(m[1]),
+        Number(m[2]) - 1,
+        Number(m[3]),
+        Number(m[4] ?? '0'),
+        Number(m[5] ?? '0'),
+      ).getTime();
+      return Number.isFinite(t) ? t : 0;
+    })();
+
+    out.push({
+      id,
+      name: name.slice(0, 30) || `私信 ${id}`,
+      excerpt: excerpt.slice(0, 120),
+      createdAt,
+      at,
+      url: abs(href, baseUrl),
+      ...(avatar ? { avatar: abs(avatar, baseUrl) } : {}),
+    });
+  }
+  return out;
+}
+
+/** 私信未读数：页面上写的是「豆邮 (3未读)」，解析不出就当 0 */
+export function parseDoumailUnread(doc: Document): number {
+  const body = text(doc.body ?? doc.documentElement).slice(0, 2000);
+  const m = /豆邮\s*[(（]\s*(\d+)\s*未读/i.exec(body);
+  return m?.[1] ? Number.parseInt(m[1], 10) : 0;
 }

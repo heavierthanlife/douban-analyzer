@@ -78,6 +78,17 @@ function boot(seedCaches = true, theme = 'light'): Booted {
         url: 'https://www.douban.com/group/topic/508297693/?start=0#6874719914',
       },
     ]);
+    writeMineCache(MINE_KEYS.dm, [
+      {
+        id: '140152931',
+        name: '仿身泪滴',
+        avatar: 'https://img3.doubanio.com/icon/u140152931-28.webp',
+        excerpt: '加绿泡了~',
+        createdAt: '2026-06-10',
+        at: new Date(2026, 5, 10).getTime(),
+        url: 'https://www.douban.com/doumail/140152931/',
+      },
+    ]);
     writeMineCache(MINE_KEYS.replies, [
       {
         id: '15600000001',
@@ -136,12 +147,12 @@ describe('「我的」页：三段 + 列表 + 跳转', () => {
   it('默认打开「豆列」，三段标题带数量', () => {
     const { shadow } = boot();
     expect(shadow.textContent).toContain('我创建的豆列');
-    expect(chips(shadow)).toEqual(['📚 豆列 2', '👍 获赞 1', '💬 回复 1']);
+    expect(chips(shadow)).toEqual(['豆列 2', '获赞 1', '回复 1', '私信 1']);
   });
 
   it('工具条不再堆一排 chips：三段等宽 + 刷新/更多两个图标', () => {
     const { shadow } = boot();
-    expect(shadow.querySelectorAll('.nu-mine-tabs .nu-mine-tab')).toHaveLength(3);
+    expect(shadow.querySelectorAll('.nu-mine-tabs .nu-mine-tab')).toHaveLength(4);
     expect(shadow.querySelectorAll('.nu-mine-icon')).toHaveLength(2);
     // 导出与原网页收进「⋯」抽屉，主界面不再有这些按钮
     expect(shadow.querySelector('[data-mine="export-md"]')).toBeNull();
@@ -203,6 +214,19 @@ describe('弹层主题：抽屉不再是永远明亮', () => {
   });
 });
 
+describe('「我的」页：私信段', () => {
+  it('列出会话（昵称 + 摘要 + 时间），点开走原生桥进会话', () => {
+    const { shadow, opened } = boot();
+    shadow.querySelector<HTMLElement>('[data-mine="tab"][data-tab="dm"]')!.click();
+    expect(shadow.textContent).toContain('我的私信');
+    expect(shadow.textContent).toContain('仿身泪滴');
+    expect(shadow.textContent).toContain('加绿泡了');
+
+    shadow.querySelector<HTMLElement>('[data-mine="open-dm"]')!.click();
+    expect(opened).toEqual(['https://www.douban.com/doumail/140152931/']);
+  });
+});
+
 describe('「我的」页：缓存导出', () => {
   it('导出 Markdown 走原生桥 saveDownload，内容含三段', () => {
     const { shadow, saved } = boot();
@@ -215,6 +239,7 @@ describe('「我的」页：缓存导出', () => {
     expect(text).toContain('🔒私密');
     expect(text).toContain('## 获赞（1）');
     expect(text).toContain('## 收到回复（1）');
+    expect(text).toContain('## 私信（1）');
   });
 
   it('导出 JSON 是合法结构', () => {
