@@ -564,6 +564,17 @@ class JsBridgeEndpoint(
     @JavascriptInterface
     fun setDarkMode(dark: Boolean) = host.applyDarkModeFromJs(dark)
 
+    /**
+     * 网页换了六套主题之一 → 原生标题栏 / 底栏 / 状态栏跟着换。
+     *
+     * 注意：这个方法**必须**在 JsBridgeEndpoint 上再转发一次。
+     * 网页里的 window.__DA_ANDROID__ 是这个端点，不是 BridgeHost；
+     * v155 只在 BridgeHost 上加了这个方法，于是网页拿到的是 undefined，
+     * 主题通知从来没到过宿主，壳永远停在启动时读到的那个主题。
+     */
+    @JavascriptInterface
+    fun setChromeTheme(theme: String) = host.setChromeTheme(theme)
+
     @JavascriptInterface
     fun setOverlayOpen(open: Boolean) = host.setOverlayOpen(role, open)
 

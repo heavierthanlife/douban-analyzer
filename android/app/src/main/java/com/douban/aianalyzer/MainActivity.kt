@@ -318,6 +318,9 @@ class MainActivity : AppCompatActivity() {
             onDarkModeChanged = { dark ->
                 isDarkMode = dark
                 uiPrefs.edit().putBoolean("dark_mode", dark).apply()
+                // 兜底：老网页 bundle 只发 setDarkMode（没有 setChromeTheme）。
+                // 明暗跟当前主题对不上时，先把壳退化到 dark / light，至少不会一直亮着。
+                if (paletteOf(currentTheme).dark != dark) applyShellTheme(if (dark) "dark" else "light")
                 mainWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
                 detailWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
                 utilityWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
@@ -379,7 +382,7 @@ class MainActivity : AppCompatActivity() {
         else -> ShellPalette("#F2F3F5", "#FBFCFD", "#1F2328", "#6B7770", "#E3E6EA", "#008F17", false)
     }
 
-    /** 读网页存在共享存储里的主题名；没存过就按旧的 darkMode 回落 */
+    /** 网页存进共享存储的主题名；读不到或值不认识就按旧的 darkMode 回落 */
     private fun readStoredTheme(): String {
         val raw = try {
             bridgeHost.storageGet("[\"da_theme_v1\"]")
@@ -387,12 +390,18 @@ class MainActivity : AppCompatActivity() {
             ""
         }
         val name = try {
-            org.json.JSONObject(raw).optString("da_theme_v1", "")
+            // 值可能是 "sepia"，也可能是被二次编码的 "\"sepia\""：去掉引号再做白名单判断
+            org.json.JSONObject(raw).opt("da_theme_v1")?.toString()?.trim()?.trim('"')?.lowercase().orEmpty()
         } catch (_: Exception) {
             ""
         }
-        if (name.isNotBlank()) return name
+        if (name in THEME_IDS) return name
         return if (readStoredDarkMode()) "dark" else "light"
+    }
+
+    private companion object {
+        /** 六套主题 id，和网页 theme.ts 的 THEMES 一一对应 */
+        val THEME_IDS = setOf("light", "dark", "mint", "sepia", "ocean", "night")
     }
 
     private fun applyStoredChromeTheme() {

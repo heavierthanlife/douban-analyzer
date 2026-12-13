@@ -5,67 +5,166 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>豆瓣AI分析助手 · 设置</title>
     <style>
+      /*
+       * 六套主题：和爬楼界面（native-ui）同一套 id 与色值。
+       * 设置页不自己留存开关，只读共享键 da_theme_v1 并把这些变量套到 body[data-theme]。
+       * 每套都必须把变量写全 —— 漏一个就会从 :root（明亮）继承，深色主题上直接不可读。
+       */
       :root {
         color-scheme: light;
         --bg: #f7f8fa;
+        --bg-grad: linear-gradient(135deg, #f2f6f8 0%, #eef3f5 50%, #f7f8fa 100%);
         --card: #ffffff;
         --text: #1f2328;
         --muted: #6e7781;
         --line: #e3e6ea;
         --accent: #2e7d32;
         --accent-soft: rgba(46, 125, 50, 0.1);
+        --accent-fg: #ffffff;
+        --head: #1f3a22;
+        --sub-head: #44584b;
+        --input-bg: #fafbfc;
         --warn: #8a6d3b;
+        --warn-bg: rgba(46, 125, 50, 0.07);
+        --danger: #b3261e;
+        --danger-line: rgba(179, 38, 30, 0.35);
+        --danger-bg: rgba(179, 38, 30, 0.07);
+        --plan-fg: #a1791b;
+        --plan-line: #c9a227;
+        --plan-bg: rgba(201, 162, 39, 0.08);
+        --toast-bg: #263238;
+        --toast-fg: #ffffff;
+        --shadow: 0 1px 2px rgba(31, 58, 34, 0.05);
       }
-      /* 六套主题：和爬楼界面同一套，设置页只读同一个键、不再自己留开关 */
       body[data-theme="dark"] {
         color-scheme: dark;
         --bg: #14171a;
+        --bg-grad: #14171a;
         --card: #1c1f24;
         --text: #e6e8eb;
         --muted: #9aa4ae;
         --line: #2b3038;
         --accent: #81c784;
         --accent-soft: rgba(129, 199, 132, 0.14);
+        --accent-fg: #10161a;
+        --head: #d8e8da;
+        --sub-head: #9aa4ae;
+        --input-bg: #23272d;
+        --warn: #d4b06a;
+        --warn-bg: rgba(74, 222, 128, 0.08);
+        --danger: #ef9a9a;
+        --danger-line: rgba(240, 138, 132, 0.4);
+        --danger-bg: rgba(240, 138, 132, 0.1);
+        --plan-fg: #e0c060;
+        --plan-line: rgba(201, 162, 39, 0.55);
+        --plan-bg: rgba(201, 162, 39, 0.14);
+        --toast-bg: #2f343a;
+        --toast-fg: #e6e8eb;
+        --shadow: none;
       }
       body[data-theme="night"] {
         color-scheme: dark;
         --bg: #0f1724;
+        --bg-grad: #0f1724;
         --card: #182231;
         --text: #e4ebf5;
         --muted: #93a5bb;
         --line: #29374a;
         --accent: #5aa9e6;
         --accent-soft: rgba(90, 169, 230, 0.18);
+        --accent-fg: #0b1522;
+        --head: #dce8f6;
+        --sub-head: #9fb4cd;
+        --input-bg: #131c29;
+        --warn: #d4b06a;
+        --warn-bg: rgba(90, 169, 230, 0.1);
+        --danger: #f08a84;
+        --danger-line: rgba(240, 138, 132, 0.4);
+        --danger-bg: rgba(240, 138, 132, 0.1);
+        --plan-fg: #e0c060;
+        --plan-line: rgba(201, 162, 39, 0.55);
+        --plan-bg: rgba(201, 162, 39, 0.14);
+        --toast-bg: #1b2534;
+        --toast-fg: #e4ebf5;
+        --shadow: none;
       }
       body[data-theme="mint"] {
         color-scheme: light;
         --bg: #eaf5ec;
+        --bg-grad: linear-gradient(135deg, #eef8f0 0%, #e6f3e9 55%, #edf7ef 100%);
         --card: #ffffff;
         --text: #1c2b21;
         --muted: #5f7266;
         --line: #d6e8da;
         --accent: #2e963d;
         --accent-soft: rgba(46, 150, 61, 0.12);
+        --accent-fg: #ffffff;
+        --head: #1c3a25;
+        --sub-head: #44604d;
+        --input-bg: #f6fbf7;
+        --warn: #7a5f2d;
+        --warn-bg: rgba(46, 150, 61, 0.08);
+        --danger: #b3261e;
+        --danger-line: rgba(179, 38, 30, 0.3);
+        --danger-bg: rgba(179, 38, 30, 0.06);
+        --plan-fg: #8a6a12;
+        --plan-line: #c9a227;
+        --plan-bg: rgba(201, 162, 39, 0.08);
+        --toast-bg: #22302a;
+        --toast-fg: #ffffff;
+        --shadow: 0 1px 2px rgba(28, 58, 37, 0.05);
       }
       body[data-theme="sepia"] {
         color-scheme: light;
         --bg: #f4ecdd;
+        --bg-grad: linear-gradient(135deg, #f8f2e6 0%, #f2e8d6 55%, #f6efe2 100%);
         --card: #fffcf4;
         --text: #3a3125;
         --muted: #7c6f5c;
         --line: #e2d5bf;
         --accent: #2f7d43;
         --accent-soft: rgba(47, 125, 67, 0.12);
+        --accent-fg: #ffffff;
+        --head: #3a3125;
+        --sub-head: #5a4c39;
+        --input-bg: #fbf5e9;
+        --warn: #7a5f2d;
+        --warn-bg: rgba(47, 125, 67, 0.08);
+        --danger: #a3342b;
+        --danger-line: rgba(163, 52, 43, 0.32);
+        --danger-bg: rgba(163, 52, 43, 0.07);
+        --plan-fg: #8a6a12;
+        --plan-line: #c9a227;
+        --plan-bg: rgba(201, 162, 39, 0.08);
+        --toast-bg: #3a3125;
+        --toast-fg: #fff8ea;
+        --shadow: 0 1px 2px rgba(58, 49, 37, 0.06);
       }
       body[data-theme="ocean"] {
         color-scheme: light;
         --bg: #e9f2f9;
+        --bg-grad: linear-gradient(135deg, #eff7fc 0%, #e4f0f9 55%, #edf6fc 100%);
         --card: #ffffff;
         --text: #1a2a35;
         --muted: #5c7284;
         --line: #d3e2ee;
         --accent: #1f7bb0;
         --accent-soft: rgba(31, 123, 176, 0.12);
+        --accent-fg: #ffffff;
+        --head: #12283a;
+        --sub-head: #3f5a6d;
+        --input-bg: #f4fafd;
+        --warn: #6b5c25;
+        --warn-bg: rgba(31, 123, 176, 0.08);
+        --danger: #b3261e;
+        --danger-line: rgba(179, 38, 30, 0.3);
+        --danger-bg: rgba(179, 38, 30, 0.06);
+        --plan-fg: #8a6a12;
+        --plan-line: #c9a227;
+        --plan-bg: rgba(201, 162, 39, 0.08);
+        --toast-bg: #1d2f3d;
+        --toast-fg: #ffffff;
+        --shadow: 0 1px 2px rgba(18, 40, 58, 0.05);
       }
       * { box-sizing: border-box; }
       body {
@@ -170,9 +269,12 @@
         color: var(--muted);
         white-space: nowrap;
       }
-      .badge.plan { border-color: #c9a227; color: #a1791b; background: rgba(201, 162, 39, 0.08); }
-      body.theme-dark .badge.plan { color: #e0c060; }
-      .badge.verified { border-color: rgba(46, 125, 50, 0.4); color: var(--accent); }
+      .badge.plan {
+        border-color: var(--plan-line);
+        color: var(--plan-fg);
+        background: var(--plan-bg);
+      }
+      .badge.verified { border-color: var(--accent-soft); color: var(--accent); }
 
       .detail-empty { color: var(--muted); padding: 40px 12px; text-align: center; }
       .field { margin-bottom: 14px; }
@@ -205,20 +307,18 @@
         cursor: pointer;
       }
       button:hover { border-color: var(--accent); }
-      button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-      body.theme-dark button.primary { color: #10161a; }
+      button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
       button:disabled { opacity: 0.5; cursor: default; }
       .hint { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
       .result-ok { color: var(--accent); font-size: 13px; margin-top: 8px; }
-      .result-fail { color: #b3261e; font-size: 13px; margin-top: 8px; }
-      body.theme-dark .result-fail { color: #ef9a9a; }
+      .result-fail { color: var(--danger); font-size: 13px; margin-top: 8px; }
       .note {
-        font-size: 12px; color: var(--warn); background: rgba(201, 162, 39, 0.1);
+        font-size: 12px; color: var(--warn); background: var(--warn-bg);
         padding: 8px 10px; border-radius: 8px; margin-bottom: 12px;
       }
       .toast {
         position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%);
-        background: #263238; color: #fff; padding: 10px 18px; border-radius: 22px;
+        background: var(--toast-bg); color: var(--toast-fg); padding: 10px 18px; border-radius: 22px;
         font-size: 13px; opacity: 0; pointer-events: none; transition: opacity 0.2s ease;
         z-index: 9999;
       }
@@ -306,46 +406,19 @@
       }
       .tour-row:hover .tour-row-btn { border-color: var(--accent); color: var(--accent); }
     </style>
-    <!-- v3.1 主题：恢复 v2 的浅绿护眼底，降低对比；深色不再纯黑 -->
+    <!-- 页面骨架：所有颜色都取自上面那套主题变量，六套主题自动成套生效 -->
     <style>
-      :root {
-        --bg-grad: linear-gradient(135deg, #f0f4f0 0%, #e8f0e8 50%, #f5f5f5 100%);
-        --card: #ffffff;
-        --text: #1f2328;
-        --muted: #6b7770;
-        --line: #dfe8df;
-        --accent: #00b51d;
-        --accent-soft: rgba(0, 181, 29, 0.1);
-        --input-bg: #fafafa;
-        --warn: #8a6d3b;
-        --warn-bg: rgba(0, 181, 29, 0.07);
-      }
-      body.theme-dark {
-        color-scheme: dark;
-        --bg-grad: #1e1e1e;
-        --card: #2a2a2a;
-        --text: #e8e8e8;
-        --muted: #9a9a9a;
-        --line: #3a3a3a;
-        --accent: #4ade80;
-        --accent-soft: rgba(74, 222, 128, 0.14);
-        --input-bg: #232323;
-        --warn: #d4b06a;
-        --warn-bg: rgba(74, 222, 128, 0.08);
-      }
       body {
         background: var(--bg-grad);
         color: var(--text);
       }
-      header.top h1 { color: #1f3a22; }
-      body.theme-dark header.top h1 { color: #d8e8da; }
+      header.top h1 { color: var(--head); }
       .card {
         background: var(--card);
         border-color: var(--line);
-        box-shadow: 0 1px 2px rgba(31, 58, 34, 0.04);
+        box-shadow: var(--shadow);
       }
-      .card > h2 { color: #4b6b50; }
-      body.theme-dark .card > h2 { color: #9a9a9a; }
+      .card > h2 { color: var(--sub-head); }
       input[type="text"], input[type="password"], input[type="number"], select, textarea {
         background: var(--input-bg);
         border-color: var(--line);
@@ -356,10 +429,9 @@
         background: var(--card);
       }
       button { border-color: var(--line); background: var(--card); color: var(--text); }
-      button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-      body.theme-dark button.primary { color: #10230f; }
+      button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
       .ro { background: var(--input-bg); border-color: var(--line); }
-      .badge.verified { border-color: rgba(0, 181, 29, 0.45); color: var(--accent); }
+      .badge.verified { border-color: var(--accent-soft); color: var(--accent); }
       .note, .warn { color: var(--warn); background: var(--warn-bg); }
       .saved-head { display: flex; align-items: baseline; gap: 10px; margin: 0 0 8px; }
       .saved-head .hint { margin: 0; }
@@ -380,19 +452,16 @@
         border: none; border-left: 1px solid var(--line); background: transparent;
         color: var(--muted); cursor: pointer; padding: 0 9px; font-size: 14px; line-height: 1;
       }
-      .saved-del:hover { color: #b3261e; background: rgba(179, 38, 30, 0.08); }
+      .saved-del:hover { color: var(--danger); background: var(--danger-bg); }
       .saved-model { font-size: 12px; color: var(--muted); }
       .free-banner {
         display: flex; flex-direction: column; gap: 2px;
         margin: 0 0 16px; padding: 12px 14px; border-radius: 10px;
-        border: 1px solid rgba(179, 38, 30, 0.35); background: rgba(179, 38, 30, 0.07);
+        border: 1px solid var(--danger-line); background: var(--danger-bg);
         color: var(--text); font-size: 13px; line-height: 1.55;
       }
-      .free-banner strong { color: #b3261e; }
-      body.theme-dark .free-banner { border-color: rgba(240, 138, 132, 0.4); background: rgba(240, 138, 132, 0.1); }
-      body.theme-dark .free-banner strong { color: #f08a84; }
-      button.danger { border-color: rgba(179, 38, 30, 0.35); color: #b3261e; background: rgba(179, 38, 30, 0.06); }
-      body.theme-dark button.danger { color: #f08a84; border-color: rgba(240, 138, 132, 0.4); background: rgba(240, 138, 132, 0.1); }
+      .free-banner strong { color: var(--danger); }
+      button.danger { border-color: var(--danger-line); color: var(--danger); background: var(--danger-bg); }
       #running-hint .hint { margin: 0 0 12px; color: var(--warn); }
       .pv-item:hover, .pv-item.active, .pv-item.selected { background: var(--accent-soft); }
       .pv-item.selected { border-left-color: var(--accent); }

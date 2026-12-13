@@ -39,6 +39,8 @@ export interface AndroidBridgeApi {
   getDarkMode?(): boolean;
   getNativeUiMode?(): boolean;
   setNativeUiMode?(on: boolean): void;
+  /** 六套主题：网页换主题时通知宿主把标题栏 / 底栏 / 状态栏一起换（App 专用） */
+  setChromeTheme?(theme: string): void;
   markEngineReady?(): void;
 }
 
