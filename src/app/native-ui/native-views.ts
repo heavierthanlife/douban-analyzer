@@ -789,6 +789,16 @@ const NATIVE_UI_CSS = `
   border-color: var(--nu-warn);
   color: var(--nu-warn);
 }
+.nu-page-short {
+  margin: 6px 12px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--nu-quote-bg);
+  border: 1px dashed var(--nu-border);
+  color: var(--nu-muted);
+  font: 500 11.5px/1.45 system-ui, sans-serif;
+  text-align: center;
+}
 .nu-page-edge.done {
   border-style: solid;
   border-color: transparent;
@@ -1327,7 +1337,9 @@ function renderTopicShell(
     }
 
     // 「全部 + 正序」时按页铺开，中间缺页就明确标出缺口，绝不拿相邻页冒充
-    const rowList: Array<{ kind: 'comment'; comment: ParsedTopicComment } | { kind: 'gap'; start: number }> = [];
+    const rowList: Array<
+      { kind: 'comment'; comment: ParsedTopicComment } | { kind: 'gap'; start: number } | { kind: 'short'; missing: number }
+    > = [];
     if (filter === 'all') {
       let prevStart: number | null = null;
       for (const start of sortedStarts()) {
@@ -1336,7 +1348,14 @@ function renderTopicShell(
             rowList.push({ kind: 'gap', start: gap });
           }
         }
-        for (const c of pages.get(start) ?? []) rowList.push({ kind: 'comment', comment: c });
+        const list = pages.get(start) ?? [];
+        for (const c of list) rowList.push({ kind: 'comment', comment: c });
+        // 一页本该有 pageSize 条：少了就说明豆瓣那边有回复被删/被藏，
+        // 不解释一句，用户会以为是 App 漏读（楼层号会在这一页后面跳）。
+        const isLastLoadedPage = start + pageSize >= totalPages * pageSize;
+        if (!isLastLoadedPage && list.length > 0 && list.length < pageSize) {
+          rowList.push({ kind: 'short', missing: pageSize - list.length });
+        }
         prevStart = start;
       }
     } else {
@@ -1428,13 +1447,17 @@ function renderTopicShell(
           rowList.length === 0
             ? '<div class="nu-card" style="text-align:center;color:var(--nu-muted)">当前筛选下没有楼层</div>'
             : rowList
-                .map((row) =>
-                  row.kind === 'gap'
-                    ? `<button class="nu-page-edge gap" data-act="load-gap" data-start="${row.start}">第 ${
-                        Math.floor(row.start / pageSize) + 1
-                      } 页还没缓存 · 点这里补上</button>`
-                    : commentHtml(row.comment),
-                )
+                .map((row) => {
+                  if (row.kind === 'gap') {
+                    return `<button class="nu-page-edge gap" data-act="load-gap" data-start="${row.start}">第 ${
+                      Math.floor(row.start / pageSize) + 1
+                    } 页还没缓存 · 点这里补上</button>`;
+                  }
+                  if (row.kind === 'short') {
+                    return `<div class="nu-page-short">本页少了 ${row.missing} 条 · 豆瓣那边已删除或隐藏（所以楼层号会跳）</div>`;
+                  }
+                  return commentHtml(row.comment);
+                })
                 .join('')
         }
       </div>
@@ -2610,6 +2633,48 @@ function renderTopicShell(
       } catch {
         /* 后台补抓失败不影响阅读，用户下拉即可 */
       }
+    })();
+  }
+
+  /**
+   * 缓存里的页可能「短一截」：豆瓣删楼后，后面所有回复整体前移，
+   * 我们存下来的那一页就少了几条 —— 楼层号于是出现跳跃（比如 785 直接跳到 801），
+   * 看起来像 App 漏读。进楼后在后台把缓存过的页重新抓一遍，条数或末条 cid 变了就换掉。
+   */
+  const staleTargets = sortedStarts()
+    .filter((s) => s !== entryStart)
+    .sort((a, b) => Math.abs(a - entryStart) - Math.abs(b - entryStart))
+    .slice(0, 6);
+  if (staleTargets.length > 0) {
+    void (async () => {
+      let changed = false;
+      for (const start of staleTargets) {
+        try {
+          const fresh = await fetchPage(start);
+          if (fresh.length === 0) continue;
+          const before = pages.get(start) ?? [];
+          const sameShape =
+            before.length === fresh.length && before[before.length - 1]?.cid === fresh[fresh.length - 1]?.cid;
+          if (sameShape) continue;
+          pages.set(start, fresh);
+          writeCachedTopicPage({
+            topicId: post.topicId,
+            url: post.url,
+            title: post.title,
+            pageSize,
+            totalPages,
+            start,
+            comments: fresh,
+          });
+          changed = true;
+        } catch {
+          /* 单页失败不影响其它页，用户下拉即可重试 */
+        }
+      }
+      if (!changed) return;
+      const anchor = captureAnchor();
+      paint();
+      restoreAnchor(anchor);
     })();
   }
 
