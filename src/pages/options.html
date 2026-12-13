@@ -16,7 +16,8 @@
         --accent-soft: rgba(46, 125, 50, 0.1);
         --warn: #8a6d3b;
       }
-      body.dark {
+      /* 六套主题：和爬楼界面同一套，设置页只读同一个键、不再自己留开关 */
+      body[data-theme="dark"] {
         color-scheme: dark;
         --bg: #14171a;
         --card: #1c1f24;
@@ -25,6 +26,46 @@
         --line: #2b3038;
         --accent: #81c784;
         --accent-soft: rgba(129, 199, 132, 0.14);
+      }
+      body[data-theme="night"] {
+        color-scheme: dark;
+        --bg: #0f1724;
+        --card: #182231;
+        --text: #e4ebf5;
+        --muted: #93a5bb;
+        --line: #29374a;
+        --accent: #5aa9e6;
+        --accent-soft: rgba(90, 169, 230, 0.18);
+      }
+      body[data-theme="mint"] {
+        color-scheme: light;
+        --bg: #eaf5ec;
+        --card: #ffffff;
+        --text: #1c2b21;
+        --muted: #5f7266;
+        --line: #d6e8da;
+        --accent: #2e963d;
+        --accent-soft: rgba(46, 150, 61, 0.12);
+      }
+      body[data-theme="sepia"] {
+        color-scheme: light;
+        --bg: #f4ecdd;
+        --card: #fffcf4;
+        --text: #3a3125;
+        --muted: #7c6f5c;
+        --line: #e2d5bf;
+        --accent: #2f7d43;
+        --accent-soft: rgba(47, 125, 67, 0.12);
+      }
+      body[data-theme="ocean"] {
+        color-scheme: light;
+        --bg: #e9f2f9;
+        --card: #ffffff;
+        --text: #1a2a35;
+        --muted: #5c7284;
+        --line: #d3e2ee;
+        --accent: #1f7bb0;
+        --accent-soft: rgba(31, 123, 176, 0.12);
       }
       * { box-sizing: border-box; }
       body {
@@ -130,7 +171,7 @@
         white-space: nowrap;
       }
       .badge.plan { border-color: #c9a227; color: #a1791b; background: rgba(201, 162, 39, 0.08); }
-      body.dark .badge.plan { color: #e0c060; }
+      body.theme-dark .badge.plan { color: #e0c060; }
       .badge.verified { border-color: rgba(46, 125, 50, 0.4); color: var(--accent); }
 
       .detail-empty { color: var(--muted); padding: 40px 12px; text-align: center; }
@@ -165,12 +206,12 @@
       }
       button:hover { border-color: var(--accent); }
       button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-      body.dark button.primary { color: #10161a; }
+      body.theme-dark button.primary { color: #10161a; }
       button:disabled { opacity: 0.5; cursor: default; }
       .hint { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
       .result-ok { color: var(--accent); font-size: 13px; margin-top: 8px; }
       .result-fail { color: #b3261e; font-size: 13px; margin-top: 8px; }
-      body.dark .result-fail { color: #ef9a9a; }
+      body.theme-dark .result-fail { color: #ef9a9a; }
       .note {
         font-size: 12px; color: var(--warn); background: rgba(201, 162, 39, 0.1);
         padding: 8px 10px; border-radius: 8px; margin-bottom: 12px;
@@ -279,7 +320,7 @@
         --warn: #8a6d3b;
         --warn-bg: rgba(0, 181, 29, 0.07);
       }
-      body.dark {
+      body.theme-dark {
         color-scheme: dark;
         --bg-grad: #1e1e1e;
         --card: #2a2a2a;
@@ -297,14 +338,14 @@
         color: var(--text);
       }
       header.top h1 { color: #1f3a22; }
-      body.dark header.top h1 { color: #d8e8da; }
+      body.theme-dark header.top h1 { color: #d8e8da; }
       .card {
         background: var(--card);
         border-color: var(--line);
         box-shadow: 0 1px 2px rgba(31, 58, 34, 0.04);
       }
       .card > h2 { color: #4b6b50; }
-      body.dark .card > h2 { color: #9a9a9a; }
+      body.theme-dark .card > h2 { color: #9a9a9a; }
       input[type="text"], input[type="password"], input[type="number"], select, textarea {
         background: var(--input-bg);
         border-color: var(--line);
@@ -316,7 +357,7 @@
       }
       button { border-color: var(--line); background: var(--card); color: var(--text); }
       button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-      body.dark button.primary { color: #10230f; }
+      body.theme-dark button.primary { color: #10230f; }
       .ro { background: var(--input-bg); border-color: var(--line); }
       .badge.verified { border-color: rgba(0, 181, 29, 0.45); color: var(--accent); }
       .note, .warn { color: var(--warn); background: var(--warn-bg); }
@@ -348,10 +389,10 @@
         color: var(--text); font-size: 13px; line-height: 1.55;
       }
       .free-banner strong { color: #b3261e; }
-      body.dark .free-banner { border-color: rgba(240, 138, 132, 0.4); background: rgba(240, 138, 132, 0.1); }
-      body.dark .free-banner strong { color: #f08a84; }
+      body.theme-dark .free-banner { border-color: rgba(240, 138, 132, 0.4); background: rgba(240, 138, 132, 0.1); }
+      body.theme-dark .free-banner strong { color: #f08a84; }
       button.danger { border-color: rgba(179, 38, 30, 0.35); color: #b3261e; background: rgba(179, 38, 30, 0.06); }
-      body.dark button.danger { color: #f08a84; border-color: rgba(240, 138, 132, 0.4); background: rgba(240, 138, 132, 0.1); }
+      body.theme-dark button.danger { color: #f08a84; border-color: rgba(240, 138, 132, 0.4); background: rgba(240, 138, 132, 0.1); }
       #running-hint .hint { margin: 0 0 12px; color: var(--warn); }
       .pv-item:hover, .pv-item.active, .pv-item.selected { background: var(--accent-soft); }
       .pv-item.selected { border-left-color: var(--accent); }
@@ -414,10 +455,6 @@
       <div id="free-preset-banner"></div>
       <header class="top">
         <h1>豆瓣AI分析助手 · 设置</h1>
-        <label class="toggle" style="margin: 0">
-          <input type="checkbox" id="dark-toggle" />
-          <span style="font-size: 13px">暗色</span>
-        </label>
       </header>
 
       <section class="card">

@@ -27,6 +27,8 @@ export const THEMES: ThemeDef[] = [
 ];
 
 const KEY = 'da_theme_v1';
+/** 和设置页共用的键名（App 里走 chrome.storage 垫片 → 同一个 SharedPreferences） */
+export const THEME_STORAGE_KEY = KEY;
 
 export function themeById(id: string | null | undefined): ThemeDef {
   return THEMES.find((t) => t.id === id) ?? THEMES[0]!;
@@ -57,4 +59,49 @@ export function writeTheme(theme: ThemeName): void {
 /** 这套主题是不是深色系（决定原网页 / AI 面板要不要一起转暗） */
 export function themeIsDark(theme: ThemeName): boolean {
   return themeById(theme).isDark;
+}
+
+/* ---------------- 与设置页共用 ---------------- */
+
+interface ChromeStorageLike {
+  get?: (keys: string[]) => Promise<Record<string, unknown>> | void;
+  set?: (items: Record<string, unknown>) => Promise<void> | void;
+}
+
+function chromeStorage(): ChromeStorageLike | null {
+  const c = (globalThis as unknown as { chrome?: { storage?: { local?: ChromeStorageLike } } }).chrome;
+  return c?.storage?.local ?? null;
+}
+
+/** 读「爬楼那边」存的主题（设置页用同一个键，所以两边天然同步） */
+export async function readSharedTheme(): Promise<ThemeName | null> {
+  const s = chromeStorage();
+  if (!s?.get) return null;
+  try {
+    const got = (await s.get([THEME_STORAGE_KEY])) as Record<string, unknown> | undefined;
+    const v = got?.[THEME_STORAGE_KEY];
+    return isThemeName(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeSharedTheme(theme: ThemeName): Promise<void> {
+  const s = chromeStorage();
+  if (!s?.set) return;
+  try {
+    await s.set({ [THEME_STORAGE_KEY]: theme });
+  } catch {
+    /* 存不了就算了，本地 localStorage 仍生效 */
+  }
+}
+
+/** 把主题落到一个普通文档上（设置页用；和准原生视图共用同一套 class/属性） */
+export function applyThemeToDocument(theme: ThemeName, doc: Document = document): void {
+  const body = doc.body;
+  if (!body) return;
+  body.dataset['theme'] = theme;
+  body.classList.toggle('theme-dark', themeIsDark(theme));
+  body.classList.toggle('dark', themeIsDark(theme));
+  doc.documentElement.style.colorScheme = themeIsDark(theme) ? 'dark' : 'light';
 }

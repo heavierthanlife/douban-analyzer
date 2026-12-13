@@ -1,6 +1,16 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { THEMES, isThemeName, readTheme, themeById, themeIsDark, writeTheme } from '../src/app/native-ui/theme.js';
+import {
+  THEMES,
+  applyThemeToDocument,
+  isThemeName,
+  readSharedTheme,
+  readTheme,
+  themeById,
+  themeIsDark,
+  writeSharedTheme,
+  writeTheme,
+} from '../src/app/native-ui/theme.js';
 
 describe('准原生六套主题：明暗 + 四套大众配色', () => {
   beforeEach(() => {
@@ -33,5 +43,42 @@ describe('准原生六套主题：明暗 + 四套大众配色', () => {
     expect(themeById('bogus').id).toBe('light');
     expect(isThemeName('ocean')).toBe(true);
     expect(isThemeName('bogus')).toBe(false);
+  });
+});
+
+describe('与设置页共用主题', () => {
+  const store: Record<string, unknown> = {};
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://www.douban.com/' });
+  (globalThis as unknown as { window: unknown }).window = dom.window;
+  (globalThis as unknown as { chrome: unknown }).chrome = {
+    storage: {
+      local: {
+        get: async (keys: string[]) => Object.fromEntries(keys.filter((k) => k in store).map((k) => [k, store[k]])),
+        set: async (items: Record<string, unknown>) => {
+          for (const [k, v] of Object.entries(items)) store[k] = v;
+        },
+      },
+    },
+  };
+
+  it('读不到时返回 null；写进去之后两边都能读到', async () => {
+    expect(await readSharedTheme()).toBeNull();
+    await writeSharedTheme('sepia');
+    expect(store['da_theme_v1']).toBe('sepia');
+    expect(await readSharedTheme()).toBe('sepia');
+  });
+
+  it('坏值当没存过', async () => {
+    store['da_theme_v1'] = 'rainbow';
+    expect(await readSharedTheme()).toBeNull();
+  });
+
+  it('applyThemeToDocument 把主题落到 body 上（深色系同时打 theme-dark）', () => {
+    applyThemeToDocument('night', dom.window.document);
+    expect(dom.window.document.body.dataset['theme']).toBe('night');
+    expect(dom.window.document.body.classList.contains('theme-dark')).toBe(true);
+    applyThemeToDocument('ocean', dom.window.document);
+    expect(dom.window.document.body.dataset['theme']).toBe('ocean');
+    expect(dom.window.document.body.classList.contains('theme-dark')).toBe(false);
   });
 });
