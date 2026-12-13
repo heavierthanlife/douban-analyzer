@@ -215,7 +215,11 @@ describe('我的小组：自定义组增删 + 最近看过', () => {
     });
     await new Promise((r) => setTimeout(r, 40)); // 等 local 里的 meta 读回来
     const joinedCard = shadow.querySelector<HTMLElement>('.nu-dir-card[data-gid="661193"]')!;
-    expect(joinedCard.textContent).toContain('已加入');
+    // 「已加入」只出现一次（副标题行的小药丸），不再重复成文字
+    const joinedMentions = (joinedCard.textContent ?? '').split('已加入').length - 1;
+    expect(joinedMentions).toBe(1);
+    expect(joinedCard.querySelector('.nu-dir-sub .nu-joined-badge')).toBeTruthy();
+    expect(joinedCard.querySelector('.nu-dir-name .nu-joined-badge')).toBeNull();
     expect(joinedCard.querySelector('[data-mact="remove"]')).toBeNull();
 
     const customCard = shadow.querySelector<HTMLElement>('.nu-dir-card[data-gid="999001"]')!;
@@ -320,8 +324,9 @@ describe('准原生视图交互：过滤、倒序、融合 AI 入口、切回原
     const shadow = nativeHost!.shadowRoot!;
     expect(shadow.querySelectorAll('.nu-comment')).toHaveLength(2);
 
-    // 点「只看楼主」：只剩 #2 楼主楼层
-    shadow.querySelector<HTMLElement>('[data-act="f-op"]')?.click();
+    // 「只看楼主」现在收在「更多」里：只剩 #2 楼主楼层
+    shadow.querySelector<HTMLElement>('[data-act="more"]')!.click();
+    shadow.querySelector<HTMLElement>('[data-more="filter"][data-filter="op"]')!.click();
     const opComments = shadow.querySelectorAll('.nu-comment');
     expect(opComments).toHaveLength(1);
     expect(opComments[0]?.textContent).toContain('#2');
@@ -346,13 +351,14 @@ describe('准原生视图交互：过滤、倒序、融合 AI 入口、切回原
     shadow.querySelector<HTMLElement>('[data-act="ai"]')?.click();
     expect(aiOpened).toBe(true);
 
-    // 夜间模式也收进了「更多」抽屉
-    shadow.querySelector<HTMLElement>('[data-act="more"]')!.click();
-    shadow.querySelector<HTMLElement>('[data-more="dark"]')!.click();
+    // 夜间模式改成主题下拉：选「暗夜」
+    shadow.querySelector<HTMLElement>('[data-act="theme"]')!.click();
+    shadow.querySelector<HTMLElement>('[data-theme-id="dark"]')!.click();
     expect(shadow.querySelector('.nu-wrap')?.classList.contains('dark')).toBe(true);
+    expect(shadow.querySelector('.nu-wrap')?.getAttribute('data-theme')).toBe('dark');
 
-    // 点「原网页」立即还原原页面并恢复 AI 浮动按钮
-    shadow.querySelector<HTMLElement>('[data-act="orig"]')?.click();
+    // 切回原网页（底部那个「原网页」已删，和右上角宿主工具重叠；走同一个开关）
+    ctrl.setEnabled(false);
     expect(dom.window.document.getElementById('da-native-root')).toBeNull();
     expect(aiHost.classList.contains('da-hide-trigger')).toBe(false);
 
@@ -1308,24 +1314,45 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
     const { shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
 
-    // 留在工具栏上的一等入口
-    expect(shadow.querySelector('[data-act="ai"]')).toBeTruthy();
-    expect(shadow.querySelector('[data-act="f-all"]')?.textContent).toBe('全楼');
-    expect(shadow.querySelector('[data-act="f-op"]')?.textContent).toBe('楼主');
-    expect(shadow.querySelector('[data-act="page-pick"]')).toBeTruthy();
-    expect(shadow.querySelector('[data-act="more"]')).toBeTruthy();
-    // 这四个不再占工具栏
-    for (const gone of ['share', 'font-size', 'dark', 'hot-top5']) {
+    // 栏上：AI / 页码 / 分享 / 字号 / 主题 / 更多
+    for (const keep of ['ai', 'page-pick', 'share', 'font-size', 'theme', 'more']) {
+      expect(shadow.querySelector(`[data-act="${keep}"]`)).toBeTruthy();
+    }
+    // 这些不再占工具栏
+    for (const gone of ['f-all', 'f-op', 'hot-top5', 'dark']) {
       expect(shadow.querySelector(`[data-act="${gone}"]`)).toBeNull();
     }
 
-    // 抽屉里都在
+    // 全楼/楼主 与 高赞 收进「更多」
     shadow.querySelector<HTMLElement>('[data-act="more"]')!.click();
     const sheet = shadow.querySelector('.nu-sheet')!;
     expect(sheet.querySelector('[data-more="hot"]')).toBeTruthy();
-    expect(sheet.querySelector('[data-more="share"]')).toBeTruthy();
-    expect(sheet.querySelector('[data-more="dark"]')).toBeTruthy();
-    expect(sheet.querySelectorAll('[data-more="font"]')).toHaveLength(3);
+    expect(sheet.querySelector('[data-more="filter"][data-filter="all"]')?.textContent).toBe('全楼');
+    expect(sheet.querySelector('[data-more="filter"][data-filter="op"]')?.textContent).toBe('只看楼主');
+  });
+
+  it('主题下拉：六套可选，浅绿只换阅读区、深蓝连原网页一起转暗', async () => {
+    const page = talksPage(0, 1, 1, ['c1'], replyForm(true));
+    globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
+    const { dom, shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
+
+    shadow.querySelector<HTMLElement>('[data-act="theme"]')!.click();
+    const items = shadow.querySelectorAll('[data-theme-id]');
+    expect(items).toHaveLength(6);
+    expect(shadow.textContent).toContain('浅绿');
+    expect(shadow.textContent).toContain('米色');
+
+    shadow.querySelector<HTMLElement>('[data-theme-id="mint"]')!.click();
+    let wrap = shadow.querySelector('.nu-wrap')!;
+    expect(wrap.getAttribute('data-theme')).toBe('mint');
+    expect(wrap.classList.contains('dark')).toBe(false);
+    expect(dom.window.localStorage.getItem('da_theme_v1')).toBe('mint');
+
+    shadow.querySelector<HTMLElement>('[data-act="theme"]')!.click();
+    shadow.querySelector<HTMLElement>('[data-theme-id="night"]')!.click();
+    wrap = shadow.querySelector('.nu-wrap')!;
+    expect(wrap.getAttribute('data-theme')).toBe('night');
+    expect(wrap.classList.contains('dark')).toBe(true);
   });
 
   it('分享：抽屉里能给官方 App 链接，复制走原生桥', async () => {
@@ -1337,8 +1364,7 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
       copyText: (text: string) => copied.push(text),
     };
 
-    shadow.querySelector<HTMLElement>('[data-act="more"]')!.click();
-    shadow.querySelector<HTMLElement>('[data-more="share"]')!.click();
+    shadow.querySelector<HTMLElement>('[data-act="share"]')!.click();
     const sheet = shadow.querySelector('.nu-sheet')!;
     expect(sheet.textContent).toContain('复制 App 链接');
     expect(sheet.textContent).toContain('doubanapp/dispatch');
@@ -1362,10 +1388,9 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
     const { dom, shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
 
-    shadow.querySelector<HTMLElement>('[data-act="more"]')!.click();
-    const bigBtn = shadow.querySelector<HTMLElement>('[data-more="font"][data-size="l"]')!;
-    expect(bigBtn.textContent).toBe('大');
-    bigBtn.click();
+    const chip = shadow.querySelector<HTMLElement>('[data-act="font-size"]')!;
+    expect(chip.textContent).toContain('Aa 中');
+    chip.click();
     expect(dom.window.document.getElementById('da-native-root')!.shadowRoot!.querySelector('.nu-wrap')!.getAttribute('data-font-size')).toBe('l');
     expect(dom.window.localStorage.getItem('da_reading_font_v1')).toBe('l');
   });
