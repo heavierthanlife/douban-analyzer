@@ -5268,15 +5268,36 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
 
   const noticeAt = (n: NoticeEntry): number => n.discoveredAt || n.at || 0;
 
-  /** 从当前页面拿 uid（「已创建 3」那个链接最可靠） */
-  const currentUid = (): string => {
+  /** 从当前页面直接拿 uid（页面上有「已创建 N」链接时最快） */
+  const uidFromPage = (doc: Document = document): string => {
     const link =
-      document.querySelector<HTMLAnchorElement>('a[href*="/doulists/all"]') ??
-      document.querySelector<HTMLAnchorElement>('a[href*="/doulists"]');
+      doc.querySelector<HTMLAnchorElement>('a[href*="/doulists/all"]') ??
+      doc.querySelector<HTMLAnchorElement>('a[href*="/doulists"]');
     const fromLink = /\/people\/([^/?#]+)\/doulists/.exec(link?.getAttribute('href') ?? '')?.[1] ?? '';
     if (fromLink) return fromLink;
-    const nav = document.querySelector<HTMLAnchorElement>('#db-global-nav a[href*="/people/"]');
+    const nav = doc.querySelector<HTMLAnchorElement>('#db-global-nav a[href*="/people/"]');
     return /\/people\/([^/?#]+)/.exec(nav?.getAttribute('href') ?? '')?.[1] ?? '';
+  };
+
+  /**
+   * 「我的」页在 /notification/ 上，这个页面**没有**任何 /people/<uid> 链接
+   * （顶栏的账号入口指向 accounts.douban.com），所以不能只看当前页：
+   *   1. 当前页有「已创建 N」链接就用它；
+   *   2. 否则问 resolveMyUid（顶栏 → /group/mine 重定向 → 上次缓存）；
+   *   3. 还不行就抓一次 /doulist/ 首页，那里有「已创建 N」链接。
+   */
+  const resolveUid = async (): Promise<string> => {
+    const fromPage = uidFromPage();
+    if (fromPage) return fromPage;
+    try {
+      const uid = await resolveMyUid(document);
+      if (uid && uid !== 'mine') return uid;
+    } catch {
+      /* 继续兜底 */
+    }
+    const html = await fetchHtmlViaIframe('https://www.douban.com/doulist/', 9000, 700);
+    if (!html) return '';
+    return uidFromPage(parseHtml(html));
   };
 
   /** 通知：当前页有就解析当前页，没有就 iframe 抓一次 */
@@ -5294,12 +5315,20 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
     if (/\/doulists\//.test(window.location.pathname)) {
       return parseMyDoulistsFromDoc(document, window.location.href);
     }
-    const uid = currentUid();
-    if (!uid) return [];
+    const uid = await resolveUid();
+    if (!uid) {
+      recordAction('mine-doulists', 'no-uid');
+      return [];
+    }
     const url = `https://www.douban.com/people/${uid}/doulists/all`;
     const html = await fetchHtmlViaIframe(url, 9000, 900);
-    if (!html) return [];
-    return parseMyDoulistsFromDoc(parseHtml(html), url);
+    if (!html) {
+      recordAction('mine-doulists', `iframe-empty ${url}`);
+      return [];
+    }
+    const list = parseMyDoulistsFromDoc(parseHtml(html), url);
+    recordAction('mine-doulists', `uid=${uid} found=${list.length}`);
+    return list;
   };
 
   const refresh = async (manual = false): Promise<void> => {
@@ -5536,6 +5565,20 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
     writeTheme(shared);
     paint();
   });
+
+  // 兜底：抓不到「我创建的豆列」时，至少把收藏时记下的收藏夹列出来（和 AI 设置页同一份）
+  if (doulists.length === 0) {
+    void loadCachedDoulists().then((cached) => {
+      if (doulists.length > 0 || cached.length === 0) return;
+      doulists = cached.map((d) => ({
+        id: d.id,
+        name: d.name,
+        url: `https://www.douban.com/doulist/${d.id}/`,
+        ...(d.private ? { private: true } : {}),
+      }));
+      paint();
+    });
+  }
 
   // 进「我的」时自动刷一次（冷却 60s，来回切 Tab 不重复请求）
   let lastSync = 0;
