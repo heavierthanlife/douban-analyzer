@@ -1209,6 +1209,30 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(topicFetches[0]).not.toContain('start=');
   });
 
+  it('刷新时如果回复把末页撑满、多出了新一页，会跟着去抓那一页', async () => {
+    const page1 = talksPage(0, 1, 2, ['a1'], replyForm(true));
+    // 第一次刷新拿到的「末页」（start=100）里带分页，说明总页数已经是 3 了
+    const page2 = talksPage(100, 3, 3, ['b1'], replyForm(true));
+    const page3 = talksPage(200, 3, 3, ['c1'], replyForm(true));
+    const fetched: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      fetched.push(url);
+      if (url.includes('start=100')) return new Response(page2, { status: 200 });
+      if (url.includes('start=200')) return new Response(page3, { status: 200 });
+      return new Response(page1, { status: 200 });
+    }) as typeof fetch;
+
+    const { shadow } = bootTopic(page1, 'https://www.douban.com/group/topic/9/');
+    shadow.querySelector<HTMLElement>('[data-act="refresh-latest"]')!.click();
+    await new Promise((r) => setTimeout(r, 120));
+
+    // 两次都抓了：先 100（当时以为的末页），再 200（新出现的末页）
+    expect(fetched.some((u) => u.includes('start=100'))).toBe(true);
+    expect(fetched.some((u) => u.includes('start=200'))).toBe(true);
+    expect(shadow.textContent).toContain('第 201 层内容');
+  });
+
   it('自动刷新开关：默认关，点一下变开并记住；开着才可能自动刷', async () => {
     const page = talksPage(0, 1, 1, ['c1'], replyForm(true));
     globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
