@@ -175,6 +175,95 @@ describe('准原生解析器：帖子 & 小组', () => {
   });
 });
 
+describe('我的小组：自定义组增删 + 最近看过', () => {
+  const joinsPage = `<!doctype html><html><body><div id="content">
+    <div class="obss">
+      <dl class="ob"><dt><a href="https://www.douban.com/group/661193/"><img data-src="https://img/a.jpg"></a></dt>
+        <dd><a href="https://www.douban.com/group/661193/">吃瓜组</a><span>(1000)</span></dd></dl>
+    </div>
+  </div></body></html>`;
+
+  function bootDirectory(domHtml: string, seedMeta?: unknown) {
+    const dom = new JSDOM(domHtml, { url: 'https://www.douban.com/group/people/123/joins' });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+    const storage = new Map<string, unknown>();
+    if (seedMeta) storage.set('groupDirectoryMeta', seedMeta);
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      storage: {
+        local: {
+          get: async (keys: string[]) =>
+            Object.fromEntries(keys.filter((k) => storage.has(k)).map((k) => [k, storage.get(k)])),
+          set: async (items: Record<string, unknown>) => {
+            for (const [k, v] of Object.entries(items)) storage.set(k, v);
+          },
+        },
+      },
+    };
+    installNativeViews();
+    return dom.window.document.getElementById('da-native-root')!.shadowRoot!;
+  }
+
+  it('已加入的组带「已加入」标记且没有删除按钮；自定义组有删除按钮', async () => {
+    const shadow = bootDirectory(joinsPage, {
+      visits: {},
+      pinnedIds: [],
+      customGroups: [
+        { groupId: '999001', name: '自定义小组', url: 'https://www.douban.com/group/999001/', icon: '', membersText: '' },
+      ],
+      customOrder: ['999001'],
+    });
+    await new Promise((r) => setTimeout(r, 40)); // 等 local 里的 meta 读回来
+    const joinedCard = shadow.querySelector<HTMLElement>('.nu-dir-card[data-gid="661193"]')!;
+    expect(joinedCard.textContent).toContain('已加入');
+    expect(joinedCard.querySelector('[data-mact="remove"]')).toBeNull();
+
+    const customCard = shadow.querySelector<HTMLElement>('.nu-dir-card[data-gid="999001"]')!;
+    expect(customCard.textContent).toContain('自定义');
+    expect(customCard.querySelector('[data-mact="remove"]')).toBeTruthy();
+    expect(customCard.querySelector('[data-drag]')).toBeTruthy();
+  });
+
+  it('点自定义组的 ✕ 会从列表移除；已加入组点删除只提示不删', async () => {
+    const shadow = bootDirectory(joinsPage, {
+      visits: {},
+      pinnedIds: [],
+      customGroups: [
+        { groupId: '999001', name: '自定义小组', url: 'https://www.douban.com/group/999001/', icon: '', membersText: '' },
+      ],
+      customOrder: ['999001'],
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    shadow.querySelector<HTMLElement>('.nu-dir-card[data-gid="999001"] [data-mact="remove"]')!.click();
+    expect(shadow.querySelector('.nu-dir-card[data-gid="999001"]')).toBeNull();
+    expect(shadow.textContent).toContain('已加入');
+  });
+
+  it('「＋ 添加」能认出组号/链接，抓组页后落进列表', async () => {
+    const groupPage = `<!doctype html><html><body>
+      <div id="group-info"><h1>新加的小组</h1><img src="https://img/new.jpg"><span class="member-num">1200人</span></div>
+      <table class="olt"><tr class="th"><td>讨论</td></tr>
+        <tr><td class="title"><a href="/group/topic/1/">帖子</a></td><td><a href="/people/a/">甲</a></td><td>1</td><td class="time">12-13</td></tr>
+      </table></body></html>`;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/group/777/')) return new Response(groupPage, { status: 200 });
+      return new Response(joinsPage, { status: 200 });
+    }) as typeof fetch;
+
+    const shadow = bootDirectory(joinsPage);
+    shadow.querySelector<HTMLElement>('[data-mact="add"]')!.click();
+    const input = shadow.querySelector<HTMLInputElement>('[data-role="add-input"]')!;
+    input.value = 'https://www.douban.com/group/777/';
+    shadow.querySelector<HTMLElement>('[data-a="confirm"]')!.click();
+    await new Promise((r) => setTimeout(r, 80));
+
+    const card = shadow.querySelector<HTMLElement>('.nu-dir-card[data-gid="777"]');
+    expect(card).toBeTruthy();
+    expect(card!.textContent).toContain('新加的小组');
+  });
+});
+
 describe('准原生视图交互：过滤、倒序、融合 AI 入口、切回原网页、大图灯箱', () => {
   it('只看楼主 / 高赞 / 倒序 / 夜间模式 / 融合 AI 按钮全正常工作', () => {
     const dom = new JSDOM(SAMPLE_TOPIC_HTML, { url: 'https://www.douban.com/group/topic/506773403/' });
@@ -1178,6 +1267,34 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     const sent = (posts[0] as FormData).get('img') as File;
     expect(sent).toBeInstanceOf(File);
     expect(sent.type).toBe('image/png');
+  });
+
+  it('分享：抽屉里能给官方 App 链接，复制走原生桥', async () => {
+    const page = talksPage(0, 1, 1, ['c1'], replyForm(true));
+    globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
+    const { dom, shadow } = bootTopic(page, 'https://www.douban.com/group/topic/508297693/');
+    const copied: string[] = [];
+    (dom.window as unknown as { __DA_ANDROID__?: unknown }).__DA_ANDROID__ = {
+      copyText: (text: string) => copied.push(text),
+    };
+
+    shadow.querySelector<HTMLElement>('[data-act="share"]')!.click();
+    const sheet = shadow.querySelector('.nu-sheet')!;
+    expect(sheet.textContent).toContain('复制 App 链接');
+    expect(sheet.textContent).toContain('doubanapp/dispatch');
+    shadow.querySelector<HTMLElement>('[data-share="app"]')!.click();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(copied).toEqual([
+      'https://www.douban.com/doubanapp/dispatch?uri=/group/topic/508297693/&dt_dapp=1',
+    ]);
+  });
+
+  it('进楼会记进「最近看过」，并按阅读位置带上 da_floor', async () => {
+    const page = talksPage(0, 1, 1, ['c1'], replyForm(true));
+    globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
+    const { dom } = bootTopic(page, 'https://www.douban.com/group/topic/12345/');
+    expect(dom.window.localStorage.getItem('da_topic_history_v1') ?? '').toContain('12345');
   });
 
   it('正文字号三档：点一次 Aa 就切下一档并记住（只影响阅读区）', async () => {

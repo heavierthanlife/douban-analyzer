@@ -2,7 +2,10 @@ package com.douban.aianalyzer
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentValues
+import android.content.Intent
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
@@ -411,6 +414,46 @@ class BridgeHost(
             try {
                 KeepAliveService.update(context, active, text)
             } catch (_: Exception) {
+            }
+        }
+    }
+
+    /**
+     * 复制文本到剪贴板。
+     * 页面侧优先用这个（WebView 里 navigator.clipboard 有时没权限），
+     * 拿到就返回，拿不到页面会自己退回 execCommand。
+     */
+    @JavascriptInterface
+    fun copyText(text: String) {
+        if (text.isBlank()) return
+        mainHandler.post {
+            try {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("douban", text))
+                showToast("已复制")
+            } catch (e: Exception) {
+                showToast("复制失败：${e.message}")
+            }
+        }
+    }
+
+    /** 系统分享面板（微信 / QQ / 其他），文本里已经带好标题与链接 */
+    @JavascriptInterface
+    fun shareText(title: String, text: String) {
+        if (text.isBlank()) return
+        mainHandler.post {
+            try {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, text)
+                    if (title.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, title)
+                }
+                val chooser = Intent.createChooser(send, "分享到").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
+            } catch (e: Exception) {
+                showToast("分享失败：${e.message}")
             }
         }
     }

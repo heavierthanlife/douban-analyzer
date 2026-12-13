@@ -28,6 +28,10 @@ export interface GroupDirectoryMeta {
   pinnedIds: string[];
   pinnedInitialized?: boolean;
   cachedGroups?: DirectoryGroup[];
+  /** 手动添加的小组（可以删除；来自 /joins 的已加入小组不在这里） */
+  customGroups?: DirectoryGroup[];
+  /** 自定义组的手动顺序（groupId 数组，拖动排序写这里） */
+  customOrder?: string[];
 }
 
 export interface SortedDirectoryGroup extends DirectoryGroup {
@@ -97,11 +101,17 @@ export function normalizeDirectoryMeta(raw: unknown): GroupDirectoryMeta {
     ? [...new Set(obj['pinnedIds'].map(String).filter(Boolean))]
     : [];
   const cachedGroups = normalizeCachedGroups(obj['cachedGroups']);
+  const customGroups = normalizeCachedGroups(obj['customGroups']);
+  const customOrder = Array.isArray(obj['customOrder'])
+    ? [...new Set(obj['customOrder'].map(String).filter(Boolean))]
+    : [];
   return {
     visits,
     pinnedIds,
     pinnedInitialized: Boolean(obj['pinnedInitialized']),
     ...(cachedGroups ? { cachedGroups } : {}),
+    ...(customGroups ? { customGroups } : {}),
+    ...(customOrder.length > 0 ? { customOrder } : {}),
   };
 }
 
@@ -309,6 +319,12 @@ export function sortDirectoryGroups(
     byId.set(DEFAULT_YINZONG_GROUP_ID, DEFAULT_YINZONG_GROUP);
   }
 
+  // 自定义组按「手动排序」排，排不到的排最后（新加的默认垫底，方便拖）
+  const customIndex = new Map<string, number>();
+  (meta.customOrder ?? []).forEach((id, idx) => customIndex.set(id, idx));
+  const customRank = (id: string): number =>
+    customIndex.has(id) ? (customIndex.get(id) as number) : Number.MAX_SAFE_INTEGER;
+
   const pinRank = new Map<string, number>();
   effectivePinned.forEach((id, idx) => pinRank.set(id, idx));
 
@@ -331,6 +347,10 @@ export function sortDirectoryGroups(
       if (pa !== undefined && pb !== undefined) return pa - pb;
       if (pa !== undefined) return -1;
       if (pb !== undefined) return 1;
+      // 置顶之后：自定义组按手动顺序排在前面
+      const ca = customRank(a.groupId);
+      const cb = customRank(b.groupId);
+      if (ca !== cb) return ca - cb;
       if (b.visitCount !== a.visitCount) return b.visitCount - a.visitCount;
       if (b.lastVisitedAt !== a.lastVisitedAt) return b.lastVisitedAt - a.lastVisitedAt;
       return (originalIndex.get(a.groupId) ?? 0) - (originalIndex.get(b.groupId) ?? 0);
@@ -388,4 +408,67 @@ export async function saveDirectoryMeta(meta: GroupDirectoryMeta): Promise<void>
   } catch {
     /* ignore */
   }
+}
+
+// ---------------- 自定义小组：添加 / 移除 / 拖动排序 ----------------
+
+export function isCustomGroup(meta: GroupDirectoryMeta, groupId: string): boolean {
+  return (meta.customGroups ?? []).some((g) => g.groupId === groupId);
+}
+
+/** 新增一个自定义小组（已存在就更新名字/图标，不重复） */
+export function addCustomGroup(meta: GroupDirectoryMeta, group: DirectoryGroup): GroupDirectoryMeta {
+  if (!group.groupId) return meta;
+  const rest = (meta.customGroups ?? []).filter((g) => g.groupId !== group.groupId);
+  const next = [...rest, group];
+  const order = [...(meta.customOrder ?? []).filter((id) => id !== group.groupId), group.groupId];
+  return { ...meta, customGroups: next, customOrder: order };
+}
+
+/** 移除自定义小组（已加入的组不允许在这里删，调用方要先拦住） */
+export function removeCustomGroup(meta: GroupDirectoryMeta, groupId: string): GroupDirectoryMeta {
+  return {
+    ...meta,
+    customGroups: (meta.customGroups ?? []).filter((g) => g.groupId !== groupId),
+    customOrder: (meta.customOrder ?? []).filter((id) => id !== groupId),
+  };
+}
+
+/** 把某个自定义组移动到指定位置（拖动排序落地时调用） */
+export function moveCustomGroup(
+  meta: GroupDirectoryMeta,
+  groupId: string,
+  toIndex: number,
+): GroupDirectoryMeta {
+  const ids = [...(meta.customOrder ?? [])].filter((id) => isCustomGroup(meta, id));
+  if (!ids.includes(groupId)) ids.push(groupId);
+  const from = ids.indexOf(groupId);
+  if (from < 0) return meta;
+  ids.splice(from, 1);
+  const to = Math.max(0, Math.min(ids.length, Math.trunc(toIndex)));
+  ids.splice(to, 0, groupId);
+  return { ...meta, customOrder: ids };
+}
+
+/** 从一串 URL / 组号里认出组 id：支持 728481、/group/728481/、完整链接 */
+export function parseGroupIdInput(raw: string): string {
+  const text = (raw ?? '').trim();
+  if (!text) return '';
+  const direct = /^\d+$/.exec(text);
+  if (direct) return text;
+  const m = /\/group\/(\d+)/.exec(text);
+  return m?.[1] ?? '';
+}
+
+/**
+ * 拖动排序的目标位置：给的是一串卡片的纵向盒子，返回应该插到第几位。
+ * 规则很简单——落在哪张卡片的上半部分，就插到它前面。
+ */
+export function dragIndexFrom(rects: Array<{ top: number; height: number }>, clientY: number): number {
+  if (rects.length === 0) return 0;
+  for (let i = 0; i < rects.length; i += 1) {
+    const box = rects[i]!;
+    if (clientY < box.top + box.height / 2) return i;
+  }
+  return rects.length - 1;
 }
