@@ -29,6 +29,7 @@ import { describeRequests, findRequest } from './net-spy.js';
 import { recordAction } from './douban-actions.js';
 import { fetchHtmlViaIframe } from './page-fetch.js';
 import { isDoulistDetailUrl, parseDoulistDetail, type DoulistDetail, type DoulistItem } from './doulist-parser.js';
+import { isAccountSettingUrl, parseAccountFromDoc, type AccountPage, type AccountRow } from './account-parser.js';
 import { realClick, findCommentVoteControl, readOriginalCommentLiked } from './orig-actions.js';
 import { DOUBAN_IMAGE_ACCEPT, normalizeReplyImage } from './reply-image.js';
 import {
@@ -1645,6 +1646,13 @@ const NATIVE_UI_CSS = `
   font: 16px/1 system-ui, sans-serif;
 }
 .nu-mine-icon:disabled { opacity: 0.55; }
+.nu-acc-head { display: flex; align-items: center; gap: 10px; }
+.nu-acc-avatar { width: 46px; height: 46px; border-radius: 50%; object-fit: cover; }
+.nu-acc-name { font: 600 15px/1.35 system-ui, sans-serif; color: var(--nu-fg); }
+.nu-acc-row { align-items: center; }
+.nu-acc-label { font-size: 12px; color: var(--nu-muted); }
+.nu-acc-value { margin-top: 1px; font: 500 13px/1.4 system-ui, sans-serif; color: var(--nu-fg); word-break: break-all; }
+.nu-acc-btn { flex: 0 0 auto; }
 .nu-dl-head { display: flex; flex-direction: column; gap: 6px; }
 .nu-dl-cover {
   width: 100%;
@@ -6028,6 +6036,113 @@ function renderDoulistShell(
   };
 }
 
+
+/* ───────────────────────── 豆瓣设置：只读套壳（表单仍在原网页） ───────────────────────── */
+
+/**
+ * 账号设置页准原生壳。
+ *
+ * 只读：把 12 行账号信息（头像 / 昵称 / 密码 / 域名 / 常居地 / 家乡 / 生日 / 邮箱 / 手机号 / 第三方）
+ * 排成卡片，点「修改」跳到对应页面；表单本身（上传头像、下拉、验证码）仍在豆瓣原页面完成。
+ */
+function renderAccountShell(
+  shadow: ShadowRoot,
+  page: AccountPage,
+  switchOriginal: () => void,
+): { setDark: (d: boolean) => void } {
+  const style = document.createElement('style');
+  style.textContent = NATIVE_UI_CSS;
+  shadow.appendChild(style);
+
+  const wrap = document.createElement('div');
+  wrap.className = isDarkPreferred() ? 'nu-wrap nu-theme-scope dark' : 'nu-wrap nu-theme-scope';
+  shadow.appendChild(wrap);
+
+  let themeName: ThemeName = readTheme();
+
+  const openInApp = (url: string): void => {
+    const bridge = (window as unknown as { __DA_ANDROID__?: { openInApp?: (u: string) => void } }).__DA_ANDROID__;
+    if (bridge?.openInApp) {
+      bridge.openInApp(url);
+      return;
+    }
+    window.location.href = url;
+  };
+
+  const rowHtml = (r: AccountRow): string => {
+    // 能直接跳的链接给「修改」，只能原网页操作的（javascript:）也给一个按钮触发切原网页
+    const primary = r.actions.find((a) => /^https?:/i.test(a.href));
+    const label = primary?.text || (r.actions.length > 0 ? r.actions[0]!.text : '修改');
+    return `<div class="nu-mine-row nu-acc-row">
+      <div class="nu-mine-main">
+        <div class="nu-acc-label">${escapeHtml(r.label)}</div>
+        ${r.value ? `<div class="nu-acc-value">${escapeHtml(r.value)}</div>` : ''}
+      </div>
+      <button class="nu-act-btn nu-acc-btn" data-acc="act" data-href="${escapeHtml(
+        primary?.href ?? '',
+      )}">${escapeHtml(label)}</button>
+    </div>`;
+  };
+
+  const paint = (): void => {
+    wrap.dataset['theme'] = themeName;
+    wrap.classList.toggle('dark', themeIsDark(themeName));
+    wrap.innerHTML = `
+      <div class="nu-sticky nu-mine-bar">
+        <div class="nu-mine-tabs">
+          <button class="nu-mine-tab on" data-acc="noop">账号设置 · ${page.rows.length} 项</button>
+        </div>
+        <button class="nu-mine-icon" data-acc="refresh" title="刷新">↻</button>
+        <button class="nu-mine-icon" data-acc="orig" title="原网页（改头像 / 密码等表单）">⋯</button>
+      </div>
+
+      <article class="nu-card nu-acc-head">
+        ${page.avatar ? `<img class="nu-acc-avatar" src="${escapeHtml(page.avatar)}" alt="" loading="lazy" />` : ''}
+        <div class="nu-mine-main">
+          <div class="nu-acc-name">${escapeHtml(page.nickname)}</div>
+          <div class="nu-sub">这里只读；改头像、密码、绑定这些表单操作会切到豆瓣原页面</div>
+        </div>
+      </article>
+
+      <div class="nu-thread-list nu-mine-list">
+        ${page.rows.map(rowHtml).join('')}
+      </div>
+      <div class="nu-mine-foot">表单（上传头像、下拉、验证码）仍在豆瓣原页面完成 · 点右上「⋯」可随时切过去。</div>
+    `;
+  };
+
+  wrap.addEventListener('click', (ev) => {
+    const el = (ev.target as HTMLElement).closest<HTMLElement>('[data-acc]');
+    if (!el) return;
+    const act = el.dataset['acc'];
+    if (act === 'act') {
+      const href = el.dataset['href'] ?? '';
+      if (/^https?:/i.test(href)) openInApp(href);
+      else switchOriginal();
+    } else if (act === 'refresh') {
+      window.location.reload();
+    } else if (act === 'orig') {
+      switchOriginal();
+    }
+  });
+
+  paint();
+  syncChromeTheme(themeName);
+  void readSharedTheme().then((shared) => {
+    if (!shared || shared === themeName) return;
+    themeName = shared;
+    writeTheme(shared);
+    paint();
+  });
+
+  return {
+    setDark: (dark: boolean) => {
+      wrap.classList.toggle('dark', dark);
+      paint();
+    },
+  };
+}
+
 function recordVisitOnce(group: { groupId: string; name?: string; icon?: string; url?: string }): void {
   if (!group.groupId) return;
   const win = window as unknown as { __daRecordedGroupVisit?: string };
@@ -6082,6 +6197,8 @@ export function installNativeViews(): NativeUiController {
     const isMine = !isTopic && isMinePageUrl(href);
     // 豆列内页（/doulist/<id>/）：从「我的 → 豆列」点进来的就是这里
     const isDoulist = !isTopic && isDoulistDetailUrl(href);
+    // 豆瓣设置（accounts.douban.com/passport/setting）：只读套壳，表单仍回原网页
+    const isAccount = !isTopic && isAccountSettingUrl(href);
 
     const topicData = isTopic ? parseTopicFromDoc(document, href) : null;
     const dirGroups = isDirectory ? parseJoinedGroupsFromDoc(document, href) : null;
@@ -6090,6 +6207,7 @@ export function installNativeViews(): NativeUiController {
         ? parseGroupFromDoc(document, href)
         : null;
     const doulistData = isDoulist ? parseDoulistDetail(document, href) : null;
+    const accountData = isAccount ? parseAccountFromDoc(document, href) : null;
 
     if (topicData) {
       // 记一条「最近看过」：楼层用缓存里上次读到的位置，方便从历史一键回到那层
@@ -6123,7 +6241,7 @@ export function installNativeViews(): NativeUiController {
       }
     }
 
-    if (!topicData && !isDirectory && !isMine && !isDoulist && !groupData) {
+    if (!topicData && !isDirectory && !isMine && !isDoulist && !isAccount && !groupData) {
       unmount();
       return;
     }
@@ -6145,6 +6263,8 @@ export function installNativeViews(): NativeUiController {
         ? renderMineShell(shadow, switchOriginal)
         : isDoulist && doulistData
           ? renderDoulistShell(shadow, doulistData, switchOriginal)
+          : isAccount && accountData
+            ? renderAccountShell(shadow, accountData, switchOriginal)
         : isDirectory
           ? renderMyGroupsShell(shadow, dirGroups ?? [], href, switchOriginal)
         : renderGroupShell(shadow, groupData!, switchOriginal);
