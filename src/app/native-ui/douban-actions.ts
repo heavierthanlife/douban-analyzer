@@ -75,6 +75,8 @@ export interface ActionResult {
   state?: TopicActionState;
   /** true = 页面上本来就是目标状态，这次没有真的发请求 */
   unchanged?: boolean;
+  /** false = 接口明确受理了，但豆瓣的回读这次没拿到（别把限流当成失败） */
+  verified?: boolean;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -214,18 +216,35 @@ export async function collectTopic(
     ? [{ doulist_id: doulistId }]
     : [{ doulist_id: doulistId }, {}];
 
+  let posted = false;
+  let readback: TopicActionState | null = null;
   for (const extra of variants) {
     const post = await rexxarPost(endpoint, ck, extra);
     lastMsg = post.msg || lastMsg;
-    const after = await readTopicActionState(topicId);
-    if (after && after.isCollected === want) return { ok: true, reason: '', state: after };
+    if (post.ok) posted = true;
+    readback = await readTopicActionState(topicId);
+    if (readback && readback.isCollected === want) return { ok: true, reason: '', state: readback };
   }
 
-  const after = await readTopicActionState(topicId);
+  /**
+   * 接口**明确受理**了（HTTP 200 且没有报错 msg），但回读那一次没拿到真值
+   * （豆瓣的 GET /group/topic/<id> 偶尔 403/限流/返回结构变化）。
+   * 这时不能报「收藏失败」—— 收藏其实已经生效，用户会看到「明明收藏了却说没成功」。
+   * 有回读结果、而且结果与目标不符时仍然如实报失败（保持严格校验）。
+   */
+  if (posted && readback === null) {
+    return {
+      ok: true,
+      reason: want ? '已收藏（豆瓣这次没回读确认，可能被限流）' : '已取消收藏（豆瓣这次没回读确认）',
+      state: before ?? undefined,
+      verified: false,
+    };
+  }
+
   return {
     ok: false,
     reason: lastMsg ? `豆瓣返回：${lastMsg}` : want ? '豆瓣没有确认收藏成功' : '豆瓣没有确认取消收藏',
-    state: after ?? before ?? undefined,
+    state: readback ?? before ?? undefined,
   };
 }
 

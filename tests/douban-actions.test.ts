@@ -171,6 +171,26 @@ describe('赞 / 收藏 走豆瓣 rexxar 接口，且回读真值校验', () => {
     expect(res.reason).toContain('没有确认收藏成功');
   });
 
+  it('接口受理了、但回读这次没拿到 → 不误报失败（verified:false）', async () => {
+    const calls: Call[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init2?: RequestInit) => {
+      const url = String(input);
+      const method = (init2?.method ?? 'GET').toUpperCase();
+      calls.push({ url, method, body: String(init2?.body ?? '') });
+      if (method === 'POST') {
+        return new Response(JSON.stringify({ r: 0 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      // 回读被限流/403：原来这里会报「豆瓣没有确认收藏成功」，其实收藏已经生效了
+      return new Response('<html>403 Forbidden</html>', { status: 403 });
+    }) as typeof fetch;
+
+    const res = await collectTopic('999', 'ck1', true, '42');
+    expect(res.ok).toBe(true);
+    expect(res.verified).toBe(false);
+    expect(res.reason).toContain('没回读确认');
+    expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/collect'))).toBe(true);
+  });
+
   it('赞楼：/react 必须带 reaction_type（实测空 body 会 required_parameter_is_missing）', async () => {
     const fake = fakeRexxar({ reactions: 4 });
     const up = await likeTopic('999', 'ck1', true);
