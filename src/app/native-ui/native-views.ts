@@ -1753,24 +1753,36 @@ function renderTopicShell(
     refreshingLatest = true;
     const anchor = captureAnchor();
     paint();
-    const lastStart = Math.max(0, (totalPages - 1) * pageSize);
+    let lastStart = Math.max(0, (totalPages - 1) * pageSize);
     let added = 0;
     try {
-      const fresh = await fetchPage(lastStart);
-      const before = pages.get(lastStart) ?? [];
-      const seen = new Set(before.map((c) => c.cid));
-      const merged = [...before, ...fresh.filter((c) => !seen.has(c.cid))];
-      added = merged.length - before.length;
-      pages.set(lastStart, merged);
-      writeCachedTopicPage({
-        topicId: post.topicId,
-        url: post.url,
-        title: post.title,
-        pageSize,
-        totalPages,
-        start: lastStart,
-        comments: merged,
-      });
+      /** 把某一页的最新内容并进来，返回新增条数 */
+      const mergePage = async (start: number): Promise<number> => {
+        const fresh = await fetchPage(start);
+        const before = pages.get(start) ?? [];
+        const seen = new Set(before.map((c) => c.cid));
+        const merged = [...before, ...fresh.filter((c) => !seen.has(c.cid))];
+        const gains = merged.length - before.length;
+        pages.set(start, merged);
+        writeCachedTopicPage({
+          topicId: post.topicId,
+          url: post.url,
+          title: post.title,
+          pageSize,
+          totalPages,
+          start,
+          comments: merged,
+        });
+        return gains;
+      };
+
+      added += await mergePage(lastStart);
+      // 回复把最后一页撑满时会多出新的一页：那才是最新的，再抓一次
+      const newLastStart = Math.max(0, (totalPages - 1) * pageSize);
+      if (newLastStart !== lastStart) {
+        added += await mergePage(newLastStart);
+        lastStart = newLastStart;
+      }
       errorStreak = 0;
       if (added > 0) emptyStreak = 0;
       else if (source === 'auto') emptyStreak += 1;
