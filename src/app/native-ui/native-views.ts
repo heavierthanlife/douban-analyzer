@@ -43,6 +43,12 @@ import {
   writeFontScale,
 } from './reading-prefs.js';
 import {
+  WATER_MEDALS,
+  WATER_TITLES,
+  computeWaterRank,
+  waterEntryOf,
+} from './water-rank.js';
+import {
   fetchPoll,
   fetchQuiz,
   quizVerdict,
@@ -392,8 +398,53 @@ const NATIVE_UI_CSS = `
   cursor: pointer;
 }
 .nu-comment.mine {
-  box-shadow: inset 3px 0 0 var(--nu-accent);
+  box-shadow: inset 4px 0 0 #f0a020;
+  background-image: linear-gradient(90deg, rgba(240, 160, 32, 0.12), rgba(240, 160, 32, 0) 60%);
 }
+.nu-wrap.dark .nu-comment.mine {
+  background-image: linear-gradient(90deg, rgba(240, 160, 32, 0.2), rgba(240, 160, 32, 0) 60%);
+}
+.nu-me-badge {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #f0a020;
+  color: #1f1300;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 700;
+  vertical-align: 1px;
+}
+.nu-water-badge {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 650;
+  border: 1px solid currentColor;
+  vertical-align: 1px;
+}
+.nu-water-badge.gold {
+  color: #8a5a00;
+  background: #fff4d6;
+  border-color: #e6b422;
+}
+.nu-water-badge.silver {
+  color: #5b6770;
+  background: #f1f4f6;
+  border-color: #b8c2cc;
+}
+.nu-water-badge.bronze {
+  color: #7a4a1e;
+  background: #fbeee1;
+  border-color: #c98a4b;
+}
+.nu-wrap.dark .nu-water-badge.gold { color: #ffd66b; background: #3a2a00; }
+.nu-wrap.dark .nu-water-badge.silver { color: #d7dee6; background: #262c31; }
+.nu-wrap.dark .nu-water-badge.bronze { color: #ffc38a; background: #33210f; }
 .nu-rich {
   font-size: var(--nu-read);
   line-height: var(--nu-read-ratio);
@@ -1951,7 +2002,20 @@ function renderTopicShell(
     return body + btn;
   };
 
+  /** 本楼水王榜：每次重绘按当前已加载的楼层重算（楼没读完时是「截至目前」） */
+  let waterRank = computeWaterRank(flatComments());
+
+  const waterBadge = (c: ParsedTopicComment): string => {
+    const hit = waterEntryOf(waterRank, c);
+    if (!hit) return '';
+    const cls = hit.rank === 1 ? 'gold' : hit.rank === 2 ? 'silver' : 'bronze';
+    return `<i class="nu-water-badge ${cls}" title="${WATER_TITLES[hit.rank]} · 本楼 ${hit.count} 条回复">${
+      WATER_MEDALS[hit.rank]
+    }${hit.rank === 1 ? ' 水王' : ''} ${hit.count}</i>`;
+  };
+
   const paint = (): void => {
+    waterRank = computeWaterRank(flatComments());
     wrap.dataset['fontSize'] = fontScale;
     const flat = flatComments();
     let view = [...flat];
@@ -2059,7 +2123,9 @@ function renderTopicShell(
             <div class="nu-author-row" style="margin-bottom:3px">
               ${c.authorAvatar ? `<img class="nu-avatar sm" src="${escapeHtml(c.authorAvatar)}" alt="" />` : '<div class="nu-avatar sm"></div>'}
               <div class="nu-author-meta">
-                <span class="nu-author-name">${escapeHtml(c.authorName)}${c.isOp ? ' <i class="nu-op-badge">楼主</i>' : ''}</span>
+                <span class="nu-author-name">${escapeHtml(c.authorName)}${c.isOp ? ' <i class="nu-op-badge">楼主</i>' : ''}${
+                  myUid && c.authorId === myUid ? '<i class="nu-me-badge">我</i>' : ''
+                }${waterBadge(c)}</span>
                 <span class="nu-sub">${escapeHtml(c.createdAt)}${c.ipLocation ? ` · ${escapeHtml(c.ipLocation)}` : ''}</span>
               </div>
               <div class="nu-row-actions">
