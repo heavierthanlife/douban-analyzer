@@ -1133,6 +1133,42 @@ const NATIVE_UI_CSS = `
   cursor: pointer;
 }
 .nu-dir-del:active { background: var(--nu-accent-soft); }
+.nu-topic-bar {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.nu-topic-bar::-webkit-scrollbar { display: none; }
+.nu-more-font {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  flex-wrap: wrap;
+}
+.nu-more-font-row {
+  display: inline-flex;
+  gap: 6px;
+}
+.nu-seg {
+  display: inline-flex;
+  border: 1px solid var(--nu-border);
+  border-radius: 999px;
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+.nu-seg .nu-chip.seg {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  padding: 6px 11px;
+  font-size: 13px;
+}
+.nu-seg .nu-chip.seg.on {
+  background: var(--nu-accent-soft);
+  color: var(--nu-accent-fg);
+  font-weight: 650;
+}
 .nu-refresh-row {
   display: flex;
   align-items: center;
@@ -2150,7 +2186,6 @@ function renderTopicShell(
       for (const c of view) rowList.push({ kind: 'comment', comment: c });
     }
 
-    const darkIcon = wrap.classList.contains('dark') ? '☀️' : '🌙';
     const cachedStarts = sortedStarts();
     // 「缓存全部」必须每一页都在，不能用「后面没有下一页」来推断：
     // 直接跳到最后一页时后面当然没有下一页，但前面八页可能压根没加载过。
@@ -2245,17 +2280,16 @@ function renderTopicShell(
     wrap.innerHTML = `
       <div class="nu-sticky nu-topic-bar">
         <button class="nu-chip ai" data-act="ai">AI 总结</button>
-        <button class="nu-chip ${filter === 'all' ? 'on' : ''}" data-act="f-all">看全楼</button>
-        <button class="nu-chip ${filter === 'op' ? 'on' : ''}" data-act="f-op">只看楼主</button>
-        <button class="nu-chip" data-act="hot-top5">高赞</button>
+        <span class="nu-seg">
+          <button class="nu-chip seg ${filter === 'all' ? 'on' : ''}" data-act="f-all">全楼</button>
+          <button class="nu-chip seg ${filter === 'op' ? 'on' : ''}" data-act="f-op">楼主</button>
+        </span>
         ${
           totalPages > 1
             ? `<button class="nu-chip nu-page-chip" data-act="page-pick">第 ${visiblePageNo()}/${totalPages} 页</button>`
             : ''
         }
-        <button class="nu-chip" data-act="share" title="复制官方格式的分享链接">↗ 分享</button>
-        <button class="nu-chip" data-act="font-size" title="正文字号：小 / 中 / 大">Aa ${FONT_LABELS[fontScale]}</button>
-        <button class="nu-chip" data-act="dark">${darkIcon}</button>
+        <button class="nu-chip" data-act="more" title="更多：高赞 / 分享 / 字号 / 夜间">⋯</button>
       </div>
 
       <article class="nu-card">
@@ -2787,6 +2821,91 @@ function renderTopicShell(
     return backdrop.querySelector<HTMLElement>('.nu-sheet-body')!;
   };
 
+  /** 分享抽屉：官方格式的 App 链接 / 网页链接 / 标题+链接 / 系统分享 */
+  const openShareSheet = (): void => {
+        const appUrl = appShareUrl(post.topicId);
+        const webUrl = webShareUrl(post.topicId);
+        const body = openSheet(
+          '分享这一楼',
+          `<div class="nu-doulist">
+             <button class="nu-doulist-row" data-share="app">📎 复制 App 链接（官方格式，App 里能开）</button>
+             <button class="nu-doulist-row" data-share="web">🔗 复制网页链接</button>
+             <button class="nu-doulist-row" data-share="text">📝 复制标题 + 链接</button>
+             <button class="nu-doulist-row" data-share="system">📤 系统分享（微信 / QQ）</button>
+           </div>
+           <p class="nu-sheet-hint">${escapeHtml(appUrl)}</p>`,
+        );
+        body.addEventListener('click', (sheetEv) => {
+          const btn = (sheetEv.target as HTMLElement).closest<HTMLElement>('[data-share]');
+          if (!btn) return;
+          const kind = btn.dataset['share'];
+          const textAll = shareText(post.title, appUrl, post.groupName);
+          const done = (label: string): void => {
+            closeSheets();
+            showMiniToast(shadow, label);
+          };
+          if (kind === 'app') {
+            void copyText(appUrl).then((ok) => done(ok ? '已复制 App 链接' : '复制失败，可长按上面的链接'));
+          } else if (kind === 'web') {
+            void copyText(webUrl).then((ok) => done(ok ? '已复制网页链接' : '复制失败'));
+          } else if (kind === 'text') {
+            void copyText(textAll).then((ok) => done(ok ? '已复制标题 + 链接' : '复制失败'));
+          } else if (kind === 'system') {
+            if (shareViaSystem(post.title, textAll)) done('已打开系统分享');
+            else void copyText(textAll).then(() => done('没有系统分享，已复制到剪贴板'));
+          }
+        });
+  };
+
+  /** 「更多」抽屉：把不常用的工具收起来，工具栏只留 4 个入口 */
+  const openMoreSheet = (): void => {
+    const body = openSheet(
+      '更多',
+      `<div class="nu-doulist">
+         <button class="nu-doulist-row" data-more="hot">🔥 高赞 Top5（只在抽屉里看排名）</button>
+         <button class="nu-doulist-row" data-more="share">↗ 分享这一楼</button>
+         <button class="nu-doulist-row" data-more="dark">${wrap.classList.contains('dark') ? '☀️ 白天模式' : '🌙 夜间模式'}</button>
+       </div>
+       <div class="nu-more-font">
+         <span class="nu-sheet-hint">正文字号</span>
+         <span class="nu-more-font-row">
+           ${(['s', 'm', 'l'] as const)
+             .map(
+               (s) =>
+                 `<button class="nu-chip ${fontScale === s ? 'on' : ''}" data-more="font" data-size="${s}">${
+                   FONT_LABELS[s]
+                 }</button>`,
+             )
+             .join('')}
+         </span>
+       </div>`,
+    );
+    body.addEventListener('click', (sheetEv) => {
+      const btn = (sheetEv.target as HTMLElement).closest<HTMLElement>('[data-more]');
+      if (!btn) return;
+      const kind = btn.dataset['more'];
+      if (kind === 'hot') {
+        closeSheets();
+        openHotSheet();
+      } else if (kind === 'share') {
+        closeSheets();
+        openShareSheet();
+      } else if (kind === 'dark') {
+        closeSheets();
+        toggleDarkEverywhere(!wrap.classList.contains('dark'));
+      } else if (kind === 'font') {
+        const size = btn.dataset['size'];
+        if (size === 's' || size === 'm' || size === 'l') {
+          fontScale = size;
+          writeFontScale(fontScale);
+          closeSheets();
+          paint();
+          showMiniToast(shadow, `正文字号：${FONT_LABELS[fontScale]}`);
+        }
+      }
+    });
+  };
+
   const excerptOf = (html: string, max = 46): string => {
     const text = html
       .replace(/<[^>]+>/g, ' ')
@@ -3032,41 +3151,12 @@ function renderTopicShell(
         paint();
         break;
       }
-      case 'share': {
-        const appUrl = appShareUrl(post.topicId);
-        const webUrl = webShareUrl(post.topicId);
-        const body = openSheet(
-          '分享这一楼',
-          `<div class="nu-doulist">
-             <button class="nu-doulist-row" data-share="app">📎 复制 App 链接（官方格式，App 里能开）</button>
-             <button class="nu-doulist-row" data-share="web">🔗 复制网页链接</button>
-             <button class="nu-doulist-row" data-share="text">📝 复制标题 + 链接</button>
-             <button class="nu-doulist-row" data-share="system">📤 系统分享（微信 / QQ）</button>
-           </div>
-           <p class="nu-sheet-hint">${escapeHtml(appUrl)}</p>`,
-        );
-        body.addEventListener('click', (sheetEv) => {
-          const btn = (sheetEv.target as HTMLElement).closest<HTMLElement>('[data-share]');
-          if (!btn) return;
-          const kind = btn.dataset['share'];
-          const textAll = shareText(post.title, appUrl, post.groupName);
-          const done = (label: string): void => {
-            closeSheets();
-            showMiniToast(shadow, label);
-          };
-          if (kind === 'app') {
-            void copyText(appUrl).then((ok) => done(ok ? '已复制 App 链接' : '复制失败，可长按上面的链接'));
-          } else if (kind === 'web') {
-            void copyText(webUrl).then((ok) => done(ok ? '已复制网页链接' : '复制失败'));
-          } else if (kind === 'text') {
-            void copyText(textAll).then((ok) => done(ok ? '已复制标题 + 链接' : '复制失败'));
-          } else if (kind === 'system') {
-            if (shareViaSystem(post.title, textAll)) done('已打开系统分享');
-            else void copyText(textAll).then(() => done('没有系统分享，已复制到剪贴板'));
-          }
-        });
+      case 'more':
+        openMoreSheet();
         break;
-      }
+      case 'share':
+        openShareSheet();
+        break;
       case 'font-size':
         fontScale = nextFontScale(fontScale);
         writeFontScale(fontScale);
