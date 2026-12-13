@@ -232,6 +232,8 @@ export async function collectTopic(
 export interface DoulistEntry {
   id: string;
   name: string;
+  /** 私密豆列（仅自己可见）：界面上给个锁标记，方便确认到底读到没 */
+  private?: boolean;
 }
 
 /**
@@ -377,35 +379,68 @@ export async function loadCachedDoulists(): Promise<DoulistEntry[]> {
 /**
  * 豆瓣页面自己用的「可选收藏夹」接口（日志实锤 200）：
  *   GET /rexxar/api/v2/group/topic/<tid>/available_doulists?start=0&count=10&ck=…
+ *
+ * 分页拉全：接口对 `count` 不一定照办（实测常按自己的页大小返回），
+ * 只取第一页会漏掉排在后面的豆列 —— 私密豆列往往就排在公开之后。
+ * 用返回里的 `total` 判断还要不要继续，服务端不给 total 时按「本页是否满」推。
+ * 私密豆列照样收下（is_private / privacy / is_public 都认），由调用方决定怎么标。
  */
 export async function fetchAvailableDoulists(topicId: string, ck: string, count = 30): Promise<DoulistEntry[]> {
-  const url = `${REXXAR}/group/topic/${topicId}/available_doulists?start=0&count=${count}${
-    ck ? `&ck=${encodeURIComponent(ck)}` : ''
-  }`;
-  try {
-    const resp = await fetch(url, { credentials: 'include', headers: { Accept: 'application/json' } });
-    recordAction(`GET ${url}`, String(resp.status));
-    if (!resp.ok) return [];
-    const text = await resp.text();
-    if (isCaptchaText(text)) return [];
-    const json = asRecord(JSON.parse(text));
-    const items = Array.isArray(json['items']) ? json['items'] : Array.isArray(json['doulists']) ? json['doulists'] : [];
-    const out: DoulistEntry[] = [];
-    const seen = new Set<string>();
+  const out: DoulistEntry[] = [];
+  const seen = new Set<string>();
+  let total = 0;
+  let start = 0;
+
+  for (let page = 0; page < 5; page += 1) {
+    const url = `${REXXAR}/group/topic/${topicId}/available_doulists?start=${start}&count=${count}${
+      ck ? `&ck=${encodeURIComponent(ck)}` : ''
+    }`;
+    let items: unknown[] = [];
+    try {
+      const resp = await fetch(url, { credentials: 'include', headers: { Accept: 'application/json' } });
+      recordAction(`GET ${url}`, String(resp.status));
+      if (!resp.ok) break;
+      const text = await resp.text();
+      if (isCaptchaText(text)) break;
+      const json = asRecord(JSON.parse(text));
+      items = Array.isArray(json['items'])
+        ? json['items']
+        : Array.isArray(json['doulists'])
+          ? json['doulists']
+          : [];
+      const t = Number(json['total'] ?? json['count'] ?? 0);
+      if (Number.isFinite(t) && t > 0) total = t;
+    } catch (err) {
+      recordAction(`GET ${url}`, `network-error ${err instanceof Error ? err.message : String(err)}`);
+      break;
+    }
+    if (items.length === 0) break;
+
     for (const raw of items) {
       const item = asRecord(raw);
       const id = String(item['id'] ?? item['doulist_id'] ?? '');
       const name = String(item['name'] ?? item['title'] ?? '').trim();
       if (!id || !name || seen.has(id)) continue;
       seen.add(id);
-      out.push({ id, name: name.slice(0, 40) });
+      const isPrivate =
+        item['is_private'] === true ||
+        item['is_public'] === false ||
+        item['privacy'] === 'private' ||
+        item['visibility'] === 'private';
+      out.push({ id, name: name.slice(0, 40), ...(isPrivate ? { private: true } : {}) });
     }
-    if (out.length > 0) void saveCachedDoulists(out, topicId);
-    return out;
-  } catch (err) {
-    recordAction(`GET ${url}`, `network-error ${err instanceof Error ? err.message : String(err)}`);
-    return [];
+
+    // 拉完了就停；total 未知时以「本页没满」为准
+    if (total > 0 ? out.length >= total : items.length < count) break;
+    start += items.length;
   }
+
+  recordAction(
+    'doulists-available',
+    `total=${total || '?'} items=${out.length} private=${out.filter((d) => d.private).length}`,
+  );
+  if (out.length > 0) void saveCachedDoulists(out, topicId);
+  return out;
 }
 
 /** 解析豆列页面里的「收藏夹」列表 */
@@ -416,12 +451,18 @@ export function parseDoulists(html: string): DoulistEntry[] {
   const out: DoulistEntry[] = [];
   const seen = new Set<string>();
 
-  const push = (id: string, name: string): void => {
+  /** 私密豆列：条目容器里有「私密 / 仅自己可见」字样（本人豆列页会带） */
+  const privateOf = (el: Element | null): boolean => {
+    const holder = el?.closest('li, .doulist-item, tr') ?? el?.parentElement ?? null;
+    return /私密|仅自己可见/.test((holder?.textContent ?? '').replace(/\s+/g, ''));
+  };
+
+  const push = (id: string, name: string, isPrivate = false): void => {
     const clean = name.replace(/\s+/g, ' ').trim();
     if (!id || !clean || seen.has(id)) return;
     if (/^(?:创建豆列|新建豆列|全部豆列|更多|>>|关注|推荐)$/.test(clean)) return;
     seen.add(id);
-    out.push({ id, name: clean.slice(0, 40) });
+    out.push({ id, name: clean.slice(0, 40), ...(isPrivate ? { private: true } : {}) });
   };
 
   try {
@@ -432,7 +473,7 @@ export function parseDoulists(html: string): DoulistEntry[] {
       const href = a.getAttribute('href') ?? '';
       const m = /\/doulist\/(\d+)/.exec(href);
       if (!m?.[1]) continue;
-      push(m[1], a.getAttribute('title') || a.textContent || '');
+      push(m[1], a.getAttribute('title') || a.textContent || '', privateOf(a));
     }
 
     // 2) 带 data 属性的条目（新版列表有时把 id 放属性里）
@@ -476,20 +517,23 @@ export function findDoulistsInPage(doc: Document = document): DoulistEntry[] {
   const scope = doc.body ?? doc.documentElement;
   const out: DoulistEntry[] = [];
   const seen = new Set<string>();
-  const push = (id: string, name: string): void => {
+  const push = (id: string, name: string, isPrivate = false): void => {
     const clean = (name ?? '').replace(/\s+/g, ' ').trim();
     if (!id || !clean || seen.has(id)) return;
     if (/^(?:创建豆列|新建豆列|全部豆列|更多|关注|推荐|>>)$/.test(clean)) return;
     seen.add(id);
-    out.push({ id, name: clean.slice(0, 40) });
+    out.push({ id, name: clean.slice(0, 40), ...(isPrivate ? { private: true } : {}) });
   };
 
   if (!scope) return out;
 
-  // 1) 页面上真实存在的豆列链接
+  // 1) 页面上真实存在的豆列链接（收藏弹层里私密豆列通常带「私密」字样）
   for (const a of Array.from(scope.querySelectorAll<HTMLAnchorElement>('a[href*="/doulist/"]'))) {
     const m = /\/doulist\/(\d+)/.exec(a.getAttribute('href') ?? '');
-    if (m?.[1]) push(m[1], a.getAttribute('title') || a.textContent || '');
+    if (!m?.[1]) continue;
+    const holder = a.closest('li, .doulist-item, tr') ?? a.parentElement;
+    const isPrivate = /私密|仅自己可见/.test((holder?.textContent ?? '').replace(/\s+/g, ''));
+    push(m[1], a.getAttribute('title') || a.textContent || '', isPrivate);
   }
   if (out.length > 0) return out;
 

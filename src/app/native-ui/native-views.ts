@@ -3124,6 +3124,7 @@ function renderTopicShell(
                 .map(
                   (d) => `<button class="nu-doulist-row" data-dlist="pick" data-id="${escapeHtml(d.id)}">
                     <span class="nu-doulist-name">${escapeHtml(d.name)}</span>
+                    ${d.private ? '<span class="nu-doulist-tag">🔒 私密</span>' : ''}
                     ${d.id === remembered ? '<span class="nu-doulist-tag">上次用</span>' : ''}
                   </button>`,
                 )
@@ -3540,23 +3541,36 @@ function renderTopicShell(
           // 豆瓣页面自己点收藏时请求的就是 available_doulists（日志实锤 200），
           // 我们直接复用它拿收藏夹列表；不再点页面按钮、也不承接网页弹层
           // （那个弹层在选完豆列后会再弹“收藏理由”，点不掉）。
+          const mergeDoulists = (base: DoulistEntry[], extra: DoulistEntry[]): DoulistEntry[] => {
+            const seen = new Set(base.map((d) => d.id));
+            const out = [...base];
+            for (const d of extra) {
+              if (seen.has(d.id)) continue;
+              seen.add(d.id);
+              out.push(d);
+            }
+            return out;
+          };
+
           let doulists: DoulistEntry[] = await fetchAvailableDoulists(post.topicId, post.ck);
           if (doulists.length === 0) doulists = await loadCachedDoulists();
-          if (doulists.length > 0) recordAction('doulists-available', `found=${doulists.length}`);
 
-          if (doulists.length === 0) {
-            // 兜底 1：当前页面里已有的豆列链接 / 内联脚本首屏数据
+          // 接口只给公开豆列时，再从当前页面自己的数据里补私密豆列（纯 DOM 解析，不发请求）
+          if (!doulists.some((d) => d.private)) {
             const inPage = findDoulistsInPage();
             if (inPage.length > 0) {
-              doulists = inPage;
-              recordAction('doulists-in-page', `found=${inPage.length}`);
+              doulists = mergeDoulists(doulists, inPage);
+              recordAction('doulists-in-page', `found=${inPage.length} private=${inPage.filter((d) => d.private).length}`);
             }
           }
           if (doulists.length === 0) {
-            // 兜底 2：跨页抓（iframe，等异步渲染）
+            // 兜底：跨页抓（iframe，等异步渲染）
             doulists = await fetchUserDoulists();
           }
-          if (doulists.length > 0) void saveCachedDoulists(doulists, post.topicId);
+          if (doulists.length > 0) {
+            recordAction('doulists-ui', `found=${doulists.length} private=${doulists.filter((d) => d.private).length}`);
+            void saveCachedDoulists(doulists, post.topicId);
+          }
 
           // 有列表就直接选；没列表时选择器会出示手动粘贴入口（保证当天能收藏）
           const picked = await pickDoulist(doulists, remembered);
