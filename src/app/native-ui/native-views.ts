@@ -2447,7 +2447,16 @@ function renderTopicShell(
           </div>
         </div>
         ${bodyBlock('post', post.contentHtml, 'nu-rich')}
-        ${(post.entities ?? []).map((e) => `<div class="nu-entity-slot" data-entity-slot="${escapeHtml(e.id)}"></div>`).join('')}
+        ${
+          // 挂件卡片必须由 paint 自己渲染：之前只放空槽、靠 mount 后注入，
+          // 任何一次重绘（字号、主题、uid 解析…）都会把注入的内容抹掉 →「闪一下就没了」
+          postEntities
+            .map(
+              (e) =>
+                `<div class="nu-entity-slot" data-entity-slot="${escapeHtml(e.id)}">${entityHtmlOf(e.id)}</div>`,
+            )
+            .join('')
+        }
       </article>
 
       ${
