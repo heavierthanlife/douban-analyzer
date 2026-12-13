@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -37,6 +38,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.google.android.material.bottomnavigation.BottomNavigationView
 
 class MainActivity : AppCompatActivity() {
@@ -114,6 +117,42 @@ class MainActivity : AppCompatActivity() {
   }
 })();
 """.trimIndent()
+
+    /**
+     * document-start 的启动遮罩。
+     *
+     * WebView 会先把电脑版布局画出来，我们的准原生脚本要等 onPageFinished 才注入，
+     * 中间这段时间就是「闪一下原网页」。这里在页面自己的脚本之前就把 body 蒙住
+     * （只留 App 的底色），等准原生壳挂上去（或切回原网页）时由页面侧摘掉。
+     * 万一我们的脚本没跑起来，8 秒后自动摘，不能一直蒙着。
+     */
+    private val BOOT_MASK_JS = """
+(function(){
+  if (window.top !== window) return;
+  try {
+    var s = document.createElement('style');
+    s.id = 'da-boot-mask';
+    s.textContent = 'html{background:#F7F9F7}body{visibility:hidden!important}' +
+      '@media (prefers-color-scheme: dark){html{background:#101312}}';
+    (document.head || document.documentElement).appendChild(s);
+  } catch (e) {}
+  setTimeout(function(){ var m = document.getElementById('da-boot-mask'); if (m) m.remove(); }, 5000);
+})();
+""".trimIndent()
+
+    /** 给这层 WebView 装上 document-start 遮罩（不支持就算了，不能因此崩） */
+    private fun installBootMask(wv: WebView) {
+        try {
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+            WebViewCompat.addDocumentStartJavaScript(
+                wv,
+                BOOT_MASK_JS,
+                setOf("https://*.douban.com", "https://douban.com"),
+            )
+        } catch (e: Throwable) {
+            Log.w("DoubanAi", "启动遮罩安装失败：${e.message}")
+        }
+    }
 
     private var mobileUserAgent = ""
     /** 桌面 Chrome UA：www.douban.com 在 Mobile UA 下会隐藏回帖、豆邮 404、账号设置页引导下载 App */
@@ -612,6 +651,7 @@ class MainActivity : AppCompatActivity() {
 
         // 3. 底层主列表 WebView（小组首页 / 组内帖子列表）
         configureBaseSettings(mainWebView)
+        installBootMask(mainWebView)
         mobileUserAgent = mainWebView.settings.userAgentString
         setUa(mainWebView, desktopUserAgent)
         mainWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "main"), "__DA_ANDROID__")
@@ -625,6 +665,7 @@ class MainActivity : AppCompatActivity() {
 
         // 4. 上层帖子详情 WebView（无白屏返回）
         configureBaseSettings(detailWebView)
+        installBootMask(detailWebView)
         setUa(detailWebView, desktopUserAgent)
         detailWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "detail"), "__DA_ANDROID__")
         detailWebView.webViewClient = buildDoubanWebClient(layer = "detail", swipe = swipeDetail)
@@ -696,7 +737,7 @@ class MainActivity : AppCompatActivity() {
         // 兜底：脚本没注入成功（比如第三方页面、注入被拦）也不能一直白着
         uiHandler.postDelayed({
             if (loadTokens[layer] == token) revealLayer(layer, token)
-        }, 2500)
+        }, 6000)
     }
 
     private fun finishContentLoad(layer: String) {

@@ -1266,7 +1266,19 @@ export interface NativeUiController {
 
 let activeController: NativeUiController | null = null;
 
+/**
+ * 宿主在 document-start 先给页面蒙一层「启动遮罩」（见 MainActivity 的 BOOT_MASK_JS）：
+ * 电脑版布局还没被我们接管之前，只看到干净的底色，而不是先闪一下原网页。
+ * 我们的壳挂上去（或切回原网页）时把遮罩摘掉。
+ */
+const BOOT_MASK_ID = 'da-boot-mask';
+
+function clearBootMask(): void {
+  document.getElementById(BOOT_MASK_ID)?.remove();
+}
+
 function setHideOriginalPage(hide: boolean): void {
+  clearBootMask();
   const existing = document.getElementById(HIDE_ORIG_STYLE_ID);
   if (hide && !existing) {
     const s = document.createElement('style');
@@ -3779,6 +3791,7 @@ export function installNativeViews(): NativeUiController {
     const had = Boolean(document.getElementById(NATIVE_HOST_ID));
     document.getElementById(NATIVE_HOST_ID)?.remove();
     setHideOriginalPage(false);
+    clearBootMask();
     viewShell = null;
     setNativePullGesture('topic', false);
     // 原网页模式下「页首上滑进上一页」的接管方要据此重新登记
@@ -3795,6 +3808,9 @@ export function installNativeViews(): NativeUiController {
       unmount();
       return;
     }
+    // 先摘启动遮罩：body 还 visibility:hidden 时量出来的尺寸全是 0，
+    // 楼层/滚动位置的测量会失准，所以要在渲染之前摘。
+    clearBootMask();
     if (document.getElementById(NATIVE_HOST_ID)) return;
 
     const href = window.location.href;
