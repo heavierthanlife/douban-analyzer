@@ -118,6 +118,31 @@ describe('从通知点进来：定位到那条回复，但不记进度', () => {
   });
 });
 
+describe('长楼：先跳到最后一页找（近期回复都在那儿）', () => {
+  it('目标在末页时，不用一页页翻就能定位', async () => {
+    const page1 = topicPage(0, 1, 3, ['a1', 'a2']);
+    const page2 = topicPage(100, 2, 3, ['b1', 'b2']);
+    const page3 = topicPage(200, 3, 3, ['c1', 'c2']);
+    const fetched: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      fetched.push(url);
+      if (url.includes('start=200')) return new Response(page3, { status: 200 });
+      if (url.includes('start=100')) return new Response(page2, { status: 200 });
+      return new Response(page1, { status: 200 });
+    }) as typeof fetch;
+
+    const { dom } = boot(page1, 'https://www.douban.com/group/topic/906/?da_cid=c2');
+    const shadow = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
+    await new Promise((r) => setTimeout(r, 120));
+
+    expect(focusCids(shadow)).toEqual(['c2']);
+    // 直接跳末页：请求里有 start=200，但没走中间那页
+    expect(fetched.some((u) => u.includes('start=200'))).toBe(true);
+    expect(fetched.some((u) => u.includes('start=100'))).toBe(false);
+  });
+});
+
 describe('定位阅读与「上次阅读位置」不能打架', () => {
   it('带 da_cid 进楼时不跳到上次读书的位置，也不弹「上次读到」', async () => {
     const html = topicPage(0, 1, 1, ['c1', 'c2', 'c3', 'c4', 'c5']);

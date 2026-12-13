@@ -4261,31 +4261,37 @@ function renderTopicShell(
       el.classList.add('nu-cid-focus');
       window.setTimeout(() => el.classList.remove('nu-cid-focus'), 1800);
     };
+    const revealIfFound = (): boolean => {
+      const el = findEl();
+      if (!el) return false;
+      reveal(el);
+      return true;
+    };
     const jumpToCid = async (): Promise<void> => {
-      const direct = findEl();
-      if (direct) {
-        reveal(direct);
+      if (revealIfFound()) return;
+
+      /*
+       * 长楼（几十上百页）里从第 1 页往后翻是找不到的 —— 获赞/回复几乎都发生在
+       * **近期回复**上。所以先直接跳到最后一页找，找不到再以那里为起点前后各翻 12 页。
+       */
+      const lastStart = Math.max(0, (totalPages - 1) * pageSize);
+      if (!pages.has(lastStart)) {
+        const ok = await loadPageAt(lastStart, 'next');
+        if (ok && revealIfFound()) return;
+      } else if (revealIfFound()) {
         return;
       }
-      for (let i = 0; i < 8 && hasNextPage(); i += 1) {
+      for (let i = 0; i < 12 && hasNextPage(); i += 1) {
         const ok = await loadPageAt(maxStart() + pageSize, 'next');
         if (!ok) break;
-        const el = findEl();
-        if (el) {
-          reveal(el);
-          return;
-        }
+        if (revealIfFound()) return;
       }
-      for (let i = 0; i < 8 && hasPrevPage(); i += 1) {
+      for (let i = 0; i < 12 && hasPrevPage(); i += 1) {
         const ok = await loadPageAt(minStart() - pageSize, 'prev');
         if (!ok) break;
-        const el = findEl();
-        if (el) {
-          reveal(el);
-          return;
-        }
+        if (revealIfFound()) return;
       }
-      showMiniToast(shadow, '没找到这条回复，可能已经被删了');
+      showMiniToast(shadow, '没找到这条回复，可能已被删除，或楼层太靠前');
     };
     const raf2 =
       window.requestAnimationFrame ?? ((cb: FrameRequestCallback) => window.setTimeout(cb, 16));
