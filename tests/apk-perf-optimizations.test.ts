@@ -15,6 +15,8 @@ import { appendLog, readLogs } from '../src/background/logs.js';
 import { TaskRegistry } from '../src/background/tasks.js';
 import { installNativeViews } from '../src/app/native-ui/native-views.js';
 import { createNativeFetch, type AndroidBridgeApi } from '../src/app/shim.js';
+import { fetchHtmlViaIframe } from '../src/app/native-ui/page-fetch.js';
+import { ensurePanelLoaded } from '../src/app/client.js';
 import type { StorageLike } from '../src/background/storage.js';
 
 const origWindow = globalThis.window;
@@ -266,5 +268,273 @@ describe('APK 丝滑度专项回归：阅读进度拆键、日志去抖、增量
     expect(await resp.text()).toContain('ok-single-shot');
     expect(capturedHeaders.toLowerCase()).not.toContain('x-da-native-doc');
     expect(capturedHeaders.toLowerCase()).toContain('sec-fetch-mode');
+  });
+
+  it('createNativeFetch：回传 finalUrl/redirected、204/304 不抛 TypeError，且仅对 stream:true POST 带 x-da-stream', async () => {
+    const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://www.douban.com/' });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    const seenHeaders: Record<string, string>[] = [];
+    let mode: 'redirect' | 'no-content' | 'stream' | 'normal-post' = 'redirect';
+    const bridge = {
+      httpStart: (reqId: string, _url: string, _method: string, headersJson: string) => {
+        seenHeaders.push(JSON.parse(headersJson) as Record<string, string>);
+        if (mode === 'redirect') {
+          const b64 = Buffer.from('<html>sorry</html>', 'utf8').toString('base64');
+          dom.window.__daAppCallbacks?.onHttpComplete?.(
+            reqId,
+            200,
+            '{"content-type":"text/html"}',
+            b64,
+            'https://www.douban.com/misc/sorry?original-url=x',
+            true,
+          );
+        } else if (mode === 'no-content') {
+          dom.window.__daAppCallbacks?.onHttpComplete?.(reqId, 204, '{}', '', 'https://www.douban.com/ping', false);
+        } else {
+          const b64 = Buffer.from('{"ok":true}', 'utf8').toString('base64');
+          dom.window.__daAppCallbacks?.onHttpComplete?.(reqId, 200, '{"content-type":"application/json"}', b64);
+        }
+      },
+      httpAbort: () => {},
+    } as unknown as AndroidBridgeApi;
+
+    const nfetch = createNativeFetch(bridge, () => true);
+
+    mode = 'redirect';
+    const r1 = await nfetch('https://www.douban.com/notification/');
+    expect(r1.url).toContain('/misc/sorry');
+    expect(r1.redirected).toBe(true);
+
+    mode = 'no-content';
+    const r2 = await nfetch('https://www.douban.com/ping');
+    expect(r2.status).toBe(204);
+
+    mode = 'stream';
+    await nfetch('https://api.example.com/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'm', stream: true }),
+    });
+    expect(seenHeaders[2]?.['x-da-stream']).toBe('1');
+
+    mode = 'normal-post';
+    await nfetch('https://api.example.com/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'm', stream: false }),
+    });
+    expect(seenHeaders[3]?.['x-da-stream']).toBeUndefined();
+  });
+
+  it('page-fetch：原生桥遇到 /misc/sorry 重定向或登录拦截页时返回 null 并回退 iframe；正常正文不建 iframe', async () => {
+    const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://www.douban.com/' });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+    (dom.window as unknown as { __DA_ANDROID__?: unknown }).__DA_ANDROID__ = { httpStart: () => {} };
+
+    const validHtml = `<!doctype html><html><head><title>我的提醒</title></head><body><div class="notify-mod">${'正文'.repeat(120)}</div></body></html>`;
+    const sorryHtml = `<!doctype html><html><head><title>禁止访问</title></head><body><div>检测到有异常请求${'x'.repeat(220)}</div></body></html>`;
+
+    // 1) 正常 HTML：直接命中原生桥，不插入 iframe
+    globalThis.fetch = (async () => {
+      const r = new Response(validHtml, { status: 200 });
+      Object.defineProperty(r, 'url', { value: 'https://www.douban.com/notification/' });
+      return r;
+    }) as typeof fetch;
+    const gotOk = await fetchHtmlViaIframe('https://www.douban.com/notification/', 1000, 10);
+    expect(gotOk).toContain('notify-mod');
+    expect(dom.window.document.querySelector('iframe')).toBeNull();
+
+    // 2) 重定向到 /misc/sorry：必须判为拦截并尝试回退 iframe（jsdom 不执行 iframe 加载，手动派发 error 结束）
+    globalThis.fetch = (async () => {
+      const r = new Response(sorryHtml, { status: 200 });
+      Object.defineProperty(r, 'url', { value: 'https://www.douban.com/misc/sorry' });
+      return r;
+    }) as typeof fetch;
+    const p = fetchHtmlViaIframe('https://www.douban.com/notification/', 500, 10);
+    await new Promise((r) => setTimeout(r, 20));
+    const frame = dom.window.document.querySelector('iframe');
+    expect(frame).not.toBeNull();
+    frame!.dispatchEvent(new dom.window.Event('error'));
+    expect(await p).toBeNull();
+  });
+
+  it('翻页请求失败或返回空页时，加载按钮必须恢复可点击，不能卡死在 disabled', async () => {
+    const pageHtml = `<!doctype html><html><body><div id="content">
+      <h1>翻页恢复测试</h1>
+      <div class="topic-content"><div class="topic-doc">
+        <h3><span class="from">来自: <a href="/people/op/">楼主</a></span></h3>
+        <div class="topic-richtext"><p>主楼</p></div>
+      </div></div>
+      <ul id="comments">
+        <li class="comment-item" data-cid="c101">
+          <div class="reply-doc"><h4><a href="/people/u1/">甲</a></h4><p class="reply-content">101楼</p></div>
+        </li>
+      </ul>
+      <div class="paginator">
+        <span class="prev"><a href="?start=0">前页</a></span>
+        <span class="thispage" data-total-page="3">2</span>
+        <span class="next"><a href="?start=200">后页</a></span>
+      </div>
+      <form name="comment_form" action="/group/topic/91/add_comment"><input type="hidden" name="ck" value="k"></form>
+    </div></body></html>`;
+
+    const dom = new JSDOM(pageHtml, { url: 'https://www.douban.com/group/topic/91/?start=100' });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+    globalThis.fetch = (async () => {
+      throw new Error('network down');
+    }) as typeof fetch;
+
+    installNativeViews();
+    const shadow = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
+
+    // 下一页失败 -> 恢复可点
+    shadow.querySelector<HTMLButtonElement>('[data-act="load-more"]')!.click();
+    await new Promise((r) => setTimeout(r, 40));
+    const moreBtn = shadow.querySelector<HTMLButtonElement>('[data-act="load-more"]')!;
+    expect(moreBtn.disabled).toBe(false);
+    expect(moreBtn.textContent).toContain('加载第 3 页');
+
+    // 上一页失败 -> 恢复可点
+    shadow.querySelector<HTMLButtonElement>('[data-act="load-prev"]')!.click();
+    await new Promise((r) => setTimeout(r, 40));
+    const prevBtn = shadow.querySelector<HTMLButtonElement>('[data-act="load-prev"]')!;
+    expect(prevBtn.disabled).toBe(false);
+    expect(prevBtn.textContent).toContain('加载第 1 页');
+  });
+
+  it('删楼导致同一 cid 楼层号前移时，增量 DOM 必须更新 #楼层 与 data-floor', async () => {
+    const makePage = (ids: string[]) => `<!doctype html><html><body><div id="content">
+      <h1>楼层号更新测试</h1>
+      <div class="topic-content"><div class="topic-doc">
+        <h3><span class="from">来自: <a href="/people/op/">楼主</a></span></h3>
+        <div class="topic-richtext"><p>主楼</p></div>
+      </div></div>
+      <ul id="comments">
+        ${ids
+          .map(
+            (cid) => `<li class="comment-item" data-cid="${cid}">
+              <div class="reply-doc"><h4><a href="/people/u1/">甲</a></h4><p class="reply-content">同一条正文</p></div>
+            </li>`,
+          )
+          .join('')}
+      </ul>
+      <div class="paginator"><span class="thispage" data-total-page="1">1</span></div>
+      <form name="comment_form" action="/group/topic/92/add_comment"><input type="hidden" name="ck" value="k"></form>
+    </div></body></html>`;
+
+    const dom = new JSDOM(makePage(['c1', 'c2']), { url: 'https://www.douban.com/group/topic/92/' });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+    // 点击「刷新最新」时，如果前面删了 c1 导致 c2 前移，但 refreshLatest 是保留 before + 追加新增；
+    // 这里直接模拟重进后进楼刷新末页（totalPages=2 进第 1 页，缓存有第 2 页 [c101, c102]，后台重抓第 2 页变成 [c102]）
+    const p1 = makePage(['c1']).replace('data-total-page="1">1', 'data-total-page="2">1');
+    const p2AfterDelete = makePage(['c102']).replace('data-total-page="1">1', 'data-total-page="2">2');
+
+    const map = new Map<string, string>();
+    setTopicCacheStorage({
+      getItem: (k) => map.get(k) ?? null,
+      setItem: (k, v) => map.set(k, v),
+      removeItem: (k) => map.delete(k),
+      get length() {
+        return map.size;
+      },
+      key: (i) => [...map.keys()][i] ?? null,
+    });
+    writeCachedTopicPage({
+      topicId: '92',
+      url: 'https://www.douban.com/group/topic/92/',
+      title: '楼层号更新测试',
+      pageSize: 100,
+      totalPages: 2,
+      start: 100,
+      comments: [
+        {
+          cid: 'c101',
+          floor: 101,
+          authorName: '甲',
+          authorId: 'u1',
+          authorAvatar: '',
+          isOp: false,
+          createdAt: '',
+          ipLocation: '',
+          contentHtml: '<p>将被删</p>',
+          images: [],
+          likes: 0,
+          isLiked: false,
+          quoteAuthor: '',
+          quoteText: '',
+        },
+        {
+          cid: 'c102',
+          floor: 102,
+          authorName: '甲',
+          authorId: 'u1',
+          authorAvatar: '',
+          isOp: false,
+          createdAt: '',
+          ipLocation: '',
+          contentHtml: '<p>同一条正文</p>',
+          images: [],
+          likes: 0,
+          isLiked: false,
+          quoteAuthor: '',
+          quoteText: '',
+        },
+      ],
+    });
+
+    const dom2 = new JSDOM(p1, { url: 'https://www.douban.com/group/topic/92/' });
+    (globalThis as unknown as { window: unknown }).window = dom2.window;
+    (globalThis as unknown as { document: unknown }).document = dom2.window.document;
+    globalThis.fetch = (async () => new Response(p2AfterDelete, { status: 200 })) as typeof fetch;
+
+    installNativeViews();
+    const shadow = dom2.window.document.getElementById('da-native-root')!.shadowRoot!;
+    // 首帧缓存里 c102 是 102 楼
+    expect(shadow.querySelector('.nu-comment[data-cid="c102"]')?.getAttribute('data-floor')).toBe('102');
+    // 后台末页重抓完成后，c101 被删，c102 前移为 101 楼
+    await new Promise((r) => setTimeout(r, 60));
+    const updatedCard = shadow.querySelector('.nu-comment[data-cid="c102"]')!;
+    expect(updatedCard.getAttribute('data-floor')).toBe('101');
+    expect(updatedCard.textContent).toContain('#101');
+  });
+
+  it('ensurePanelLoaded：script.onerror 走 evalAsset 时等待面板真正就绪，超时失败后允许重试', async () => {
+    const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', {
+      url: 'https://www.douban.com/group/topic/93/',
+    });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+
+    let evalCalls = 0;
+    let shouldSucceed = false;
+    (dom.window as unknown as { __DA_ANDROID__?: unknown }).__DA_ANDROID__ = {
+      evalAsset: (name: string) => {
+        evalCalls += 1;
+        expect(name).toBe('content-panel.js');
+        if (shouldSucceed) {
+          dom.window.setTimeout(() => {
+            (dom.window as unknown as { __DA_PANEL_READY__?: boolean }).__DA_PANEL_READY__ = true;
+            dom.window.dispatchEvent(new dom.window.CustomEvent('da:panel-ready'));
+          }, 30);
+        }
+      },
+    };
+
+    // 1) 第一次失败超时：返回 false 且清空缓存 promise，允许后续重试
+    const p1 = ensurePanelLoaded(120);
+    const s1 = dom.window.document.querySelector('script')!;
+    s1.dispatchEvent(new dom.window.Event('error'));
+    expect(await p1).toBe(false);
+    expect(evalCalls).toBe(1);
+
+    // 2) 第二次重试：evalAsset 异步 30ms 后触发 da:panel-ready，resolve(true) 时已就绪
+    shouldSucceed = true;
+    const p2 = ensurePanelLoaded(500);
+    const s2 = dom.window.document.querySelector('script')!;
+    s2.dispatchEvent(new dom.window.Event('error'));
+    expect(await p2).toBe(true);
+    expect((dom.window as unknown as { __DA_PANEL_READY__?: boolean }).__DA_PANEL_READY__).toBe(true);
+    expect(evalCalls).toBe(2);
   });
 });

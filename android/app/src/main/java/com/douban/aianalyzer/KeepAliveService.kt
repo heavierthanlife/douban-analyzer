@@ -20,11 +20,11 @@ class KeepAliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        runningInstance = this
-        val text = intent?.getStringExtra(EXTRA_TEXT) ?: "正在分析豆瓣帖子…"
-        lastNotificationText = text
+        val text = pendingText.ifBlank { intent?.getStringExtra(EXTRA_TEXT) ?: "正在分析豆瓣帖子…" }
         ensureChannel()
         val notification = buildNotification(text)
+        // Android O+ 强制要求 startForegroundService 后在 onStartCommand 中先调用 startForeground，
+        // 即使任务在异步启动间隙已结束，也必须先履行契约再立刻自停，避免 ForegroundServiceDidNotStartInTimeException。
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIFICATION_ID,
@@ -34,6 +34,16 @@ class KeepAliveService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+        pendingStart = false
+        if (!desiredActive) {
+            runningInstance = null
+            lastNotificationText = ""
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        runningInstance = this
+        lastNotificationText = text
         return START_NOT_STICKY
     }
 
@@ -41,6 +51,9 @@ class KeepAliveService : Service() {
         if (runningInstance === this) {
             runningInstance = null
             lastNotificationText = ""
+        }
+        if (!desiredActive) {
+            pendingStart = false
         }
         super.onDestroy()
     }
@@ -96,26 +109,50 @@ class KeepAliveService : Service() {
         private var runningInstance: KeepAliveService? = null
 
         @Volatile
+        private var desiredActive: Boolean = false
+
+        @Volatile
+        private var pendingStart: Boolean = false
+
+        @Volatile
+        private var pendingText: String = ""
+
+        @Volatile
         private var lastNotificationText: String = ""
 
         fun update(context: Context, active: Boolean, text: String) {
             if (active) {
+                desiredActive = true
+                pendingText = text
                 val live = runningInstance
                 if (live != null) {
                     // 服务已处于前台运行态：直接原地刷新通知文案，不再重复发起 startForegroundService IPC
+                    pendingStart = false
                     live.updateNotificationInPlace(text)
                     return
                 }
+                if (pendingStart) {
+                    // 已发起异步启动，等待 onStartCommand 读取最新 pendingText，避免重复 IPC
+                    return
+                }
+                pendingStart = true
                 val intent = Intent(context, KeepAliveService::class.java).putExtra(EXTRA_TEXT, text)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
                 } else {
                     context.startService(intent)
                 }
-            } else if (runningInstance != null) {
-                runningInstance = null
-                lastNotificationText = ""
-                context.stopService(Intent(context, KeepAliveService::class.java))
+            } else {
+                desiredActive = false
+                pendingText = ""
+                if (runningInstance != null) {
+                    runningInstance = null
+                    pendingStart = false
+                    lastNotificationText = ""
+                    context.stopService(Intent(context, KeepAliveService::class.java))
+                }
+                // 若 pendingStart == true（异步启动尚未进入 onStartCommand），留给 onStartCommand
+                // 在履行 startForeground 后立刻 stopSelf，避免残留僵尸通知或超时崩溃。
             }
         }
     }

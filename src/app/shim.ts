@@ -57,10 +57,17 @@ declare global {
       onPortOpen?: (portId: string, name: string) => void;
       onPortMessage?: (portId: string, msgJson: string) => void;
       onPortDisconnect?: (portId: string) => void;
-      onHttpHead?: (reqId: string, status: number, headersJson: string) => void;
+      onHttpHead?: (reqId: string, status: number, headersJson: string, finalUrl?: string, redirected?: boolean) => void;
       onHttpChunk?: (reqId: string, base64Chunk: string) => void;
       onHttpDone?: (reqId: string, error: string) => void;
-      onHttpComplete?: (reqId: string, status: number, headersJson: string, base64Body: string) => void;
+      onHttpComplete?: (
+        reqId: string,
+        status: number,
+        headersJson: string,
+        base64Body: string,
+        finalUrl?: string,
+        redirected?: boolean,
+      ) => void;
     };
   }
 }
@@ -111,12 +118,39 @@ export function createNativeFetch(
       resolve: (res: Response) => void;
       reject: (err: Error) => void;
       controller?: ReadableStreamDefaultController<Uint8Array>;
+      cleanup?: () => void;
       settled: boolean;
     }
   >();
 
+  const buildResponse = (
+    body: BodyInit | null,
+    status: number,
+    headersObj: Record<string, string>,
+    finalUrl?: string,
+    redirected?: boolean,
+  ): Response => {
+    const nullBodyStatus = status === 101 || status === 204 || status === 205 || status === 304;
+    const resp = new Response(nullBodyStatus ? null : body, { status, headers: headersObj });
+    if (finalUrl) {
+      try {
+        Object.defineProperty(resp, 'url', { value: finalUrl, configurable: true });
+      } catch {
+        /* 忽略只读属性异常 */
+      }
+    }
+    if (typeof redirected === 'boolean') {
+      try {
+        Object.defineProperty(resp, 'redirected', { value: redirected, configurable: true });
+      } catch {
+        /* 忽略 */
+      }
+    }
+    return resp;
+  };
+
   const cb = (window.__daAppCallbacks ??= {});
-  cb.onHttpHead = (reqId, status, headersJson) => {
+  cb.onHttpHead = (reqId, status, headersJson, finalUrl, redirected) => {
     const item = pending.get(reqId);
     if (!item || item.settled) return;
     item.settled = true;
@@ -128,6 +162,14 @@ export function createNativeFetch(
       /* 忽略 */
     }
 
+    const nullBodyStatus = status === 101 || status === 204 || status === 205 || status === 304;
+    if (nullBodyStatus) {
+      pending.delete(reqId);
+      item.cleanup?.();
+      item.resolve(buildResponse(null, status, headersObj, finalUrl, redirected));
+      return;
+    }
+
     const stream = new ReadableStream<Uint8Array>({
       start(ctrl) {
         item.controller = ctrl;
@@ -135,9 +177,10 @@ export function createNativeFetch(
       cancel() {
         bridge.httpAbort(reqId);
         pending.delete(reqId);
+        item.cleanup?.();
       },
     });
-    item.resolve(new Response(stream, { status, headers: headersObj }));
+    item.resolve(buildResponse(stream, status, headersObj, finalUrl, redirected));
   };
 
   cb.onHttpChunk = (reqId, b64) => {
@@ -154,6 +197,7 @@ export function createNativeFetch(
     const item = pending.get(reqId);
     if (!item) return;
     pending.delete(reqId);
+    item.cleanup?.();
     if (error) {
       const err = new Error(error);
       if (!item.settled) {
@@ -180,10 +224,11 @@ export function createNativeFetch(
     }
   };
 
-  cb.onHttpComplete = (reqId, status, headersJson, b64) => {
+  cb.onHttpComplete = (reqId, status, headersJson, b64, finalUrl, redirected) => {
     const item = pending.get(reqId);
     if (!item || item.settled) return;
     pending.delete(reqId);
+    item.cleanup?.();
     item.settled = true;
     let headersObj: Record<string, string> = {};
     try {
@@ -192,7 +237,7 @@ export function createNativeFetch(
       /* 忽略 */
     }
     const bodyBytes = b64 ? base64ToBytes(b64) : new Uint8Array(0);
-    item.resolve(new Response(bodyBytes as BodyInit, { status, headers: headersObj }));
+    item.resolve(buildResponse(bodyBytes as BodyInit, status, headersObj, finalUrl, redirected));
   };
 
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -217,6 +262,12 @@ export function createNativeFetch(
       bodyStr = init.body.toString();
     }
 
+    // 显式告知原生桥本次为 AI 流式请求（AppBridge 会剥离该内部头再发出），
+    // 兼容部分第三方中转站响应头不标 text/event-stream 的情况。
+    if (method === 'POST' && /"stream"\s*:\s*true\b/.test(bodyStr) && !('x-da-stream' in headerObj)) {
+      headerObj['x-da-stream'] = '1';
+    }
+
     const isDouban = /^https?:\/\/([^/]+\.)?douban\.com(\/|$)/i.test(url);
 
     return new Promise<Response>((resolve, reject) => {
@@ -225,12 +276,11 @@ export function createNativeFetch(
         return;
       }
 
-      pending.set(reqId, { resolve, reject, settled: false });
-
       const onAbort = (): void => {
         const item = pending.get(reqId);
         if (!item) return;
         pending.delete(reqId);
+        item.cleanup?.();
         bridge.httpAbort(reqId);
         const err = new DOMException('The operation was aborted.', 'AbortError');
         if (!item.settled) {
@@ -244,12 +294,17 @@ export function createNativeFetch(
           }
         }
       };
+      const cleanup = (): void => {
+        init?.signal?.removeEventListener('abort', onAbort);
+      };
+      pending.set(reqId, { resolve, reject, cleanup, settled: false });
       init?.signal?.addEventListener('abort', onAbort, { once: true });
 
       try {
         bridge.httpStart(reqId, url, method, JSON.stringify(headerObj), bodyStr, isDouban);
       } catch (err) {
         pending.delete(reqId);
+        cleanup();
         reject(err instanceof Error ? err : new Error(String(err)));
       }
     });

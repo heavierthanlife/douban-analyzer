@@ -313,7 +313,7 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    /** 设置页按需加载：不与冷启动首屏抢 CPU，首次切入或首页稳定 2.5s 后再预热 */
+    /** 设置页按需加载：首次切入「AI 设置」Tab（已可见且 onResume 后）再加载，避免在 paused 态预加载超时并省冷启动资源 */
     private fun ensureOptionsLoaded(initialHash: String = "") {
         if (optionsLoaded) return
         optionsLoaded = true
@@ -1059,11 +1059,6 @@ class MainActivity : AppCompatActivity() {
             layerView(layer).evaluateJavascript("window.__daRecordTiming?.('$layer', $ms, '$src');", null)
         }
         revealLayer(layer, loadTokens[layer] ?: 0)
-        if (layer == "main" && !optionsLoaded) {
-            uiHandler.postDelayed({
-                if (!isFinishing && !isDestroyed) ensureOptionsLoaded()
-            }, 2500)
-        }
     }
 
     private fun revealLayer(layer: String, token: Int) {
@@ -1085,16 +1080,14 @@ class MainActivity : AppCompatActivity() {
         detailWebView.clearHistory()
         detailEntryUrl = ""
         detailEntryCleared = false
-        // 回到原来那一层：私信就在私信，小组就在小组，页面与滚动位置都不动
-        when (detailOriginLayer) {
+        // 回到原来那一层：私信就在私信，小组就在小组，页面与滚动位置都不动；
+        // showMineTab() / showGroupTab() 内部已按目标层更新顶栏、主题与 WebView 生命周期
+        val targetOrigin = detailOriginLayer
+        detailOriginLayer = "main"
+        when (targetOrigin) {
             "mine" -> showMineTab()
             else -> showGroupTab()
         }
-        detailOriginLayer = "main"
-        val activeView = mainWebView
-        updateTopBarForUrl(activeView.url ?: "", activeView.title)
-        applyShellTheme(currentTheme)
-        syncWebViewLifecycle()
     }
 
     private fun launchFileChooser(

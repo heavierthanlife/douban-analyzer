@@ -81,6 +81,13 @@ if (typeof (window as unknown as { __DA_ANDROID__?: unknown }).__DA_ANDROID__ ==
   ensureMounted();
   handle?.trigger();
 };
+(window as unknown as { __DA_PANEL_READY__?: boolean }).__DA_PANEL_READY__ = true;
+{
+  const Ctor =
+    (window as unknown as { CustomEvent?: typeof CustomEvent }).CustomEvent ??
+    (globalThis as unknown as { CustomEvent?: typeof CustomEvent }).CustomEvent;
+  if (Ctor) window.dispatchEvent(new Ctor('da:panel-ready'));
+}
 
 // 移动端 / SPA 场景下页面可能替换 body 或移除宿主：只观察顶层子节点（不加 subtree:true，避免整页任何小改动都触发）
 let observedBody: HTMLElement | null = null;

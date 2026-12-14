@@ -2931,7 +2931,7 @@ function renderTopicShell(
     const exp = expandedTexts.has(c.cid) ? 1 : 0;
     const qExp = quoteExpanded.has(c.cid) ? 1 : 0;
     const qHas = c.quoteCid && byCid.has(c.quoteCid) ? 1 : 0;
-    return `${mine}|${wKey}|${c.isLiked ? 1 : 0}|${c.likes}|${fold}|${exp}|${qExp}|${qHas}|${c.contentHtml.length}`;
+    return `${c.floor}|${mine}|${wKey}|${c.isLiked ? 1 : 0}|${c.likes}|${fold}|${exp}|${qExp}|${qHas}|${c.contentHtml.length}`;
   };
 
   const syncCommentCardSig = (cid: string): void => {
@@ -3404,12 +3404,15 @@ function renderTopicShell(
       if (prevBtn) {
         prevBtn.disabled = true;
         prevBtn.textContent = '正在加载上一页…';
+        // 直接改了按钮 DOM，必须令缓存失效；否则加载失败/空页时 finally.paint() 会命中缓存而让按钮永远卡在 disabled
+        lastTopEdgeHtml = '';
       }
     } else {
       const moreBtn = wrap.querySelector<HTMLButtonElement>('[data-act="load-more"]');
       if (moreBtn) {
         moreBtn.disabled = true;
         moreBtn.textContent = '正在加载下一页…';
+        lastBottomEdgeHtml = '';
       }
     }
     let ok = false;
