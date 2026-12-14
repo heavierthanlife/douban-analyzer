@@ -85,7 +85,6 @@ export function openLightbox(images: string[], startIndex = 0): void {
   document.getElementById(LIGHTBOX_HOST_ID)?.remove();
 
   let index = Math.max(0, Math.min(list.length - 1, startIndex));
-  let zoomed = false;
 
   const host = document.createElement('div');
   host.id = LIGHTBOX_HOST_ID;
@@ -121,8 +120,7 @@ export function openLightbox(images: string[], startIndex = 0): void {
   const saveBtn = backdrop.querySelector<HTMLButtonElement>('[data-act="save"]')!;
 
   const sync = (): void => {
-    zoomed = false;
-    imgEl.classList.remove('zoom');
+    resetTransform();
     imgEl.src = list[index]!;
     countEl.textContent = `${index + 1} / ${list.length}`;
     prevBtn.disabled = index <= 0;
@@ -131,38 +129,130 @@ export function openLightbox(images: string[], startIndex = 0): void {
     nextBtn.style.opacity = nextBtn.disabled ? '0.35' : '1';
   };
 
-  let lastTap = 0;
-  imgEl.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    const now = Date.now();
-    if (now - lastTap < 300) {
-      zoomed = !zoomed;
-      imgEl.classList.toggle('zoom', zoomed);
-    }
-    lastTap = now;
-  });
-
-  // 左右滑动手势切换图片
-  let sx = 0;
-  let sy = 0;
+  /*
+   * 手势：双指缩放 / 放大后单指拖动 / 单击退出 / 未放大时左右滑动翻页。
+   *
+   * 以前只有「双击缩放 + pointer 翻页」，而且单击图片没有任何反应；
+   * 现在按用户要求：二指放大，放大后可以拖着看超出屏幕的部分，单击直接退出。
+   * 单击退出和「滑动翻页」靠位移区分：位移超过 10px 就不算单击。
+   */
   const stage = backdrop.querySelector<HTMLElement>('[data-role="stage"]')!;
-  stage.addEventListener('pointerdown', (ev) => {
-    sx = ev.clientX;
-    sy = ev.clientY;
-  });
-  stage.addEventListener('pointerup', (ev) => {
-    if (zoomed) return;
-    const dx = ev.clientX - sx;
-    const dy = ev.clientY - sy;
-    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-      if (dx < 0 && index < list.length - 1) {
-        index += 1;
-        sync();
-      } else if (dx > 0 && index > 0) {
-        index -= 1;
-        sync();
+  let scale = 1;
+  let tx = 0;
+  let ty = 0;
+  let pinchStartDist = 0;
+  let pinchStartScale = 1;
+  let panStartX = 0;
+  let panStartY = 0;
+  let panTx = 0;
+  let panTy = 0;
+  let tapInfo: { x: number; y: number; t: number } | null = null;
+  let moved = false;
+
+  const applyTransform = (): void => {
+    imgEl.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
+    imgEl.style.cursor = scale > 1 ? 'move' : 'pointer';
+  };
+
+  /** 拖到边界就停住，别把图拖没 */
+  const clampPan = (): void => {
+    const w = stage.clientWidth;
+    const h = stage.clientHeight;
+    const maxX = Math.max(0, (w * scale - w) / 2);
+    const maxY = Math.max(0, (h * scale - h) / 2);
+    tx = Math.min(maxX, Math.max(-maxX, tx));
+    ty = Math.min(maxY, Math.max(-maxY, ty));
+  };
+
+  function resetTransform(): void {
+    scale = 1;
+    tx = 0;
+    ty = 0;
+    applyTransform();
+  }
+
+  stage.addEventListener(
+    'touchstart',
+    (ev) => {
+      const touches = ev.touches;
+      moved = false;
+      if (touches.length >= 2) {
+        const [a, b] = [touches[0]!, touches[1]!];
+        pinchStartDist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1;
+        pinchStartScale = scale;
+        tapInfo = null;
+        return;
       }
-    }
+      const t = touches[0];
+      if (!t) return;
+      tapInfo = { x: t.clientX, y: t.clientY, t: Date.now() };
+      panStartX = t.clientX;
+      panStartY = t.clientY;
+      panTx = tx;
+      panTy = ty;
+    },
+    { passive: true },
+  );
+
+  stage.addEventListener(
+    'touchmove',
+    (ev) => {
+      const touches = ev.touches;
+      if (touches.length >= 2 && pinchStartDist > 0) {
+        const [a, b] = [touches[0]!, touches[1]!];
+        const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1;
+        scale = Math.min(4, Math.max(1, (pinchStartScale * dist) / pinchStartDist));
+        clampPan();
+        applyTransform();
+        moved = true;
+        return;
+      }
+      const t = touches[0];
+      if (!t || scale <= 1) return;
+      tx = panTx + (t.clientX - panStartX);
+      ty = panTy + (t.clientY - panStartY);
+      if (Math.abs(t.clientX - panStartX) > 6 || Math.abs(t.clientY - panStartY) > 6) moved = true;
+      clampPan();
+      applyTransform();
+    },
+    { passive: true },
+  );
+
+  stage.addEventListener(
+    'touchend',
+    (ev) => {
+      if (ev.touches.length > 0) return;
+      pinchStartDist = 0;
+      const changed = ev.changedTouches[0];
+      const tap = tapInfo;
+      tapInfo = null;
+      if (!changed || !tap) return;
+
+      const dx = changed.clientX - tap.x;
+      const dy = changed.clientY - tap.y;
+      const isTap = !moved && Date.now() - tap.t < 320 && Math.abs(dx) < 10 && Math.abs(dy) < 10;
+      if (isTap) {
+        // 单击退出（用户要求：点一下就关）
+        closeLightbox();
+        return;
+      }
+      // 未放大时才用左右滑动翻页
+      if (scale <= 1 && Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        if (dx < 0 && index < list.length - 1) {
+          index += 1;
+          sync();
+        } else if (dx > 0 && index > 0) {
+          index -= 1;
+          sync();
+        }
+      }
+    },
+    { passive: true },
+  );
+
+  // 桌面端兜底：没有 touch 事件时，点图片也能关
+  imgEl.addEventListener('click', () => {
+    closeLightbox();
   });
 
   const closeLightbox = (): void => {

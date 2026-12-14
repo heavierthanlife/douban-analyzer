@@ -193,7 +193,7 @@ const HIDE_ORIG_CSS = `
  * 这里把 body 的直接子节点也挪到视口外 —— 同样保留布局，不用 display:none。
  * 例外：准原生宿主本身、AI 面板宿主、以及脚本/样式节点。
  */
-body > *:not(#da-native-root):not(#douban-ai-analyzer-host):not(script):not(style):not(link):not(noscript):not(template) {
+body > *:not(#da-native-root):not(#douban-ai-analyzer-host):not(#da-lightbox-host):not(script):not(style):not(link):not(noscript):not(template) {
   position: fixed !important;
   top: 0 !important;
   left: -300vw !important;
