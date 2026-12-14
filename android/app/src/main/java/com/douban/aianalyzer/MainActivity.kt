@@ -336,6 +336,14 @@ class MainActivity : AppCompatActivity() {
                 isDarkMode = paletteOf(theme).dark
                 bridgeHost.isDarkMode = isDarkMode
                 applyShellTheme(theme)
+                // 「我的」「豆瓣设置」这些常驻 WebView 不会重新加载，得叫它们一声才会换色
+                for (wv in listOf(mainWebView, detailWebView, utilityWebView, mineWebView, optionsWebView)) {
+                    wv.evaluateJavascript(
+                        "window.__daApplyTheme&&window.__daApplyTheme();" +
+                            "window.__DA_APPLY_THEME__&&window.__DA_APPLY_THEME__();",
+                        null
+                    )
+                }
             },
             onOpenInApp = { url ->
                 // 走 App 内的详情层，不跳出浏览器。
@@ -1057,6 +1065,7 @@ class MainActivity : AppCompatActivity() {
         if (swipeDetail.visibility != View.VISIBLE) {
             mainWebView.evaluateJavascript("window.__daGroupResume?.();", null)
         }
+        mineWebView.evaluateJavascript("window.__daApplyTheme&&window.__daApplyTheme();", null)
     }
 
     /** 「我的」Tab：豆列 / 获赞 / 收到回复，一个独立 WebView 一层，切走再回来不重载 */
@@ -1079,6 +1088,7 @@ class MainActivity : AppCompatActivity() {
             updateTopBarForUrl(cur, mineWebView.title)
         }
         applyShellTheme(currentTheme)
+        mineWebView.evaluateJavascript("window.__daApplyTheme&&window.__daApplyTheme();", null)
     }
 
     private fun showUtilityTab(kind: String, defaultUrl: String, forceReload: Boolean = false) {
@@ -1104,6 +1114,7 @@ class MainActivity : AppCompatActivity() {
             updateTopBarForUrl(cur, utilityWebView.title)
         }
         applyShellTheme(currentTheme)
+        utilityWebView.evaluateJavascript("window.__daApplyTheme&&window.__daApplyTheme();", null)
     }
 
     private fun showOptionsTab(hash: String) {
