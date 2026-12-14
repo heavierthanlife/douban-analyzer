@@ -5,8 +5,13 @@
  * 这里保留时间格式函数，并把纯节流逻辑留给组列表的「返回即刷新」。
  */
 
-/** 返回组列表时两次网络刷新之间的最小间隔，防止切 Tab / 双重事件连发请求 */
-export const GROUP_RESUME_COOLDOWN_MS = 2_000;
+/**
+ * 返回组列表时两次网络刷新之间的最小间隔。
+ *
+ * 原来是 2 秒 —— 切一次 tab 回来就重刷一次组页（200~300KB），
+ * 列表滑动和切换都跟着卡。改成 60 秒：进组读一屏就够新，手动下拉仍然随时可刷。
+ */
+export const GROUP_RESUME_COOLDOWN_MS = 60_000;
 
 export function shouldRefreshGroupOnResume(
   lastRefreshAt: number,
