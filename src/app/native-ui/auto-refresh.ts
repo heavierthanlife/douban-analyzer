@@ -6,12 +6,11 @@
  */
 
 /**
- * 返回组列表时两次网络刷新之间的最小间隔。
+ * 返回组列表时两次网络刷新之间的最小间隔（用户定的 5 秒防抖）。
  *
- * 原来是 2 秒 —— 切一次 tab 回来就重刷一次组页（200~300KB），
- * 列表滑动和切换都跟着卡。改成 60 秒：进组读一屏就够新，手动下拉仍然随时可刷。
+ * 再配合下面 500ms 的「真的停在列表上才发」：快速划过 tab 不会留下任何请求。
  */
-export const GROUP_RESUME_COOLDOWN_MS = 60_000;
+export const GROUP_RESUME_COOLDOWN_MS = 5_000;
 
 export function shouldRefreshGroupOnResume(
   lastRefreshAt: number,

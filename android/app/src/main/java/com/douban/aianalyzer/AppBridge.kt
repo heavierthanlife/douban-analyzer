@@ -60,8 +60,6 @@ class BridgeHost(
     private val activeCalls = ConcurrentHashMap<String, Call>()
 
     /** 最近观察到的写请求（方法 + URL），用来学「豆瓣把图传到哪」这类未知接口 */
-    private val netLog = ConcurrentLinkedQueue<String>()
-    private val netLogMax = 60
     private val portSource = ConcurrentHashMap<String, String>()
     private val pendingToEngine = ConcurrentLinkedQueue<String>()
 
@@ -101,25 +99,7 @@ class BridgeHost(
         }
     }
 
-    /** 记录一条网络请求（只记方法与 URL，没有请求体/响应体） */
-    fun recordNetRequest(method: String, url: String) {
-        if (url.isBlank()) return
-        netLog.add("$method $url")
-        while (netLog.size > netLogMax) netLog.poll()
-    }
-
-    /** 取最近记录的请求（JSON 数组字符串） */
-    fun recentNetRequests(): String {
-        val arr = JSONArray()
-        for (item in netLog) arr.put(item)
-        return arr.toString()
-    }
-
-    /**
-     * 网页（准原生界面 / 设置页）换了主题时调这个。
-     * 宿主据此把标题栏、底栏、状态栏一起换成同一套配色——原生控件不会自己跟着网页变。
-     */
-    @JavascriptInterface
+@JavascriptInterface
     fun setChromeTheme(theme: String) {
         val name = theme.trim().lowercase()
         if (name.isBlank()) return
@@ -600,9 +580,6 @@ class JsBridgeEndpoint(
     fun openExternal(url: String) = host.openExternal(url)
 
     /** 最近观察到的写请求（JSON 数组）：调试点「记录最近请求」时取用 */
-    @JavascriptInterface
-    fun recentRequests(): String = host.recentNetRequests()
-
     @JavascriptInterface
     fun markEngineReady() = host.markEngineReady()
 }

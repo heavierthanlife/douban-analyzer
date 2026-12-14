@@ -185,9 +185,9 @@ describe('楼列表：已读 / 未读 / 有新回复', () => {
     };
 
     markTopicRead('901', 50, Date.now());
-    // 触发返回组列表事件
+    // 触发返回组列表事件（现在要停留 500ms 才发请求）
     (dom.window as unknown as { __daGroupResume?: () => void }).__daGroupResume?.();
-    await new Promise((r) => setTimeout(r, 60));
+    await new Promise((r) => setTimeout(r, 700));
 
     // 新帖 903 插入，901 字段未变复用原节点并更新为「已读」，902 回复数变了重建并显示 92 回复
     const cards = Array.from(shadow.querySelectorAll('.nu-thread-card'));
@@ -201,10 +201,10 @@ describe('楼列表：已读 / 未读 / 有新回复', () => {
     // 失败静默：过冷却期后切网络失败，列表不丢、不弹报错
     fetchMode = 'fail';
     const origNow = Date.now;
-    Date.now = () => origNow() + 5_000;
+    Date.now = () => origNow() + 6_000;
     try {
       (dom.window as unknown as { __daGroupResume?: () => void }).__daGroupResume?.();
-      await new Promise((r) => setTimeout(r, 60));
+      await new Promise((r) => setTimeout(r, 700));
       expect(shadow.querySelectorAll('.nu-thread-card')).toHaveLength(3);
       expect(shadow.querySelector('.nu-mini-toast')).toBeNull();
     } finally {

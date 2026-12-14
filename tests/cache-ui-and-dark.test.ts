@@ -186,6 +186,8 @@ describe('帖子楼：页码跟手 + 跳页不产生新历史', () => {
       comments: [comment(1)],
     });
     const { shadow } = boot(TOPIC_HTML(['c1'], 0, 2), 'https://www.douban.com/group/topic/9/');
+    // 进楼写回缓存是延后 400ms 的（不卡首屏），等它落盘
+    await settle(500);
     expect(topicCacheStats().topics).toBeGreaterThanOrEqual(2);
 
     shadow.querySelector<HTMLElement>('[data-act="page-pick"]')?.click();

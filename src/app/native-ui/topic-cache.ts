@@ -310,7 +310,31 @@ export function writeCachedTopicPage(input: MergePageInput): CachedTopic {
 export function writeCachedReadFloor(topicId: string, floor: number, at = Date.now()): void {
   if (!topicId || floor <= 0) return;
   const cached = readCachedTopic(topicId);
-  if (!cached) return;
+  if (!cached) {
+    /*
+     * 缓存还没落盘。
+     *
+     * 进楼写回缓存现在是延后 400ms 的（为了不卡首屏），所以进楼后马上滚动/点链接时
+     * 这里可能还读不到条目。以前直接 return，等于白记一次阅读位置；
+     * 现在先建一个只带阅读位置的最小条目，等整页缓存写回来时会合并进去。
+     */
+    persist(
+      {
+        v: 1,
+        topicId,
+        url: '',
+        title: '',
+        pageSize: DEFAULT_PAGE_SIZE,
+        totalPages: 0,
+        pages: {},
+        readFloor: floor,
+        readAt: at,
+        updatedAt: at,
+      },
+      getCacheCap(),
+    );
+    return;
+  }
   persist({ ...cached, readFloor: floor, readAt: at, updatedAt: cached.updatedAt }, getCacheCap());
 }
 

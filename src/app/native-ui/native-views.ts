@@ -25,7 +25,6 @@ import {
   voteComment,
   type DoulistEntry,
 } from './douban-actions.js';
-import { describeRequests, findRequest } from './net-spy.js';
 import { recordAction } from './douban-actions.js';
 import { fetchHtmlViaIframe } from './page-fetch.js';
 import { isDoulistDetailUrl, parseDoulistDetail, type DoulistDetail, type DoulistItem } from './doulist-parser.js';
@@ -2229,8 +2228,15 @@ function toggleDarkEverywhere(nextDark: boolean): void {
 }
 
 function openAiPanel(tab: 'panel' | 'history' | 'batch' | 'lexicon' = 'panel'): void {
-  const fn = (window as unknown as { __daOpenPanel?: (t?: 'panel' | 'history' | 'batch' | 'lexicon') => void }).__daOpenPanel;
-  fn?.(tab);
+  const pick = (): ((t?: 'panel' | 'history' | 'batch' | 'lexicon') => void) | undefined =>
+    (window as unknown as { __daOpenPanel?: (t?: 'panel' | 'history' | 'batch' | 'lexicon') => void }).__daOpenPanel;
+  const fn = pick();
+  if (fn) {
+    fn(tab);
+    return;
+  }
+  // AI 面板 bundle 是排在准原生界面之后异步加载的：刚进页面就点的话等半秒再试
+  window.setTimeout(() => pick()?.(tab), 500);
 }
 
 /**
@@ -2302,8 +2308,15 @@ function renderTopicShell(
   const expandedTexts = new Set<string>();
   /** 「我」是谁：认出后给自己的楼层高亮 */
   let myUid = '';
+  /**
+   * 整楼缓存只读一次。
+   *
+   * 以前 readFloorMark 和后面的 cachedTopic 各读一次，而 readCachedTopic 是
+   * JSON.parse 整个缓存（几 MB）—— 一次进楼就是两遍全量解析，白白多几百毫秒。
+   */
+  const cachedTopicInit = readCachedTopic(post.topicId);
   /** 上次读到的那一层，用来在列表里画「上次看到这里」 */
-  const readFloorMark = readCachedTopic(post.topicId)?.readFloor ?? 0;
+  const readFloorMark = cachedTopicInit?.readFloor ?? 0;
   /** 引用块里超过 50 字被折叠的，展开过的记在这里 */
   const quoteExpanded = new Set<string>();
 
@@ -2331,7 +2344,7 @@ function renderTopicShell(
   };
 
   // ---------- 缓存：先把「上次看过的页」铺回来，能无缝上下刷 ----------
-  const cachedTopic = readCachedTopic(post.topicId);
+  const cachedTopic = cachedTopicInit;
   if (cachedTopic) {
     totalPages = Math.max(totalPages, cachedTopic.totalPages || 0);
     for (const start of cachedPageStarts(cachedTopic)) {
@@ -2344,16 +2357,33 @@ function renderTopicShell(
       restoreFloor = cachedTopic.readFloor;
     }
   }
-  // 当前页是最新的（带真实点赞态），覆盖回缓存
-  writeCachedTopicPage({
-    topicId: post.topicId,
-    url: post.url,
-    title: post.title,
-    pageSize,
-    totalPages,
-    start: entryStart,
-    comments: initial.comments,
-  });
+  /*
+   * 当前页是最新的（带真实点赞态），覆盖回缓存。
+   *
+   * 但这里以前是**同步**写：把整楼缓存 JSON.stringify + localStorage.setItem（可能好几 MB），
+   * 每次进楼都做一遍，首屏就卡在这儿。现在：
+   *  1) 内容跟缓存里一样（条数 + 末条 cid 都一致）就完全不写；
+   *  2) 需要写也延后 400ms，让首屏先渲染完。
+   */
+  {
+    const cachedPage = cachedTopic?.pages[String(entryStart)]?.comments;
+    const sameShape =
+      Array.isArray(cachedPage) &&
+      cachedPage.length === initial.comments.length &&
+      (initial.comments.length === 0 || cachedPage[cachedPage.length - 1]?.cid === initial.comments[initial.comments.length - 1]?.cid);
+    if (!sameShape) {
+      const payload = {
+        topicId: post.topicId,
+        url: post.url,
+        title: post.title,
+        pageSize,
+        totalPages,
+        start: entryStart,
+        comments: initial.comments,
+      };
+      window.setTimeout(() => writeCachedTopicPage(payload), 400);
+    }
+  }
 
   const sortedStarts = (): number[] => [...pages.keys()].sort((a, b) => a - b);
   const minStart = (): number => sortedStarts()[0] ?? entryStart;
@@ -4024,11 +4054,10 @@ function renderTopicShell(
             const afterBtn = findCommentVoteControl(cid);
             const afterCount = countOf(afterBtn);
             const likesNow = readOriginalCommentLiked(cid);
-            const captured = describeRequests(1600);
-            // 把「点完之后豆瓣自己发了什么请求」记进动作日志，下次就能直接复用接口
+            // 只记计数变化，不再记录「页面发了什么请求」（侦察器已移除，省掉每个请求一次 localStorage 写）
             recordAction(
               `vote-dom ${cid}`,
-              `before=${beforeCount ?? '-'} after=${afterCount ?? '-'} liked=${String(likesNow)} reqs=${captured.join(' | ') || '(页面没发请求)'}`,
+              `before=${beforeCount ?? '-'} after=${afterCount ?? '-'} liked=${String(likesNow)}`,
             );
 
             if (afterCount !== null && beforeCount !== null && afterCount !== beforeCount) {
@@ -4039,30 +4068,6 @@ function renderTopicShell(
             if (likesNow === nextLiked && afterCount !== null && beforeCount !== null && afterCount !== beforeCount) {
               applyVote(nextLiked);
               return;
-            }
-            // 学到了真实接口就直接照着打一次（不再依赖页面点击）
-            const learned = findRequest(
-              (e) => e.method !== 'GET' && e.url.includes(cid) && /vote|like|react/i.test(e.url),
-              3000,
-            );
-            if (learned) {
-              try {
-                const body = new URLSearchParams(learned.body || '');
-                if (post.ck && !body.has('ck')) body.set('ck', post.ck);
-                const resp = await fetch(learned.url, {
-                  method: learned.method,
-                  credentials: 'include',
-                  headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                  body: body.toString(),
-                });
-                recordAction(`vote-replay ${learned.url}`, String(resp.status));
-                if (resp.ok) {
-                  applyVote(nextLiked);
-                  return;
-                }
-              } catch {
-                /* 落到下面的接口兜底 */
-              }
             }
           }
 
@@ -5179,6 +5184,22 @@ function renderGroupShell(
   };
 
   /** 事件驱动：从楼里/其它 Tab/后台回到组列表时，拉一次最新讨论列表（失败静默） */
+  /** 排一个 500ms 后的刷新：只有真的停在列表上才发请求 */
+  let resumePending: number | null = null;
+
+  const scheduleGroupRefresh = (): void => {
+    if (!wrap.isConnected) return;
+    syncReadPills();
+    if (resumePending !== null) return;
+    resumePending = window.setTimeout(() => {
+      resumePending = null;
+      if (!wrap.isConnected || refreshingGroup) return;
+      const now = Date.now();
+      if (!shouldRefreshGroupOnResume(lastGroupRefreshAt, now, false)) return;
+      void refreshGroupOnResume();
+    }, 500);
+  };
+
   const refreshGroupOnResume = async (): Promise<void> => {
     if (!wrap.isConnected) return;
     syncReadPills();
@@ -5218,21 +5239,21 @@ function renderGroupShell(
   });
 
   (window as unknown as { __daGroupResume?: () => void }).__daGroupResume = () => {
-    void refreshGroupOnResume();
+    scheduleGroupRefresh();
   };
   const onGroupVisibility = (): void => {
     if (!wrap.isConnected) {
       document.removeEventListener('visibilitychange', onGroupVisibility);
       return;
     }
-    if (document.visibilityState === 'visible') void refreshGroupOnResume();
+    if (document.visibilityState === 'visible') scheduleGroupRefresh();
   };
   const onGroupPageShow = (ev: PageTransitionEvent): void => {
     if (!wrap.isConnected) {
       window.removeEventListener('pageshow', onGroupPageShow);
       return;
     }
-    if (ev.persisted) void refreshGroupOnResume();
+    if (ev.persisted) scheduleGroupRefresh();
   };
   document.addEventListener('visibilitychange', onGroupVisibility);
   window.addEventListener('pageshow', onGroupPageShow);
@@ -5683,7 +5704,6 @@ function renderMyGroupsShell(
                 .join('') || '<div class="nu-action-row"><span>还没有记录</span></div>'
             }</div>
             <div class="nu-sheet-foot">
-              <button class="nu-act-btn" data-cact="snapshot">记录最近请求</button>
               <button class="nu-act-btn" data-cact="copy-log">复制动作日志</button>
               <button class="nu-act-btn" data-cact="clear-log">清空日志</button>
             </div>
@@ -5714,27 +5734,6 @@ function renderMyGroupsShell(
         clearTopicCache();
         renderBody();
         showMiniToast(shadow, '阅读缓存已清空');
-      } else if (cact === 'snapshot') {
-        // 两路合并：
-        //  1) 页面内侦察器（fetch/XHR/form 提交，桌面扩展主要靠它）
-        //  2) 原生层记录（WebView 拦到的 douban 写请求，iframe/worker 里的上传也能看到）
-        const fromPage = describeRequests(60_000);
-        let fromNative: string[] = [];
-        try {
-          const raw = (window as unknown as { __DA_ANDROID__?: { recentRequests?: () => string } }).__DA_ANDROID__?.recentRequests?.();
-          if (raw) fromNative = (JSON.parse(raw) as string[]).filter((s) => typeof s === 'string');
-        } catch {
-          fromNative = [];
-        }
-        const merged = [...new Set([...fromNative, ...fromPage])].slice(-20);
-        for (const line of merged) recordAction('snapshot', line);
-        renderBody();
-        showMiniToast(
-          shadow,
-          merged.length > 0
-            ? `已记录 ${merged.length} 条请求（原生 ${fromNative.length} / 页面 ${fromPage.length}）`
-            : '最近没有捕获到豆瓣请求',
-        );
       } else if (cact === 'clear-log') {
         clearActionLog();
         renderBody();

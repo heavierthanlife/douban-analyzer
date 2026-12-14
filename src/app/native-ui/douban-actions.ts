@@ -633,26 +633,7 @@ export function describeControl(el: HTMLElement | null): string {
  * 我们再 fetch 一次，从返回的 HTML 里解析豆列。
  */
 export async function fetchUserDoulists(doc: Document = document): Promise<DoulistEntry[]> {
-  // 1) 侦察器学到的「选收藏夹」接口
-  try {
-    const { takeRequests } = await import('./net-spy.js');
-    const learned = takeRequests(6000).filter(
-      (e) => e.method === 'GET' && /collection|doulist/i.test(e.url) && /douban\.com/.test(e.url),
-    );
-    for (const entry of learned.reverse()) {
-      try {
-        const resp = await fetch(entry.url, { credentials: 'include' });
-        recordAction(`GET ${entry.url}`, String(resp.status));
-        if (!resp.ok) continue;
-        const list = parseDoulists(await resp.text());
-        if (list.length > 0) return list;
-      } catch {
-        /* 换下一条 */
-      }
-    }
-  } catch {
-    /* 侦察器不可用时继续走页面解析 */
-  }
+  // 侦察器已移除：直接从「我的豆列」页解析
   return fetchUserDoulistsFromPages(doc);
 }
 

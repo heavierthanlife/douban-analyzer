@@ -85,6 +85,14 @@ class MainActivity : AppCompatActivity() {
     /** 帖子详情层的入口页与它下面原来那一层：返回时精确回到原来那一页，而不是一律回小组 */
     private var detailEntryUrl = ""
     private var detailEntryCleared = false
+    /**
+     * 详情层里的导航是不是「用户自己点的」。
+     *
+     * 不是用户点的（比如 /accounts/ 302 到 accounts.douban.com）就属于入口页的一部分：
+     * 要把入口地址跟着重定向更新，否则返回键会以为「还有一个上一页」，
+     * 先退到一个空页、再退一次才关层 —— 这就是「账号页返回混乱」的来源。
+     */
+    private var detailUserNavigated = false
     private var detailOriginLayer = "main"
 
     /** 私信/设置层切 Tab 时清一次历史，避免「返回」在几个 Tab 之间来回弹 */
@@ -572,6 +580,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 val full = DoubanRouter.toFullDoubanUrl(url)
                 // 在底层列表页或私信里点进具体帖子时，压入上层 detailWebView，保留底层列表滚动位置！
+                // 用户自己在详情层里点链接（楼里点引用、点组名…）：这是一次真实的层内导航
+                if (layer == "detail") detailUserNavigated = true
                 if (layer != "detail" && DoubanRouter.isTopicUrl(full)) {
                     // 不开新 Tab、不切换底栏：返回时原样回到点进来时那一页
                     openDetailPage(full)
@@ -618,11 +628,7 @@ class MainActivity : AppCompatActivity() {
              * 只记方法与 URL，不碰请求体和响应体。
              */
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                val method = request.method?.uppercase() ?: "GET"
-                val target = request.url?.toString() ?: ""
-                if ((method == "POST" || method == "PUT" || method == "PATCH") && DoubanRouter.isDoubanHost(target)) {
-                    bridgeHost.recordNetRequest(method, target)
-                }
+                // 不再记录子请求（原先每次 POST 都往内存队列写一条，只为调试用；已移除）
                 return super.shouldInterceptRequest(view, request)
             }
 
@@ -631,6 +637,8 @@ class MainActivity : AppCompatActivity() {
                 bridgeHost.setOverlayOpen(layer, false)
                 bridgeHost.setPullGesture(layer, false)
                 if (url == "about:blank") return
+                // 详情层：只要不是用户自己点的跳转（302 / 页面自己跳），就把入口地址跟进成最终地址
+                if (layer == "detail" && !detailUserNavigated) detailEntryUrl = url
                 beginContentLoad(layer)
                 if (DoubanRouter.isDoubanFeedHome(url)) {
                     view.stopLoading()
@@ -841,6 +849,7 @@ class MainActivity : AppCompatActivity() {
         }
         detailEntryUrl = url
         detailEntryCleared = false
+        detailUserNavigated = false
         optionsWebView.visibility = View.INVISIBLE
         swipeUtility.visibility = View.GONE
         swipeDetail.visibility = View.VISIBLE
@@ -1303,8 +1312,11 @@ class MainActivity : AppCompatActivity() {
             return true
         }
         if (swipeDetail.visibility == View.VISIBLE) {
-            // 只要还停在同一栋楼的任何一页，返回一律整层退出（绝不退到本楼的另一个分页）
-            if (detailWebView.canGoBack() && !sameThread(detailWebView.url ?: "", detailEntryUrl)) {
+            val cur = detailWebView.url ?: ""
+            // 还在入口页（含它的重定向，例如 /accounts/ → accounts.douban.com/passport/setting）
+            // 或同一栋楼的另一页 → 整层退出；真的点进过别的页面才回退历史
+            val atEntry = samePage(cur, detailEntryUrl) || sameThread(cur, detailEntryUrl)
+            if (detailWebView.canGoBack() && !atEntry) {
                 detailWebView.goBack()
             } else {
                 closeDetailPage()
@@ -1314,18 +1326,18 @@ class MainActivity : AppCompatActivity() {
         if (swipeUtility.visibility == View.VISIBLE) {
             if (utilityWebView.canGoBack()) {
                 utilityWebView.goBack()
-            } else {
-                bottomNav.selectedItemId = R.id.nav_group
+                return true
             }
-            return true
+            // 已经在根页面：不自动跳别的 tab（tab 之间只由用户手动点）
+            return confirmExit()
         }
         if (swipeMine.visibility == View.VISIBLE) {
-            if (mineWebView.canGoBack() && !DoubanRouter.isNoticePage(mineWebView.url ?: "")) {
+            if (mineWebView.canGoBack()) {
                 mineWebView.goBack()
-            } else {
-                bottomNav.selectedItemId = R.id.nav_group
+                return true
             }
-            return true
+            // 「我的」根页面同样：不自动跳小组，直接走「再按一次退出」
+            return confirmExit()
         }
         val cur = mainWebView.url ?: ""
         if (mainWebView.canGoBack()) {
@@ -1336,6 +1348,11 @@ class MainActivity : AppCompatActivity() {
             loadDoubanUrl(mainWebView, DoubanRouter.GROUP_HOME)
             return true
         }
+        return confirmExit()
+    }
+
+    /** 根页面按返回：连按两次才退出（不切 tab） */
+    private fun confirmExit(): Boolean {
         val now = System.currentTimeMillis()
         if (now - lastBackPressedAt > 2000L) {
             lastBackPressedAt = now
