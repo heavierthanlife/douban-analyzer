@@ -2291,6 +2291,26 @@ function extractCaptcha(html: string, baseUrl: string): { image: string; id: str
   }
 }
 
+/**
+ * 剥离帖子标题、主楼正文、评论区与侧栏，只保留页面外层提示/错误区域文本，
+ * 防止回帖成功后重定向回帖子页时，楼内原有的「该评论已被删除」占位符或网友发言误触发拒绝词匹配。
+ */
+function extractReplyErrorSurface(html: string): string {
+  try {
+    const doc = parseHtml(html);
+    const root = doc.body?.cloneNode(true) as HTMLElement | undefined;
+    if (!root) return html;
+    root
+      .querySelectorAll(
+        'h1, title, script, style, .topic-content, .topic-doc, .topic-richtext, #comments, .topic-reply, .comment-item, .reply-content, .ref-comment, .reply-quote, .aside',
+      )
+      .forEach((el) => el.remove());
+    return root.textContent ?? '';
+  } catch {
+    return html;
+  }
+}
+
 /** 挂载准原生帖子视图 */
 function renderTopicShell(
   shadow: ShadowRoot,
@@ -3516,15 +3536,33 @@ function renderTopicShell(
       });
       const html = await resp.text();
 
+      // 豆瓣回帖成功时会 302 跳回 /group/topic/<id>/...（不再停在 /add_comment）；
+      // 跳回后的整页可能带楼内「该评论已被删除」或底部表单验证码，必须先认出已回到帖子页，不能当拒绝处理。
+      const finalUrl = resp.url || '';
+      const redirectedToTopic =
+        resp.ok &&
+        Boolean(resp.redirected) &&
+        /\/group\/topic\/\d+\/?(?:[?#]|$)/.test(finalUrl) &&
+        !/\/add_comment/.test(finalUrl);
+      if (redirectedToTopic) return { ok: true };
+
       const nextCaptcha = extractCaptcha(html, action);
       if (nextCaptcha) return { ok: false, kind: 'captcha', captcha: nextCaptcha };
       if (!resp.ok) return { ok: false, kind: 'error', reason: `发送失败（HTTP ${resp.status}）` };
 
-      const blocked = html.match(/(没有权限|禁止回应|已被删除|请不要|太频繁|需要登录|输入的验证码不正确)/);
+      const errorSurface = extractReplyErrorSurface(html);
+      const blocked = errorSurface.match(
+        /(没有权限|禁止回应|已被删除|请不要|太频繁|需要登录|输入的验证码不正确)/,
+      );
       if (blocked?.[1]) return { ok: false, kind: 'error', reason: `豆瓣拒绝：${blocked[1]}` };
 
-      // 成功时豆瓣会 302 回帖子页（带 comment-item）；没跳转就看看有没有回显
-      if (resp.redirected || /comment-item|reply-content|topic-content/.test(html)) return { ok: true };
+      // 没走重定向（或代理垫片拿不到 resp.url）时，看页面里是否有帖子/评论回显；
+      // 但明确跳到登录页/风控页时不能算成功。
+      const blockedRedirect =
+        Boolean(resp.redirected) && /accounts\.douban\.com|\/passport\/login|\/misc\/sorry/i.test(finalUrl);
+      if (!blockedRedirect && (resp.redirected || /comment-item|reply-content|topic-content/.test(html))) {
+        return { ok: true };
+      }
       return { ok: false, kind: 'error', reason: '豆瓣没有确认发送成功，稍等几秒再发一次' };
     } catch (err) {
       return { ok: false, kind: 'error', reason: `发送失败：${err instanceof Error ? err.message : String(err)}` };
