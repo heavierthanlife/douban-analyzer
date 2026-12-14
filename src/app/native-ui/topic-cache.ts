@@ -56,6 +56,7 @@ export const CACHE_CAP_OPTIONS = [2_000_000, 4_000_000, 8_000_000, 16_000_000] a
 export const MAX_CACHE_BYTES = DEFAULT_CACHE_BYTES;
 
 const TOPIC_PREFIX = 'da_topic_cache_v1:';
+const READ_POS_PREFIX = 'da_topic_read_pos_v1:';
 const INDEX_KEY = 'da_topic_cache_index_v1';
 const CAP_KEY = 'da_topic_cache_cap_v1';
 
@@ -77,6 +78,34 @@ function store(): CacheStorage | null {
 
 export function topicCacheKey(topicId: string): string {
   return `${TOPIC_PREFIX}${topicId}`;
+}
+
+export function topicReadPosKey(topicId: string): string {
+  return `${READ_POS_PREFIX}${topicId}`;
+}
+
+function readPosOnly(topicId: string, s: CacheStorage): { readFloor: number; readAt: number } | null {
+  try {
+    const raw = s.getItem(topicReadPosKey(topicId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { readFloor?: unknown; readAt?: unknown };
+    const readFloor = Math.max(0, Math.floor(Number(parsed?.readFloor) || 0));
+    const readAt = Math.max(0, Number(parsed?.readAt) || 0);
+    if (readFloor <= 0) return null;
+    return { readFloor, readAt };
+  } catch {
+    return null;
+  }
+}
+
+/** 轻量读取上次阅读楼层（优先读 ~35B 微键，避免为拿一个楼层号反序列化数 MB 整帖缓存） */
+export function readCachedTopicFloor(topicId: string): number {
+  if (!topicId) return 0;
+  const s = store();
+  if (!s) return 0;
+  const pos = readPosOnly(topicId, s);
+  if (pos) return pos.readFloor;
+  return readCachedTopic(topicId)?.readFloor ?? 0;
 }
 
 /** 当前生效的缓存上限（字节） */
@@ -232,13 +261,37 @@ export function readCachedTopic(topicId: string): CachedTopic | null {
   if (!topicId) return null;
   const s = store();
   if (!s) return null;
+  const pos = readPosOnly(topicId, s);
+  let base: CachedTopic | null = null;
   try {
     const raw = s.getItem(topicCacheKey(topicId));
-    if (!raw) return null;
-    return sanitizeTopic(JSON.parse(raw));
+    if (raw) base = sanitizeTopic(JSON.parse(raw));
   } catch {
-    return null;
+    base = null;
   }
+  if (!base && !pos) return null;
+  if (!base && pos) {
+    return {
+      v: 1,
+      topicId,
+      url: '',
+      title: '',
+      pageSize: DEFAULT_PAGE_SIZE,
+      totalPages: 0,
+      pages: {},
+      readFloor: pos.readFloor,
+      readAt: pos.readAt,
+      updatedAt: pos.readAt,
+    };
+  }
+  if (base && pos && pos.readAt >= base.readAt) {
+    return {
+      ...base,
+      readFloor: pos.readFloor,
+      readAt: pos.readAt,
+    };
+  }
+  return base;
 }
 
 export interface MergePageInput {
@@ -306,36 +359,28 @@ export function writeCachedTopicPage(input: MergePageInput): CachedTopic {
   return persist(next, getCacheCap());
 }
 
-/** 记录上次读到的楼层（用于「退出楼之后回到上次看的楼层」） */
+/**
+ * 记录上次读到的楼层（用于「退出楼之后回到上次看的楼层」）。
+ *
+ * 单独写入 ~35 字节的 `da_topic_read_pos_v1:<topicId>` 微键：
+ * 滚动每停顿 600ms 只落几十字节，不再读取并重写数 MB 的整楼评论 HTML 缓存。
+ */
 export function writeCachedReadFloor(topicId: string, floor: number, at = Date.now()): void {
-  if (!topicId || floor <= 0) return;
-  const cached = readCachedTopic(topicId);
-  if (!cached) {
-    /*
-     * 缓存还没落盘。
-     *
-     * 进楼写回缓存现在是延后 400ms 的（为了不卡首屏），所以进楼后马上滚动/点链接时
-     * 这里可能还读不到条目。以前直接 return，等于白记一次阅读位置；
-     * 现在先建一个只带阅读位置的最小条目，等整页缓存写回来时会合并进去。
-     */
-    persist(
-      {
-        v: 1,
-        topicId,
-        url: '',
-        title: '',
-        pageSize: DEFAULT_PAGE_SIZE,
-        totalPages: 0,
-        pages: {},
-        readFloor: floor,
-        readAt: at,
-        updatedAt: at,
-      },
-      getCacheCap(),
-    );
-    return;
+  const safeFloor = Math.floor(Number(floor) || 0);
+  if (!topicId || safeFloor <= 0) return;
+  const s = store();
+  if (!s) return;
+  const payload = JSON.stringify({ readFloor: safeFloor, readAt: at });
+  try {
+    s.setItem(topicReadPosKey(topicId), payload);
+  } catch {
+    pruneTopicCache(topicId, getCacheCap());
+    try {
+      s.setItem(topicReadPosKey(topicId), payload);
+    } catch {
+      /* ignore */
+    }
   }
-  persist({ ...cached, readFloor: floor, readAt: at, updatedAt: cached.updatedAt }, getCacheCap());
 }
 
 /** 已缓存的页起始偏移，升序 */
@@ -398,6 +443,7 @@ export function pruneTopicCache(keepTopicId = '', maxBytes = getCacheCap()): voi
     }
     try {
       s.removeItem(topicCacheKey(entry.topicId));
+      s.removeItem(topicReadPosKey(entry.topicId));
     } catch {
       /* ignore */
     }
@@ -414,6 +460,7 @@ export function clearTopicCache(topicId?: string): void {
   if (topicId) {
     try {
       s.removeItem(topicCacheKey(topicId));
+      s.removeItem(topicReadPosKey(topicId));
     } catch {
       /* ignore */
     }
@@ -423,8 +470,23 @@ export function clearTopicCache(topicId?: string): void {
   for (const entry of readIndex()) {
     try {
       s.removeItem(topicCacheKey(entry.topicId));
+      s.removeItem(topicReadPosKey(entry.topicId));
     } catch {
       /* ignore */
+    }
+  }
+  if (typeof s.length === 'number' && typeof s.key === 'function') {
+    const posKeys: string[] = [];
+    for (let i = 0; i < s.length; i += 1) {
+      const k = s.key(i);
+      if (k && (k.startsWith(READ_POS_PREFIX) || k.startsWith(TOPIC_PREFIX))) posKeys.push(k);
+    }
+    for (const k of posKeys) {
+      try {
+        s.removeItem(k);
+      } catch {
+        /* ignore */
+      }
     }
   }
   writeIndex([]);
@@ -440,6 +502,7 @@ export function pruneIdleTopics(maxAgeDays: number, now = Date.now()): number {
     if (entry.updatedAt > cutoff) continue;
     try {
       s.removeItem(topicCacheKey(entry.topicId));
+      s.removeItem(topicReadPosKey(entry.topicId));
       removed += 1;
     } catch {
       /* ignore */

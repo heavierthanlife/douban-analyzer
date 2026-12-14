@@ -331,9 +331,17 @@ export class TaskRegistry {
         entry.snap.stage = e.stage;
         entry.snap.message = e.message;
         if (typeof e.percent === 'number') entry.snap.percent = e.percent;
-        if (e.message && entry.snap.trail[entry.snap.trail.length - 1] !== e.message) {
-          entry.snap.trail.push(e.message);
-          if (entry.snap.trail.length > 40) entry.snap.trail.shift();
+        if (e.message) {
+          const trail = entry.snap.trail;
+          const last = trail[trail.length - 1];
+          if (last !== e.message) {
+            if (last && last.startsWith('合并中…已生成') && e.message.startsWith('合并中…已生成')) {
+              trail[trail.length - 1] = e.message;
+            } else {
+              trail.push(e.message);
+              if (trail.length > 40) trail.shift();
+            }
+          }
         }
         entry.snap.updatedAt = this.now();
         this.emit(entry.snap);

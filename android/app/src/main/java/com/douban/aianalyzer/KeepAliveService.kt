@@ -20,7 +20,9 @@ class KeepAliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        runningInstance = this
         val text = intent?.getStringExtra(EXTRA_TEXT) ?: "正在分析豆瓣帖子…"
+        lastNotificationText = text
         ensureChannel()
         val notification = buildNotification(text)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -33,6 +35,22 @@ class KeepAliveService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        if (runningInstance === this) {
+            runningInstance = null
+            lastNotificationText = ""
+        }
+        super.onDestroy()
+    }
+
+    private fun updateNotificationInPlace(text: String) {
+        if (text == lastNotificationText) return
+        lastNotificationText = text
+        ensureChannel()
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIFICATION_ID, buildNotification(text))
     }
 
     private fun buildNotification(text: String): Notification {
@@ -74,15 +92,29 @@ class KeepAliveService : Service() {
         private const val NOTIFICATION_ID = 3801
         private const val EXTRA_TEXT = "text"
 
+        @Volatile
+        private var runningInstance: KeepAliveService? = null
+
+        @Volatile
+        private var lastNotificationText: String = ""
+
         fun update(context: Context, active: Boolean, text: String) {
-            val intent = Intent(context, KeepAliveService::class.java).putExtra(EXTRA_TEXT, text)
             if (active) {
+                val live = runningInstance
+                if (live != null) {
+                    // 服务已处于前台运行态：直接原地刷新通知文案，不再重复发起 startForegroundService IPC
+                    live.updateNotificationInPlace(text)
+                    return
+                }
+                val intent = Intent(context, KeepAliveService::class.java).putExtra(EXTRA_TEXT, text)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
                 } else {
                     context.startService(intent)
                 }
-            } else {
+            } else if (runningInstance != null) {
+                runningInstance = null
+                lastNotificationText = ""
                 context.stopService(Intent(context, KeepAliveService::class.java))
             }
         }

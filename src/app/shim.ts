@@ -44,6 +44,8 @@ export interface AndroidBridgeApi {
   /** DOMContentLoaded 就绪时提前通知宿主注入脚本，不等图片/外链阻塞 onPageFinished */
   domReady?(): void;
   markEngineReady?(): void;
+  /** 极端 CSP 阻断 <script src> 时回退注入白名单内的本地构建脚本 */
+  evalAsset?(assetName: string): void;
 }
 
 declare global {
@@ -58,6 +60,7 @@ declare global {
       onHttpHead?: (reqId: string, status: number, headersJson: string) => void;
       onHttpChunk?: (reqId: string, base64Chunk: string) => void;
       onHttpDone?: (reqId: string, error: string) => void;
+      onHttpComplete?: (reqId: string, status: number, headersJson: string, base64Body: string) => void;
     };
   }
 }
@@ -96,8 +99,11 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
-/** 将原生 OkHttp 包装为标准 Web Fetch，支持 AbortSignal 与流式 ReadableStream */
-export function createNativeFetch(bridge: AndroidBridgeApi, nativeFetchUrls: (url: string) => boolean): typeof fetch {
+/** 将原生 OkHttp 包装为标准 Web Fetch，支持 AbortSignal、非流式单次交付与 SSE 流式 ReadableStream */
+export function createNativeFetch(
+  bridge: AndroidBridgeApi,
+  nativeFetchUrls: (url: string, init?: RequestInit) => boolean,
+): typeof fetch {
   const origFetch = globalThis.fetch.bind(globalThis);
   const pending = new Map<
     string,
@@ -174,15 +180,31 @@ export function createNativeFetch(bridge: AndroidBridgeApi, nativeFetchUrls: (ur
     }
   };
 
+  cb.onHttpComplete = (reqId, status, headersJson, b64) => {
+    const item = pending.get(reqId);
+    if (!item || item.settled) return;
+    pending.delete(reqId);
+    item.settled = true;
+    let headersObj: Record<string, string> = {};
+    try {
+      headersObj = JSON.parse(headersJson || '{}') as Record<string, string>;
+    } catch {
+      /* 忽略 */
+    }
+    const bodyBytes = b64 ? base64ToBytes(b64) : new Uint8Array(0);
+    item.resolve(new Response(bodyBytes as BodyInit, { status, headers: headersObj }));
+  };
+
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-    if (!nativeFetchUrls(url)) {
+    if (!nativeFetchUrls(url, init)) {
       return origFetch(input, init);
     }
 
     const reqId = `http_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
     const hdrs = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    hdrs.delete('x-da-native-doc');
     const headerObj: Record<string, string> = {};
     hdrs.forEach((v, k) => {
       headerObj[k] = v;
@@ -287,9 +309,13 @@ export function installAppShim(role: ShimRole, bridgeInput?: AndroidBridgeApi): 
   // 1. Fetch 接管：
   //    - engine 端：所有外部 http(s)（含豆瓣 rexxar/页面 和 AI 供应商）均走 OkHttp
   //    - client 端：非同源请求（如 options 页点测试连接/拉取模型列表）走 OkHttp，避免 CORS
-  globalThis.fetch = createNativeFetch(bridge, (url) => {
+  globalThis.fetch = createNativeFetch(bridge, (url, init) => {
     if (!/^https?:\/\//i.test(url)) return false;
     if (role === 'engine') return true;
+    if (init?.headers) {
+      const h = new Headers(init.headers);
+      if (h.get('x-da-native-doc') === '1') return true;
+    }
     try {
       return new URL(url).origin !== window.location.origin;
     } catch {
@@ -399,7 +425,7 @@ export function installAppShim(role: ShimRole, bridgeInput?: AndroidBridgeApi): 
         bridge.sendToEngine(payload);
       }
     };
-    const senderTabId = tabId === 'options' ? 2 : tabId === 'detail' ? 3 : 1;
+    const senderTabId = tabId === 'options' ? 2 : tabId === 'detail' ? 3 : tabId === 'mine' ? 4 : 1;
     const sender = { tab: { id: senderTabId, url: window.location.href } };
     for (const fn of msgListeners) {
       try {
@@ -521,7 +547,7 @@ export function installAppShim(role: ShimRole, bridgeInput?: AndroidBridgeApi): 
       },
       sendMessage: (tabId: number, msg: unknown) => {
         const reqId = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-        const targetRole = tabId === 2 ? 'options' : tabId === 3 ? 'detail' : 'main';
+        const targetRole = tabId === 2 ? 'options' : tabId === 3 ? 'detail' : tabId === 4 ? 'mine' : 'main';
         return new Promise((resolve, reject) => {
           const timer = window.setTimeout(() => {
             if (pendingReplies.delete(reqId)) reject(new Error('页面无响应'));

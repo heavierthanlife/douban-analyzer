@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.CookieManager
@@ -28,6 +29,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -145,14 +147,25 @@ class BridgeHost(
     }
 
     fun storageGet(keysJson: String): String {
-        val result = JSONObject()
         val all = prefs.all
         val trimmed = keysJson.trim()
+        val sb = StringBuilder(256)
+        sb.append('{')
+        var first = true
+
+        fun appendEntry(k: String, raw: Any?) {
+            val rawJson = extractRawJsonValue(raw) ?: return
+            if (!first) sb.append(',')
+            first = false
+            sb.append(JSONObject.quote(k)).append(':').append(rawJson)
+        }
+
         if (trimmed == "null" || trimmed.isEmpty()) {
             for ((k, raw) in all) {
-                unwrapValue(raw)?.let { result.put(k, it) }
+                appendEntry(k, raw)
             }
-            return result.toString()
+            sb.append('}')
+            return sb.toString()
         }
         val keys = mutableListOf<String>()
         if (trimmed.startsWith("[")) {
@@ -165,10 +178,11 @@ class BridgeHost(
         }
         for (k in keys) {
             if (all.containsKey(k)) {
-                unwrapValue(all[k])?.let { result.put(k, it) }
+                appendEntry(k, all[k])
             }
         }
-        return result.toString()
+        sb.append('}')
+        return sb.toString()
     }
 
     fun storageSet(itemsJson: String) {
@@ -177,8 +191,8 @@ class BridgeHost(
         val it = obj.keys()
         while (it.hasNext()) {
             val k = it.next()
-            val wrapped = JSONObject().put("v", obj.get(k)).toString()
-            editor.putString(k, wrapped)
+            // 直接存原始 JSON 值片段，避免每次读取再走 JSONObject 全树解析与二次序列化
+            editor.putString(k, RAW_JSON_PREFIX + toRawJson(obj.get(k)))
         }
         editor.apply()
     }
@@ -190,14 +204,39 @@ class BridgeHost(
         editor.apply()
     }
 
-    private fun unwrapValue(raw: Any?): Any? {
+    private fun toRawJson(value: Any?): String = when (value) {
+        null, JSONObject.NULL -> "null"
+        is String -> JSONObject.quote(value)
+        is JSONObject, is JSONArray, is Boolean, is Number -> value.toString()
+        else -> JSONObject.quote(value.toString())
+    }
+
+    /** 兼容新版 "\u0000raw:<json>" 零解析直出与旧版 "{\"v\":...}" 包装格式（升级零数据丢失） */
+    private fun extractRawJsonValue(raw: Any?): String? {
         val s = raw as? String ?: return null
+        if (s.startsWith(RAW_JSON_PREFIX)) {
+            return s.substring(RAW_JSON_PREFIX.length)
+        }
         return try {
             val obj = JSONObject(s)
-            if (obj.has("v")) obj.get("v") else null
+            if (obj.has("v")) toRawJson(obj.get("v")) else null
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** 仅允许白名单内的本地构建产物在极端 CSP 页面回退注入 */
+    fun evalAsset(role: String, assetName: String) {
+        val clean = assetName.trim()
+        if (clean !in ALLOWED_EVAL_ASSETS) return
+        val target = webViewFor(role) ?: return
+        val code = try {
+            context.assets.open("web/$clean").bufferedReader().use { it.readText() }
+        } catch (_: Exception) {
+            return
+        }
+        val prefix = if (clean == "content-app.js") "window.__DA_ROLE__='$role';" else ""
+        evalJs(target, prefix + code)
     }
 
     private fun dispatchToEngine(jsCall: String) {
@@ -324,16 +363,63 @@ class BridgeHost(
                         resHeaders.put(name.lowercase(), response.header(name) ?: "")
                     }
                     val qHdr = JSONObject.quote(resHeaders.toString())
-                    evalJs(target, "window.__daAppCallbacks?.onHttpHead?.($qId, ${response.code}, $qHdr);")
+                    val respType = response.header("Content-Type").orEmpty()
+                    val isEventStream = respType.contains("text/event-stream", ignoreCase = true)
 
-                    val source = response.body?.source()
-                    if (source != null) {
-                        val buf = ByteArray(4096)
+                    if (!isEventStream) {
+                        // 普通 HTML / JSON 请求：在 OkHttp 工作线程一次性读完并单次投递主线程，避免每 4KB 一次 evaluateJavascript
+                        val bytes = response.body?.bytes() ?: ByteArray(0)
+                        activeCalls.remove(reqId)
+                        if (call.isCanceled()) return
+                        val b64 = if (bytes.isNotEmpty()) Base64.encodeToString(bytes, Base64.NO_WRAP) else ""
+                        val qBody = JSONObject.quote(b64)
+                        evalJs(
+                            target,
+                            "if(window.__daAppCallbacks?.onHttpComplete){window.__daAppCallbacks.onHttpComplete($qId,${response.code},$qHdr,$qBody);}" +
+                                "else{window.__daAppCallbacks?.onHttpHead?.($qId,${response.code},$qHdr);" +
+                                (if (b64.isNotEmpty()) "window.__daAppCallbacks?.onHttpChunk?.($qId,$qBody);" else "") +
+                                "window.__daAppCallbacks?.onHttpDone?.($qId,\"\");}"
+                        )
+                        return
+                    }
+
+                    // SSE 流式请求：按 ~32ms 时间窗或 24KB 阈值合并连续 token 分片，降低主线程跨进程唤醒频率
+                    evalJs(target, "window.__daAppCallbacks?.onHttpHead?.($qId, ${response.code}, $qHdr);")
+                    val ins = response.body?.byteStream()
+                    if (ins != null) {
+                        val buf = ByteArray(8192)
+                        val batch = ByteArrayOutputStream(16384)
                         while (!call.isCanceled()) {
-                            val read = source.read(buf)
+                            val read = ins.read(buf)
                             if (read < 0) break
-                            if (read > 0) {
-                                val b64 = Base64.encodeToString(buf, 0, read, Base64.NO_WRAP)
+                            if (read == 0) continue
+                            batch.reset()
+                            batch.write(buf, 0, read)
+                            val batchStart = SystemClock.elapsedRealtime()
+                            while (!call.isCanceled() && batch.size() < 24576) {
+                                val avail = try {
+                                    ins.available()
+                                } catch (_: Exception) {
+                                    0
+                                }
+                                if (avail > 0) {
+                                    val more = ins.read(buf, 0, minOf(buf.size, avail))
+                                    if (more > 0) {
+                                        batch.write(buf, 0, more)
+                                        continue
+                                    }
+                                    break
+                                }
+                                if (SystemClock.elapsedRealtime() - batchStart >= 32L) break
+                                try {
+                                    Thread.sleep(10L)
+                                } catch (_: InterruptedException) {
+                                    break
+                                }
+                            }
+                            val merged = batch.toByteArray()
+                            if (merged.isNotEmpty()) {
+                                val b64 = Base64.encodeToString(merged, Base64.NO_WRAP)
                                 val qChunk = JSONObject.quote(b64)
                                 evalJs(target, "window.__daAppCallbacks?.onHttpChunk?.($qId, $qChunk);")
                             }
@@ -472,6 +558,11 @@ class BridgeHost(
     fun showToast(msg: String) {
         mainHandler.post { Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
     }
+
+    companion object {
+        private const val RAW_JSON_PREFIX = "\u0000raw:"
+        private val ALLOWED_EVAL_ASSETS = setOf("content-app.js", "content-panel.js")
+    }
 }
 
 /**
@@ -585,4 +676,8 @@ class JsBridgeEndpoint(
     /** 最近观察到的写请求（JSON 数组）：调试点「记录最近请求」时取用 */
     @JavascriptInterface
     fun markEngineReady() = host.markEngineReady()
+
+    /** 极端 CSP 页面脚本加载失败时的本地白名单回退执行 */
+    @JavascriptInterface
+    fun evalAsset(assetName: String) = host.evalAsset(role, assetName)
 }

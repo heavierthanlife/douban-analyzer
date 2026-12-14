@@ -35,8 +35,20 @@ function normalizeText(el: Element): string {
   return (el.textContent ?? '').replace(/\s+/g, '').trim();
 }
 
-/** 派发一次真实点击：先 pointer/mouse 全套，再兜底 .click() */
+let probeRestoreTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** 派发一次真实点击：临时解除原网页 content-visibility:hidden 确保布局尺寸可读，再派发完整 pointer/mouse 事件 */
 export function realClick(el: HTMLElement): void {
+  const docEl = el.ownerDocument?.documentElement;
+  if (docEl) {
+    docEl.classList.add('da-orig-probing');
+    void el.offsetWidth;
+    if (probeRestoreTimer !== null) clearTimeout(probeRestoreTimer);
+    probeRestoreTimer = setTimeout(() => {
+      probeRestoreTimer = null;
+      docEl.classList.remove('da-orig-probing');
+    }, 120);
+  }
   try {
     el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'touch' }));
     el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));

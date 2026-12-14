@@ -139,6 +139,8 @@ function sanitizeRichHtml(
     }
     img.setAttribute('src', abs);
     img.setAttribute('data-da-img', abs);
+    img.setAttribute('loading', 'lazy');
+    img.setAttribute('decoding', 'async');
     img.removeAttribute('width');
     img.removeAttribute('height');
     img.removeAttribute('style');

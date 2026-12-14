@@ -39,8 +39,23 @@ async function bootEngine(): Promise<void> {
     /* 预置失败不影响启动 */
   }
 
-  // 4. 前台服务保活同步：有分析或批量任务在跑就通知原生拉起状态栏通知，
-  //    切到微信等后台也不会被系统杀死网络请求
+  // 4. 前台服务保活同步：状态去重 + 运行期文案 1000ms 节流，避免流式生成时高频触发系统通知 IPC
+  let lastKeepAliveActive = false;
+  let lastKeepAliveMsg = '';
+  let lastKeepAliveAt = 0;
+  let keepAliveTimer: number | null = null;
+
+  const flushKeepAlive = (activeNow: boolean, msg: string): void => {
+    if (keepAliveTimer !== null) {
+      window.clearTimeout(keepAliveTimer);
+      keepAliveTimer = null;
+    }
+    lastKeepAliveActive = activeNow;
+    lastKeepAliveMsg = msg;
+    lastKeepAliveAt = Date.now();
+    bridge.setKeepAlive(activeNow, msg);
+  };
+
   const syncKeepAlive = (): void => {
     const active = tasks.list().filter((t) => t.state === 'running' || t.state === 'paused' || t.state === 'queued');
     const batchSnap = batch.snapshot();
@@ -50,9 +65,28 @@ async function bootEngine(): Promise<void> {
       const msg = batchRunning
         ? `批量分析 ${batchSnap?.doneCount ?? 0}/${batchSnap?.items.length ?? 0}`
         : top?.message || '正在分析豆瓣帖子…';
-      bridge.setKeepAlive(true, msg);
+      if (!lastKeepAliveActive) {
+        flushKeepAlive(true, msg);
+        return;
+      }
+      if (msg === lastKeepAliveMsg) return;
+      const elapsed = Date.now() - lastKeepAliveAt;
+      if (elapsed >= 1000) {
+        flushKeepAlive(true, msg);
+      } else if (keepAliveTimer === null) {
+        keepAliveTimer = window.setTimeout(() => {
+          keepAliveTimer = null;
+          syncKeepAlive();
+        }, 1000 - elapsed);
+      }
     } else {
-      bridge.setKeepAlive(false, '');
+      if (keepAliveTimer !== null) {
+        window.clearTimeout(keepAliveTimer);
+        keepAliveTimer = null;
+      }
+      if (lastKeepAliveActive) {
+        flushKeepAlive(false, '');
+      }
     }
   };
 

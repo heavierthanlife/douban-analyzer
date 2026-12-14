@@ -1,16 +1,49 @@
 /**
- * 用隐藏 iframe 抓同源页面 HTML。
+ * 抓取同源豆瓣 HTML 页面。
  *
- * 为什么不用 fetch：豆瓣对 `fetch` 请求某些 HTML 页面（比如 `/people/<uid>/doulists`）
- * 会直接回 **403**（XHR 特征被拦），但同一个地址用**文档导航**打开却是正常的。
- * iframe 导航走的是文档请求，带上完整 cookie 与浏览器头，同源还能直接读 contentDocument。
+ * 1. **Android 原生直通（首选）**：当存在原生 OkHttp 桥（`window.__DA_ANDROID__.httpStart`）时，
+ *    通过 `X-DA-Native-Doc: 1` 走原生 OkHttp 并附带完整浏览器文档导航请求头
+ *    （`Sec-Fetch-Dest: document` / `Sec-Fetch-Mode: navigate` + `CookieManager` 登录态），
+ *    既绕过浏览器 XHR `Sec-Fetch-Mode: cors` 触发的 403，又彻底省去创建隐藏 `<iframe>` 加载整套外链脚本/样式表的沉重开销。
+ * 2. **隐藏 iframe 兜底**：扩展环境或原生直连未拿到有效正文时，退回同源文档 iframe 抓取。
  *
- * 用完立刻移除，不影响页面；失败/超时返回 null，绝不抛错。
+ * 失败/超时返回 null，绝不抛错。
  */
 
 const IFRAME_CLASS = 'da-hidden-fetch-frame';
 
-export function fetchHtmlViaIframe(url: string, timeoutMs = 6000, settleMs = 600): Promise<string | null> {
+async function tryFetchHtmlViaNativeBridge(url: string, timeoutMs: number): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as unknown as { __DA_ANDROID__?: { httpStart?: unknown } }).__DA_ANDROID__;
+  if (typeof bridge?.httpStart !== 'function') return null;
+  try {
+    const resp = await fetch(url, {
+      method: 'GET',
+      credentials: 'include',
+      signal: AbortSignal.timeout(Math.max(800, timeoutMs)),
+      headers: {
+        'X-DA-Native-Doc': '1',
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Sec-Fetch-Dest': 'document',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Site': 'same-origin',
+        'Upgrade-Insecure-Requests': '1',
+      },
+    });
+    if (!resp.ok) return null;
+    const html = await resp.text();
+    if (!html || html.length <= 200) return null;
+    if (/\/misc\/sorry/i.test(resp.url || '')) return null;
+    return html;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchHtmlViaIframe(url: string, timeoutMs = 6000, settleMs = 600): Promise<string | null> {
+  const nativeHtml = await tryFetchHtmlViaNativeBridge(url, timeoutMs);
+  if (nativeHtml) return nativeHtml;
+
   return new Promise((resolve) => {
     if (typeof document === 'undefined') {
       resolve(null);
@@ -37,8 +70,6 @@ export function fetchHtmlViaIframe(url: string, timeoutMs = 6000, settleMs = 600
 
     const timer = window.setTimeout(() => finish(null), Math.max(500, timeoutMs));
     iframe.onload = () => {
-      // 豆瓣很多列表是 onload 之后再异步渲染的，立刻读会读到空壳；
-      // 等一小会儿再序列化，拿到的是渲染后的 DOM。
       window.setTimeout(() => {
         try {
           const doc = iframe.contentDocument;
@@ -47,7 +78,6 @@ export function fetchHtmlViaIframe(url: string, timeoutMs = 6000, settleMs = 600
             return;
           }
           const html = doc.documentElement?.outerHTML ?? doc.body?.innerHTML ?? null;
-          // 有些拦截页只有一行字，交给上层判断
           finish(html && html.length > 200 ? html : null);
         } catch {
           finish(null);

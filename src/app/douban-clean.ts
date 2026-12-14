@@ -1112,7 +1112,7 @@ function hideAppBanners(root: ParentNode = document): void {
     'a, button, div[class*="banner"], div[class*="download"], div[class*="open-app"]',
   );
   for (const el of candidates) {
-    if (el.closest('#douban-ai-analyzer-host') || el.closest('#da-quick-nav-host')) continue;
+    if (el.closest('#douban-ai-analyzer-host, #da-quick-nav-host, #da-native-root')) continue;
     const href = el.getAttribute('href') ?? '';
     if (/^douban:\/\//i.test(href) || /doubanapp|to_app|redirect_url=douban/i.test(href)) {
       if (el.tagName === 'A' || el.tagName === 'BUTTON' || (el.textContent?.trim().length ?? 0) < 40) {
@@ -1132,13 +1132,7 @@ function hideAppBanners(root: ParentNode = document): void {
 }
 
 export function installDoubanCleaner(): void {
-  if (!isDoubanLoginPage()) {
-    injectCleanStyle();
-    hideAppBanners(document);
-    rewriteAppLinks(document);
-    simplifyGroupChrome(document);
-    mountQuickNav(document);
-  }
+  const isNativeActive = (): boolean => Boolean(document.getElementById('da-native-root'));
 
   const bridge = (window as unknown as {
     __DA_ANDROID__?: { getResponsiveMode?: () => boolean; getDarkMode?: () => boolean };
@@ -1167,7 +1161,7 @@ export function installDoubanCleaner(): void {
     'click',
     (ev) => {
       const target = ev.target as HTMLElement | null;
-      if (!target || target.closest('#douban-ai-analyzer-host') || target.closest('#da-quick-nav-host')) return;
+      if (!target || target.closest('#douban-ai-analyzer-host, #da-quick-nav-host, #da-native-root')) return;
       const link = target.closest<HTMLAnchorElement>('a[href]');
       if (!link) return;
       const href = link.getAttribute('href') ?? '';
@@ -1175,7 +1169,6 @@ export function installDoubanCleaner(): void {
         const resolved = resolveDoubanAppUrl(href);
         ev.preventDefault();
         ev.stopPropagation();
-        // 拆得出来就真的打开它（以前一律吞掉，所以「豆瓣 App 链接点了没反应」）
         if (resolved) window.location.href = resolved;
       }
     },
@@ -1184,24 +1177,44 @@ export function installDoubanCleaner(): void {
 
   if (isDoubanLoginPage()) return;
 
-  // 首帧之后再兜一次暗色：字体/布局稳定后计算样式才准
-  window.setTimeout(() => darkenOriginalPage(), 400);
+  let observerInstalled = false;
+  const activateOriginalCleaner = (): void => {
+    if (isNativeActive() || isDoubanLoginPage()) return;
+    injectCleanStyle();
+    hideAppBanners(document);
+    rewriteAppLinks(document);
+    simplifyGroupChrome(document);
+    syncAccountSettingStyle(true);
+    mountQuickNav(document);
+    window.setTimeout(() => darkenOriginalPage(), 300);
 
-  const Observer = window.MutationObserver ?? (globalThis as { MutationObserver?: typeof MutationObserver }).MutationObserver;
-  if (!Observer) return;
-  let timer: number | null = null;
-  const obs = new Observer(() => {
-    if (!document.getElementById(CLEAN_STYLE_ID)) injectCleanStyle();
-    if (timer !== null) return;
-    timer = window.setTimeout(() => {
-      timer = null;
-      hideAppBanners(document);
-      rewriteAppLinks(document);
-      simplifyGroupChrome(document);
-      syncAccountSettingStyle(true);
-      mountQuickNav(document);
-      darkenOriginalPage();
-    }, 250);
+    if (observerInstalled) return;
+    const Observer =
+      window.MutationObserver ?? (globalThis as { MutationObserver?: typeof MutationObserver }).MutationObserver;
+    if (!Observer) return;
+    observerInstalled = true;
+    let timer: number | null = null;
+    const obs = new Observer(() => {
+      if (isNativeActive()) return;
+      if (!document.getElementById(CLEAN_STYLE_ID)) injectCleanStyle();
+      if (timer !== null) return;
+      timer = window.setTimeout(() => {
+        timer = null;
+        if (isNativeActive()) return;
+        hideAppBanners(document);
+        rewriteAppLinks(document);
+        simplifyGroupChrome(document);
+        syncAccountSettingStyle(true);
+        mountQuickNav(document);
+        darkenOriginalPage();
+      }, 250);
+    });
+    obs.observe(document.documentElement, { childList: true, subtree: true });
+  };
+
+  // 准原生界面接管时跳过整页广告扫描与全局 MutationObserver；切回原网页模式时按需激活
+  activateOriginalCleaner();
+  window.addEventListener('da:native-ui-changed', () => {
+    if (!isNativeActive()) activateOriginalCleaner();
   });
-  obs.observe(document.documentElement, { childList: true, subtree: true });
 }
