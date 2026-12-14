@@ -1438,6 +1438,20 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(shadow.querySelector('.nu-sheet')).toBeNull();
   });
 
+  it('「⋯」抽屉里有水王前三和「只看我」筛选，搜索不再藏在这里', async () => {
+    const page = talksPage(0, 1, 1, ['c1', 'c2'], replyForm(true));
+    globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
+    const { shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
+
+    shadow.querySelector<HTMLElement>('[data-act="more"]')!.click();
+    expect(shadow.textContent).toContain('本楼水王前三');
+    expect(shadow.querySelector('[data-more="filter"][data-filter="mine"]')).toBeTruthy();
+    expect(shadow.querySelector('[data-more="filter"][data-filter="op"]')).toBeTruthy();
+    // 搜索已经搬到工具栏下面那一行，抽屉里不该再有入口
+    expect(shadow.querySelector('[data-more="search"]')).toBeNull();
+    expect(shadow.querySelector('[data-role="inline-search"]')).toBeTruthy();
+  });
+
   it('搜索本楼：在已加载楼层里找关键词，点结果滚到那一层', async () => {
     const page = talksPage(0, 1, 1, ['c1', 'c2', 'c3'], replyForm(true)).replace(
       '第 2 层内容',
@@ -1446,23 +1460,21 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
     const { shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
 
-    // 从「⋯ 更多」进搜索
-    shadow.querySelector<HTMLElement>('[data-act="more"]')!.click();
-    shadow.querySelector<HTMLElement>('[data-more="search"]')!.click();
-
-    const input = shadow.querySelector<HTMLInputElement>('[data-role="topic-search"]')!;
+    // 搜索框常驻在工具栏下面一行
+    const input = shadow.querySelector<HTMLInputElement>('[data-role="inline-search"]')!;
     expect(input).toBeTruthy();
     input.value = '音综';
-    const win = shadow.ownerDocument.defaultView!;
-    input.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    input.dispatchEvent(new shadow.ownerDocument.defaultView!.Event('input', { bubbles: true }));
+    shadow.querySelector<HTMLElement>('[data-act="search-run"]')!.click();
 
-    const hits = Array.from(shadow.querySelectorAll<HTMLElement>('[data-search-cid]'));
+    const hits = Array.from(shadow.querySelectorAll<HTMLElement>('.nu-search-hit'));
     expect(hits).toHaveLength(1);
     expect(hits[0]!.textContent).toContain('#2');
 
     hits[0]!.click();
-    // 抽屉关掉、目标楼层高亮
-    expect(shadow.querySelector('.nu-sheet')).toBeNull();
+    await new Promise((r) => setTimeout(r, 40));
+    // 结果面板收起、目标楼层高亮
+    expect(shadow.querySelector('.nu-search-panel')).toBeNull();
     expect(shadow.querySelector('.nu-comment.nu-cid-focus')?.getAttribute('data-cid')).toBe('c2');
   });
 
@@ -1470,13 +1482,10 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     const page = talksPage(0, 1, 1, ['c1'], replyForm(true));
     globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
     const { shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
-    shadow.querySelector<HTMLElement>('[data-act="more"]')!.click();
-    shadow.querySelector<HTMLElement>('[data-more="search"]')!.click();
-
-    const input = shadow.querySelector<HTMLInputElement>('[data-role="topic-search"]')!;
+    const input = shadow.querySelector<HTMLInputElement>('[data-role="inline-search"]')!;
     input.value = '一定搜不到的词';
-    const win = shadow.ownerDocument.defaultView!;
-    input.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    input.dispatchEvent(new shadow.ownerDocument.defaultView!.Event('input', { bubbles: true }));
+    shadow.querySelector<HTMLElement>('[data-act="search-run"]')!.click();
     expect(shadow.textContent).toContain('没找到');
   });
 

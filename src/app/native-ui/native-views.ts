@@ -326,6 +326,43 @@ const NATIVE_UI_CSS = `
   scrollbar-width: none;
 }
 .nu-sticky::-webkit-scrollbar { display: none; }
+.nu-search-inline {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 10px;
+  background: var(--nu-card);
+  border-bottom: 1px solid var(--nu-border);
+}
+.nu-search-inline .nu-search-input { flex: 1 1 auto; min-width: 0; }
+.nu-search-inline .nu-chip { flex: 0 0 auto; }
+.nu-search-panel {
+  margin: 6px 10px;
+  max-height: 46vh;
+  overflow-y: auto;
+  border: 1px solid var(--nu-border);
+  border-radius: 10px;
+  background: var(--nu-card);
+  padding: 4px;
+}
+.nu-search-hit {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 6px;
+  border: none;
+  border-bottom: 1px dashed var(--nu-border);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.nu-search-hit:last-child { border-bottom: none; }
+.nu-search-floor { flex: 0 0 auto; color: var(--nu-accent-fg); font: 600 12px/1.5 system-ui, sans-serif; }
+.nu-search-text { flex: 1; min-width: 0; font-size: 12.5px; color: var(--nu-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nu-rank-list { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 10px; }
+.nu-rank-row { font-size: 12.5px; color: var(--nu-fg); }
 .nu-search-box { margin-bottom: 8px; }
 .nu-search-input {
   width: 100%;
@@ -2239,7 +2276,7 @@ function renderTopicShell(
   const entryStart = initial.pageStart || 0;
   pages.set(entryStart, [...initial.comments]);
 
-  let filter: 'all' | 'op' = 'all';
+  let filter: 'all' | 'op' | 'mine' = 'all';
   let replyTo: ParsedTopicComment | null = null;
   let loadingNext = false;
   let loadingPrev = false;
@@ -2668,6 +2705,40 @@ function renderTopicShell(
     return body + btn;
   };
 
+  /** 楼内搜索：常驻一行（输入 + 搜索），结果直接列在下面，不再藏在抽屉里 */
+  let searchQuery = '';
+  let searchOpen = false;
+  let searchHits: ParsedTopicComment[] = [];
+
+  const runSearch = (): void => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) {
+      searchHits = [];
+      searchOpen = false;
+      paint();
+      return;
+    }
+    searchHits = flatComments()
+      .filter((c) => plainTextOf(c.contentHtml).toLowerCase().includes(q))
+      .slice(0, 40);
+    searchOpen = true;
+    paint();
+  };
+
+  const jumpToSearchHit = (cid: string): void => {
+    searchOpen = false;
+    paint();
+    const raf =
+      window.requestAnimationFrame ?? ((cb: FrameRequestCallback) => window.setTimeout(cb, 16));
+    raf(() => {
+      const el = wrap.querySelector<HTMLElement>(`.nu-comment[data-cid="${cid}"]`);
+      if (!el) return;
+      scrollToEl(el, { block: 'center' });
+      el.classList.add('nu-cid-focus');
+      window.setTimeout(() => el.classList.remove('nu-cid-focus'), 1800);
+    });
+  };
+
   /** 本楼水王榜：每次重绘按当前已加载的楼层重算（楼没读完时是「截至目前」） */
   let waterRank = computeWaterRank(flatComments());
 
@@ -2690,6 +2761,8 @@ function renderTopicShell(
     let view = [...flat];
     if (filter === 'op') {
       view = view.filter((c) => c.isOp);
+    } else if (filter === 'mine') {
+      view = view.filter((c) => Boolean(myUid) && c.authorId === myUid);
     }
 
     // 「全部 + 正序」时按页铺开，中间缺页就明确标出缺口，绝不拿相邻页冒充
@@ -2836,6 +2909,32 @@ function renderTopicShell(
         <button class="nu-chip" data-act="theme" title="主题：明暗与多种配色">🎨</button>
         <button class="nu-chip" data-act="more" title="更多：高赞 / 全楼·楼主">⋯</button>
       </div>
+
+      <div class="nu-search-inline">
+        <input class="nu-search-input" data-role="inline-search" value="${escapeHtml(
+          searchQuery,
+        )}" placeholder="搜索本楼关键词（已加载 ${flat.length} 层）" />
+        <button class="nu-chip" data-act="search-run">搜索</button>
+        ${searchOpen ? '<button class="nu-chip" data-act="search-close">收起</button>' : ''}
+      </div>
+      ${
+        searchOpen
+          ? `<div class="nu-search-panel">${
+              searchHits.length === 0
+                ? `<span class="nu-sub">已加载的 ${flat.length} 层里没找到「${escapeHtml(searchQuery.trim())}」</span>`
+                : searchHits
+                    .map(
+                      (c) => `<button class="nu-search-hit" data-act="search-hit" data-cid="${escapeHtml(c.cid)}">
+                        <span class="nu-search-floor">#${c.floor}</span>
+                        <span class="nu-search-text">${escapeHtml(c.authorName)}：${escapeHtml(
+                          plainTextOf(c.contentHtml).slice(0, 50),
+                        )}</span>
+                      </button>`,
+                    )
+                    .join('')
+            }</div>`
+          : ''
+      }
 
       <article class="nu-card">
         ${post.groupName ? `<a class="nu-group-link" href="${escapeHtml(post.groupUrl)}">${escapeHtml(post.groupName)} ›</a>` : ''}
@@ -3438,81 +3537,35 @@ function renderTopicShell(
         });
   };
 
-  /**
-   * 搜索本楼（只在已加载的楼层里找）。
-   *
-   * 几千层的楼没有搜索就只能一页页翻；这里对已加载楼层做纯文本匹配，
-   * 命中后点一下直接滚到那一层 —— 和「引用跳转」用同一套定位。
-   */
-  const openSearchSheet = (): void => {
-    const body = openSheet(
-      '搜索本楼（只在已加载的楼层里找）',
-      `<div class="nu-search-box">
-         <input class="nu-search-input" data-role="topic-search" placeholder="输入关键词，回车搜索" />
-       </div>
-       <div class="nu-search-results" data-role="search-results"><span class="nu-sub">输入关键词后回车</span></div>`,
-    );
-
-    const input = body.querySelector<HTMLInputElement>('[data-role="topic-search"]');
-    const box = body.querySelector<HTMLElement>('[data-role="search-results"]');
-    if (!input || !box) return;
-
-    const run = (): void => {
-      const q = input.value.trim().toLowerCase();
-      if (!q) {
-        box.innerHTML = '<span class="nu-sub">输入关键词后回车</span>';
-        return;
-      }
-      const hits = flatComments()
-        .filter((c) => plainTextOf(c.contentHtml).toLowerCase().includes(q))
-        .slice(0, 40);
-      if (hits.length === 0) {
-        box.innerHTML = `<span class="nu-sub">已加载的 ${
-          flatComments().length
-        } 层里没找到「${escapeHtml(input.value.trim())}」</span>`;
-        return;
-      }
-      box.innerHTML = `<div class="nu-doulist">${hits
-        .map(
-          (c) => `<button class="nu-doulist-row" data-search-cid="${escapeHtml(c.cid)}">
-            <span class="nu-doulist-name">#${c.floor} ${escapeHtml(c.authorName)}：${escapeHtml(
-              plainTextOf(c.contentHtml).slice(0, 60),
-            )}</span>
-          </button>`,
-        )
-        .join('')}</div>`;
-    };
-
-    input.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter') run();
-    });
-    body.addEventListener('click', (ev) => {
-      const hit = (ev.target as HTMLElement).closest<HTMLElement>('[data-search-cid]');
-      const cid = hit?.dataset['searchCid'];
-      if (!cid) return;
-      closeSheets();
-      const el = wrap.querySelector<HTMLElement>(`.nu-comment[data-cid="${cid}"]`);
-      if (!el) return;
-      scrollToEl(el, { block: 'center' });
-      el.classList.add('nu-cid-focus');
-      window.setTimeout(() => el.classList.remove('nu-cid-focus'), 1800);
-    });
-    window.setTimeout(() => input.focus(), 30);
-  };
-
   /** 「更多」抽屉：高赞 + 筛选（全楼 / 只看楼主） */
   const openMoreSheet = (): void => {
     const body = openSheet(
       '更多',
       `<div class="nu-doulist">
          <button class="nu-doulist-row" data-more="hot">🔥 高赞 Top5（只在抽屉里看排名）</button>
-         <button class="nu-doulist-row" data-more="search">🔍 搜索本楼关键词</button>
+       </div>
+       <div class="nu-more-font">
+         <span class="nu-sheet-hint">本楼水王前三（按已加载楼层算）</span>
+         <div class="nu-rank-list">${
+           waterRank.size === 0
+             ? '<span class="nu-sub">还不够统计（每人至少 2 条）</span>'
+             : [...waterRank.values()]
+                 .sort((a, b) => a.rank - b.rank)
+                 .map(
+                   (e) =>
+                     `<div class="nu-rank-row">${WATER_MEDALS[e.rank]} ${escapeHtml(e.name)}<span class="nu-sub"> · ${
+                       e.count
+                     } 条</span></div>`,
+                 )
+                 .join('')
+         }</div>
        </div>
        <div class="nu-more-font">
          <span class="nu-sheet-hint">楼层筛选</span>
          <span class="nu-more-font-row">
            <button class="nu-chip ${filter === 'all' ? 'on' : ''}" data-more="filter" data-filter="all">全楼</button>
            <button class="nu-chip ${filter === 'op' ? 'on' : ''}" data-more="filter" data-filter="op">只看楼主</button>
+           <button class="nu-chip ${filter === 'mine' ? 'on' : ''}" data-more="filter" data-filter="mine">只看我</button>
          </span>
        </div>`,
     );
@@ -3523,11 +3576,9 @@ function renderTopicShell(
       if (kind === 'hot') {
         closeSheets();
         openHotSheet();
-      } else if (kind === 'search') {
-        closeSheets();
-        openSearchSheet();
       } else if (kind === 'filter') {
-        filter = btn.dataset['filter'] === 'op' ? 'op' : 'all';
+        const want = btn.dataset['filter'];
+        filter = want === 'op' ? 'op' : want === 'mine' ? 'mine' : 'all';
         closeSheets();
         paint();
       }
@@ -3730,6 +3781,12 @@ function renderTopicShell(
   window.addEventListener('scroll', syncJumpLatest, { passive: true });
 
   // 投票选项：单选/多选都由我们自己管（重绘后仍保留选择）
+  wrap.addEventListener('input', (ev) => {
+    const el = ev.target as HTMLInputElement;
+    if (el.getAttribute('data-role') !== 'inline-search') return;
+    searchQuery = el.value;
+  });
+
   wrap.addEventListener('click', (ev) => {
     const opt = (ev.target as HTMLElement).closest<HTMLInputElement>('[data-poll-opt]');
     if (!opt) return;
@@ -3825,6 +3882,18 @@ function renderTopicShell(
         };
         if (pages.has(lastStart)) go();
         else void loadPageAt(lastStart, 'next').then(() => go());
+        break;
+      }
+      case 'search-run':
+        runSearch();
+        break;
+      case 'search-close':
+        searchOpen = false;
+        paint();
+        break;
+      case 'search-hit': {
+        const cid = actEl.dataset['cid'] ?? '';
+        if (cid) jumpToSearchHit(cid);
         break;
       }
       case 'refresh-latest':
@@ -4836,7 +4905,6 @@ function renderGroupShell(
           ${initial.isSpecificGroup ? '<button class="nu-chip" data-gact="lexicon">📖 词典</button>' : ''}
           ${initial.isSpecificGroup ? '<button class="nu-chip ai" data-gact="batch">批量分析</button>' : ''}
           <button class="nu-chip" data-gact="theme" title="主题">🎨 ${themeById(themeName).label}</button>
-          <button class="nu-chip" data-gact="orig" title="切到豆瓣原网页">🌐 网页</button>
         </div>
       </div>
 
