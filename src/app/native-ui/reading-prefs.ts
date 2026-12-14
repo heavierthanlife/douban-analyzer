@@ -8,7 +8,6 @@
 export type FontScale = 's' | 'm' | 'l';
 
 const KEY = 'da_reading_font_v1';
-const ORDER: FontScale[] = ['s', 'm', 'l'];
 
 export const FONT_LABELS: Record<FontScale, string> = {
   s: '小',
@@ -32,12 +31,6 @@ export function writeFontScale(scale: FontScale): void {
   } catch {
     /* 存不了就只影响本次 */
   }
-}
-
-/** 小 → 中 → 大 → 小 */
-export function nextFontScale(current: FontScale): FontScale {
-  const i = ORDER.indexOf(current);
-  return ORDER[(i + 1) % ORDER.length]!;
 }
 
 /** 正文超过这个字数就先折起来（默认显示前 300 字） */

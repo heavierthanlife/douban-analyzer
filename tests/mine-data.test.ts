@@ -5,7 +5,6 @@ import {
   MINE_CACHE_MAX,
   buildMineJson,
   buildMineMarkdown,
-  isMineCacheStale,
   mergeMineItems,
   mineExportFilename,
   pruneMineItems,
@@ -75,14 +74,6 @@ describe('缓存读写与过期', () => {
     expect(readMineCache('k')).toBeNull();
   });
 
-  it('超过 7 天算过期', () => {
-    const dom = boot();
-    writeMineCache('k2', [], 1000);
-    expect(isMineCacheStale(readMineCache('k2'), 1000 + 86_400_000)).toBe(false);
-    expect(isMineCacheStale(readMineCache('k2'), 1000 + 8 * 86_400_000)).toBe(true);
-    expect(isMineCacheStale(null)).toBe(true);
-    void dom;
-  });
 });
 
 describe('导出：JSON + Markdown 都要可读', () => {

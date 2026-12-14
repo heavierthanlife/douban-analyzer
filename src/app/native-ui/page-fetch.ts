@@ -63,8 +63,3 @@ export function fetchHtmlViaIframe(url: string, timeoutMs = 6000, settleMs = 600
     }
   });
 }
-
-/** 清理可能残留的抓取用 iframe（切换页面/关闭时调用） */
-export function removeFetchFrames(): void {
-  for (const el of Array.from(document.querySelectorAll(`iframe.${IFRAME_CLASS}`))) el.remove();
-}

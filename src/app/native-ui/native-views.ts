@@ -362,7 +362,6 @@ const NATIVE_UI_CSS = `
 .nu-search-text { flex: 1; min-width: 0; font-size: 12.5px; color: var(--nu-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nu-rank-list { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 10px; }
 .nu-rank-row { font-size: 12.5px; color: var(--nu-fg); }
-.nu-search-box { margin-bottom: 8px; }
 .nu-search-input {
   width: 100%;
   padding: 9px 11px;
@@ -373,8 +372,6 @@ const NATIVE_UI_CSS = `
   font: inherit;
   box-sizing: border-box;
 }
-.nu-search-results { max-height: 46vh; overflow-y: auto; }
-.nu-search-results .nu-doulist-row { text-align: left; }
 .nu-bar-row {
   display: flex;
   align-items: center;
@@ -4295,16 +4292,24 @@ function renderTopicShell(
   const openCommentMenu = (cid: string): void => {
     const item = flatComments().find((c) => c.cid === cid);
     if (!item) return;
-    // 归属判定两条路：uid 对上，或者原页面自己给这条评论渲染了「删除」入口
+    /*
+     * 归属判定：只认两种硬证据。
+     *
+     *  1) 作者 id 与「我」一致；
+     *  2) 原页面在这条评论下**真的**渲染了删除入口（remove_comment / lnk-delete）。
+     *
+     * 以前还有第三条「认不出我是谁就放开」，加上 `[class*="delete"]` 这种宽匹配，
+     * 结果别人楼层长按也会出现「删除这条回复」—— 既是误导，也容易误删。
+     * 现在宁可少给一个按钮：认不出来的楼层只给「复制」。
+     */
     const probe = document.querySelector<HTMLElement>(
       `#comments [data-cid="${cid}"], #comments [id="${cid}"], #comments li[id="comment-${cid}"]`,
     );
     const hasSelfDelete = Boolean(
-      probe?.querySelector('a[href*="remove_comment"], .lnk-delete, [class*="delete"], [class*="remove"]'),
+      probe?.querySelector('a[href*="remove_comment"], a.lnk-delete, [class*="comment-actions"] a[href*="delete"]'),
     );
     const uidMatched = Boolean(myUid) && Boolean(item.authorId) && item.authorId === myUid;
-    // 认不出「我」是谁的时候不再拦着：菜单照给「删除」，由豆瓣裁决（删别人的会被拒并如实报错）
-    const mine = uidMatched || hasSelfDelete || !myUid;
+    const mine = uidMatched || hasSelfDelete;
     recordAction(
       'delete-probe',
       `cid=${cid} myUid=${myUid || '(unknown)'} authorId=${item.authorId || '(none)'} domDelete=${hasSelfDelete} allow=${mine}`,
@@ -4331,11 +4336,7 @@ function renderTopicShell(
                 : ''
             }
           </div>
-          ${
-            uidMatched || hasSelfDelete
-              ? ''
-              : '<p class="nu-sheet-hint">只有你自己发的回复能删掉；删除失败时豆瓣会给出原因。</p>'
-          }
+          ${mine ? '' : '<p class="nu-sheet-hint">只有你自己发的回复能删掉。</p>'}
         </div>
       </div>`;
     backdrop.addEventListener('click', (ev) => {
