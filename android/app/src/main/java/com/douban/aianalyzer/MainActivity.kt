@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.view.WindowManager
@@ -105,6 +106,12 @@ class MainActivity : AppCompatActivity() {
      */
     private val uiHandler = Handler(Looper.getMainLooper())
     private val loadTokens = mutableMapOf<String, Int>()
+    /** 每层「开始加载」的时刻，用来算「从导航到界面就绪」花了多久 */
+    private val loadStartedAt = mutableMapOf<String, Long>()
+
+    /** 启动骨架：加载期间显示占位条，而不是一块纯色 */
+    private var skeleton: LinearLayout? = null
+    private val skeletonBlocks = mutableListOf<View>()
 
     /**
      * 第三方网页强制移动版：覆盖页面自带的桌面 viewport，并把超宽内容压回屏幕宽度。
@@ -453,6 +460,12 @@ class MainActivity : AppCompatActivity() {
         optionsWebView.setBackgroundColor(bgSurface)
         engineWebView.setBackgroundColor(bgSurface)
 
+        // 启动骨架：底色跟 surface，占位条跟 line
+        skeleton?.setBackgroundColor(bgSurface)
+        skeletonBlocks.forEach { v ->
+            (v.background as? android.graphics.drawable.GradientDrawable)?.setColor(line)
+        }
+
         // 顶栏：先清掉 Material 主题带来的 backgroundTint，否则 setBackgroundColor 会被盖掉
         topBar.backgroundTintList = null
         topBar.setBackgroundColor(bgBar)
@@ -611,7 +624,7 @@ class MainActivity : AppCompatActivity() {
                 if (url == "about:blank") return
                 // 详情层：只要不是用户自己点的跳转（302 / 页面自己跳），就把入口地址跟进成最终地址
                 if (layer == "detail" && !detailUserNavigated) detailEntryUrl = url
-                beginContentLoad(layer)
+                beginContentLoad(layer, url)
                 if (DoubanRouter.isDoubanFeedHome(url)) {
                     view.stopLoading()
                     setUa(mainWebView, desktopUserAgent)
@@ -790,6 +803,52 @@ class MainActivity : AppCompatActivity() {
         swipeMine.setOnRefreshListener { mineWebView.reload() }
     }
 
+    /** 这些页面才值得显示骨架；登录/注册/第三方一律直接显示原页面 */
+    private fun shouldShowSkeleton(url: String): Boolean {
+        if (url.isBlank() || url == "about:blank") return false
+        if (url.startsWith("https://appassets.androidplatform.net/")) return false
+        if (!DoubanRouter.isDoubanHost(url)) return false
+        if (DoubanRouter.isLoginPage(url)) return false
+        return true
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    /** 一块占位条（圆角），颜色在 applyShellTheme 里统一刷 */
+    private fun skeletonBlock(heightDp: Int, widthRatio: Float): View {
+        val v = View(this)
+        val bg = android.graphics.drawable.GradientDrawable()
+        bg.cornerRadius = dp(8).toFloat()
+        bg.setColor(Color.parseColor("#E3E6EA"))
+        v.background = bg
+        val lp = LinearLayout.LayoutParams(0, dp(heightDp))
+        lp.weight = widthRatio
+        lp.topMargin = dp(10)
+        v.layoutParams = lp
+        skeletonBlocks.add(v)
+        return v
+    }
+
+    private fun showSkeleton(on: Boolean) {
+        val parent = swipeRefresh.parent as? android.view.ViewGroup ?: return
+        val box = skeleton ?: LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(18), dp(14), dp(14))
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            // 标题条 + 3 张卡片
+            addView(skeletonBlock(22, 0.62f))
+            repeat(3) { addView(skeletonBlock(86, 1f)) }
+            parent.addView(this)
+            skeleton = this
+            applyShellTheme(currentTheme)
+        }
+        box.visibility = if (on) View.VISIBLE else View.GONE
+    }
+
     private fun openDetailPage(url: String) {
         // 记住「底下原来是哪一层」：从私信点进楼，返回就该回到私信，而不是被拽回小组
         detailOriginLayer = if (swipeMine.visibility == View.VISIBLE) "mine" else "main"
@@ -832,9 +891,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 开始加载一层：先透明，等准原生界面就绪再淡入 */
-    private fun beginContentLoad(layer: String) {
+    private fun beginContentLoad(layer: String, url: String = "") {
         val token = (loadTokens[layer] ?: 0) + 1
         loadTokens[layer] = token
+        loadStartedAt[layer] = SystemClock.elapsedRealtime()
+        // 登录 / 注册 / 第三方页面不挂骨架：那些页面本身就是我们要让用户看到的
+        showSkeleton(layer != "options" && shouldShowSkeleton(url))
         val view = layerView(layer)
         view.animate().cancel()
         view.alpha = 0f
@@ -845,11 +907,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun finishContentLoad(layer: String) {
+        val started = loadStartedAt[layer]
+        if (started != null) {
+            val ms = SystemClock.elapsedRealtime() - started
+            layerView(layer).evaluateJavascript("window.__daRecordTiming?.('$layer', $ms);", null)
+        }
         revealLayer(layer, loadTokens[layer] ?: 0)
     }
 
     private fun revealLayer(layer: String, token: Int) {
         if (token != (loadTokens[layer] ?: 0)) return
+        showSkeleton(false)
         val view = layerView(layer)
         if (view.alpha >= 1f) return
         view.animate().alpha(1f).setDuration(110).start()

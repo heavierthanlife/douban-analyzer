@@ -2039,6 +2039,27 @@ function setHideOriginalPage(hide: boolean): void {
   if (aiHost) aiHost.classList.toggle('da-hide-trigger', hide);
 }
 
+/**
+ * 启动耗时打点（写进动作日志，用户「复制动作日志」就能看到）。
+ *
+ * 为什么要有：用户反馈「进楼白 2~3 秒」，我们只能从代码路径推断，测不出真实毫秒数。
+ * 有了这些数字，下一次就能直接判断瓶颈是「注入脚本」「解析页面」还是「渲染 DOM」。
+ */
+function recordBootTiming(text: string): void {
+  recordAction('boot', text);
+}
+
+/** 宿主（Kotlin）在 contentReady 时回报「从 onPageStarted 到界面就绪」的毫秒数 */
+function installTimingHook(): void {
+  (window as unknown as { __daRecordTiming?: (name: string, ms: number) => void }).__daRecordTiming = (
+    name: string,
+    ms: number,
+  ) => {
+    recordAction('timing', `${name}=${Math.round(ms)}ms`);
+  };
+  (window as unknown as { __daBootTiming?: (text: string) => void }).__daBootTiming = recordBootTiming;
+}
+
 /** 主题下拉菜单：六套配色，点一套立刻生效 */
 function openThemeSheet(
   shadow: ShadowRoot,
@@ -6941,6 +6962,7 @@ function recordVisitOnce(group: { groupId: string; name?: string; icon?: string;
 }
 
 export function installNativeViews(): NativeUiController {
+  installTimingHook();
   let enabled = (() => {
     const bridge = (window as unknown as { __DA_ANDROID__?: { getNativeUiMode?: () => boolean } }).__DA_ANDROID__;
     return bridge?.getNativeUiMode ? bridge.getNativeUiMode() : true;

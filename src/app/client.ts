@@ -19,7 +19,18 @@ async function bootClient(): Promise<void> {
   if (window.__DA_CLIENT_BOOTED__) return;
   window.__DA_CLIENT_BOOTED__ = true;
 
+  // 从「页面导航开始」到各阶段的耗时（performance.now 起点就是导航开始）
+  const t0 = performance.now();
+  const marks: string[] = [];
+  const mark = (name: string): void => {
+    marks.push(`${name}=${Math.round(performance.now() - t0)}`);
+  };
+  const flush = (): void => {
+    (window as unknown as { __daBootTiming?: (t: string) => void }).__daBootTiming?.(marks.join(' '));
+  };
+
   installAppShim('client');
+  mark('shim');
   // 第三方链接：不在 App 内跳转/另开，先问一句再交给系统浏览器
   installThirdPartyLinkPrompt();
   installDoubanCleaner();
@@ -32,7 +43,10 @@ async function bootClient(): Promise<void> {
    * 这正是「空白两三秒」的最大头。面板晚几百毫秒到不影响使用（点 AI 时会再等一下）。
    */
   installNativeViews();
+  mark('native');
   (window as unknown as { __DA_ANDROID__?: { contentReady?: () => void } }).__DA_ANDROID__?.contentReady?.();
+  mark('ready');
+  flush();
   // 准原生视图关掉时（原网页模式）也要能「页首继续上滑进上一页」
   installOriginalPullPager();
 
