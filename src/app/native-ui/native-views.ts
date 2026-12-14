@@ -2036,6 +2036,11 @@ function clearBootMask(): void {
   document.getElementById(BOOT_MASK_ID)?.remove();
 }
 
+function syncNativeHideAi(hide = Boolean(document.getElementById(NATIVE_HOST_ID))): void {
+  const aiHost = document.getElementById('douban-ai-analyzer-host');
+  if (aiHost) aiHost.classList.toggle('da-hide-trigger', hide);
+}
+
 function setHideOriginalPage(hide: boolean): void {
   clearBootMask();
   const existing = document.getElementById(HIDE_ORIG_STYLE_ID);
@@ -2047,8 +2052,7 @@ function setHideOriginalPage(hide: boolean): void {
   } else if (!hide && existing) {
     existing.remove();
   }
-  const aiHost = document.getElementById('douban-ai-analyzer-host');
-  if (aiHost) aiHost.classList.toggle('da-hide-trigger', hide);
+  syncNativeHideAi(hide);
 }
 
 /**
@@ -2159,6 +2163,8 @@ function syncPageBackdrop(theme: ThemeName): void {
   const doc = typeof document !== 'undefined' ? document : null;
   const el = doc?.documentElement ?? null;
   if (!doc || !el) return;
+  // 同步通知 AI 面板切换 6 套主题（哪怕刚异步挂上也能在下次重绘对齐）
+  (window as unknown as { __daSyncPanelTheme?: (t: ThemeName) => void }).__daSyncPanelTheme?.(theme);
   // 同一个文档、同一个主题就别重复写 style（每次重绘都 setProperty 会触发整页样式重算）；
   // 换文档（测试 / 重新挂载）时必须重设，否则新文档上没有这段内联样式
   if (backdropCache.doc === doc && backdropCache.theme === theme) return;
@@ -2624,7 +2630,10 @@ function renderTopicShell(
   const refreshEntity = (id: string): void => {
     const slot = wrap.querySelector<HTMLElement>(`[data-entity-slot="${id}"]`);
     if (!slot) return;
+    const shouldAnchor = (window.scrollY || 0) > 10;
+    const anchor = shouldAnchor ? captureAnchor() : null;
     slot.innerHTML = entityHtmlOf(id);
+    if (anchor) restoreAnchor(anchor);
   };
 
   const loadEntity = (id: string): void => {
@@ -3687,9 +3696,25 @@ function renderTopicShell(
     return text.length > max ? `${text.slice(0, max)}…` : text;
   };
 
-  const flashComment = (el: HTMLElement): void => {
+  /**
+   * 滚动定位到目标楼层并避让顶部吸顶工具条。
+   *
+   * 之前无脑执行 scrollIntoView({block:'start'}) + scrollBy(0, -88)：
+   * 当目标靠近页面末尾（距底不足一屏）时，scrollIntoView 只能停在 maxScrollY（楼层原本已经在可视区内），
+   * 紧接着的 scrollBy(0, -88) 会反向把页面向上拉 88px，反而把目标楼层往下推出底栏 / 地平线外！
+   * 现在只在「top < pad」（确实会被顶部工具条遮住）时才回调 `top - pad`。
+   */
+  const alignBelowSticky = (el: HTMLElement, fallbackPad = 54): void => {
     scrollToEl(el, { block: 'start' });
-    window.scrollBy(0, -52);
+    const stickyEl = wrap.querySelector<HTMLElement>('.nu-topic-sticky');
+    const stickyBottom = stickyEl ? Math.max(0, stickyEl.getBoundingClientRect().bottom) : 0;
+    const pad = stickyBottom > 0 ? stickyBottom + 6 : fallbackPad;
+    const top = el.getBoundingClientRect().top;
+    if (top < pad) window.scrollBy(0, top - pad);
+  };
+
+  const flashComment = (el: HTMLElement): void => {
+    alignBelowSticky(el, 52);
     el.classList.add('flash');
     window.setTimeout(() => el.classList.remove('flash'), 1500);
   };
@@ -4567,7 +4592,11 @@ function renderTopicShell(
         const had = pages.get(lastStart)?.length ?? 0;
         pages.set(lastStart, fresh);
         syncTopicRead();
-        if (fresh.length !== had) paint();
+        if (fresh.length !== had) {
+          const anchor = captureAnchor();
+          paint();
+          restoreAnchor(anchor);
+        }
       } catch {
         /* 后台补抓失败不影响阅读，用户下拉即可 */
       }
@@ -4684,10 +4713,30 @@ function renderTopicShell(
       return wrap.querySelector<HTMLElement>(`.nu-comment[data-cid="${hit.cid}"]`);
     };
     const reveal = (el: HTMLElement): void => {
-      scrollToEl(el, { block: 'start' });
-      window.scrollBy(0, -88);
+      const targetCid = el.dataset['cid'] ?? '';
+      alignBelowSticky(el, 88);
       el.classList.add('nu-cid-focus');
       window.setTimeout(() => el.classList.remove('nu-cid-focus'), 1800);
+      // 若上方楼层图片异步撑开或刚补抓完导致目标被推离视口顶/底，260ms 后再按最新位置轻校一次（若用户自己已手动触屏则放弃）
+      let userTouched = false;
+      const onTouch = (): void => {
+        userTouched = true;
+      };
+      wrap.addEventListener('touchstart', onTouch, { once: true, passive: true });
+      window.setTimeout(() => {
+        wrap.removeEventListener('touchstart', onTouch);
+        if (userTouched || !wrap.isConnected || wrap.ownerDocument !== document) return;
+        const freshEl = targetCid ? wrap.querySelector<HTMLElement>(`.nu-comment[data-cid="${targetCid}"]`) : el;
+        if (!freshEl) return;
+        const rect = freshEl.getBoundingClientRect();
+        const stickyEl = wrap.querySelector<HTMLElement>('.nu-topic-sticky');
+        const stickyBottom = stickyEl ? Math.max(0, stickyEl.getBoundingClientRect().bottom) : 0;
+        const minTop = stickyBottom > 0 ? stickyBottom + 6 : 88;
+        const viewH = window.innerHeight || 0;
+        if (rect.top < minTop - 12 || (viewH > 0 && rect.top > viewH - 120)) {
+          alignBelowSticky(freshEl, 88);
+        }
+      }, 260);
     };
     const revealIfFound = (): boolean => {
       const el = findEl();
@@ -4736,8 +4785,7 @@ function renderTopicShell(
     const jump = (): boolean => {
       const el = wrap.querySelector<HTMLElement>(`.nu-comment[data-floor="${targetFloor}"]`);
       if (!el) return false;
-      scrollToEl(el, { block: 'start' });
-      window.scrollBy(0, -52);
+      alignBelowSticky(el, 52);
       return true;
     };
     const showResumeBar = (): void => {
@@ -7166,6 +7214,9 @@ export function installNativeViews(): NativeUiController {
   };
   activeController = ctrl;
   (window as unknown as { __daSetNativeUi?: (on: boolean) => void }).__daSetNativeUi = ctrl.setEnabled;
+  (window as unknown as { __daSyncNativeHideAi?: () => void }).__daSyncNativeHideAi = () => {
+    syncNativeHideAi();
+  };
   const prevSetNativeDark = (window as unknown as { __daSetNativeDark?: (d: boolean) => void }).__daSetNativeDark;
   (window as unknown as { __daSetNativeDark?: (d: boolean) => void }).__daSetNativeDark = (dark: boolean) => {
     prevSetNativeDark?.(dark);

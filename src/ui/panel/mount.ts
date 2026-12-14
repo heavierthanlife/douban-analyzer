@@ -102,6 +102,10 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   let currentTopicPostDate = opts.mode === 'topic' ? normalizePostDate(opts.postDate) || extractTopicPostDate() : '';
   root.innerHTML = renderShell({ title: opts.title, postDate: currentTopicPostDate, mode: opts.mode });
   shadow.appendChild(root);
+  // 若准原生壳已经挂载（App 里为防空白 2s，面板延后到 native-views 之后才加载），立刻隐藏右下角浮动按钮
+  if (document.getElementById('da-native-root') || document.getElementById('da-native-hide-orig')) {
+    host.classList.add('da-hide-trigger');
+  }
   document.body.appendChild(host);
 
   const panel = root.querySelector<HTMLElement>('.da-panel');
@@ -653,14 +657,47 @@ export function mountPanel(opts: MountOptions): PanelHandle {
     setFollowupBusy(false);
   }
 
-  // 主题：默认亮色，只有用户主动点过 🌙/☀️ 才按存下来的选择走。
-  // 不读系统偏好——CSS 里也早就没有 prefers-color-scheme 了，
-  // 两套逻辑打架就是之前「点明暗都是暗」的根因。
-  void chrome.storage.local.get(['darkMode']).then((r) => {
+  // 主题：优先对齐爬楼的六套主题（da_theme_v1），兼容扩展自己的 darkMode 开关。
+  // 不读系统偏好——CSS 里也早就没有 prefers-color-scheme 了。
+  const applyPanelThemeName = (theme: string): void => {
+    const valid = theme === 'light' || theme === 'dark' || theme === 'mint' || theme === 'sepia' || theme === 'ocean' || theme === 'night';
+    if (!valid) return;
+    root.dataset['theme'] = theme;
+    root.classList.toggle('dark', theme === 'dark' || theme === 'night');
+    syncDarkIcon();
+  };
+
+  // 先尝试同步读本地存储，首帧即用对主题
+  try {
+    const localTheme = window.localStorage?.getItem('da_theme_v1');
+    if (localTheme) applyPanelThemeName(localTheme);
+  } catch {
+    /* ignore */
+  }
+
+  void chrome.storage.local.get(['da_theme_v1', 'darkMode']).then((r) => {
+    const sharedTheme = typeof r['da_theme_v1'] === 'string' ? r['da_theme_v1'] : '';
+    if (sharedTheme === 'light' || sharedTheme === 'dark' || sharedTheme === 'mint' || sharedTheme === 'sepia' || sharedTheme === 'ocean' || sharedTheme === 'night') {
+      applyPanelThemeName(sharedTheme);
+      return;
+    }
     const dark = r['darkMode'] === true;
     root.classList.toggle('dark', dark);
     syncDarkIcon();
     (window as unknown as { __daSetNativeDark?: (d: boolean) => void }).__daSetNativeDark?.(dark);
+  });
+
+  chrome.storage.onChanged?.addListener((changes, area) => {
+    if (area !== 'local') return;
+    const nextTheme = changes['da_theme_v1']?.newValue;
+    if (typeof nextTheme === 'string') {
+      applyPanelThemeName(nextTheme);
+      return;
+    }
+    if ('darkMode' in changes && !root.dataset['theme']) {
+      root.classList.toggle('dark', changes['darkMode']?.newValue === true);
+      syncDarkIcon();
+    }
   });
 
   // v2 面板上的「🧠 思考/简单」即时切换，这里换成三档思考预算
@@ -716,6 +753,10 @@ export function mountPanel(opts: MountOptions): PanelHandle {
     root.classList.toggle('dark', dark);
     syncDarkIcon();
     void chrome.storage.local.set({ darkMode: dark });
+  };
+
+  (window as unknown as { __daSyncPanelTheme?: (t: string) => void }).__daSyncPanelTheme = (theme: string) => {
+    applyPanelThemeName(theme);
   };
 
   function open(): void {

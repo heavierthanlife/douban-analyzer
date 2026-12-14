@@ -50,9 +50,14 @@ async function bootClient(): Promise<void> {
   // 准原生视图关掉时（原网页模式）也要能「页首继续上滑进上一页」
   installOriginalPullPager();
 
-  void import('../content.js').catch(() => {
-    /* 面板加载失败不影响准原生界面 */
-  });
+  void import('../content.js')
+    .then(() => {
+      // 面板异步加载完后，再把准原生页面的「隐藏右下角浮动 AI 按钮」与主题对齐一次
+      (window as unknown as { __daSyncNativeHideAi?: () => void }).__daSyncNativeHideAi?.();
+    })
+    .catch(() => {
+      /* 面板加载失败不影响准原生界面 */
+    });
 }
 
 void bootClient();
