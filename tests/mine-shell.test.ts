@@ -197,11 +197,47 @@ describe('「我的」页：三段 + 列表 + 跳转', () => {
     expect(url.searchParams.get('_spm_id')).toBeNull();
   });
 
-  it('回复段：作者与摘要都显示', () => {
-    const { shadow } = boot();
-    shadow.querySelector<HTMLElement>('[data-mine="tab"][data-tab="replies"]')!.click();
-    expect(shadow.textContent).toContain('回复了我');
-    expect(shadow.textContent).toContain('邻居小王');
+  it('回复段：作者与摘要都显示，带双问号的 start=1000 链接能正确保留页码', () => {
+    const { dom, opened } = boot(false);
+    // 模拟旧版误把「评论有了1条新的回应」存进 likes 缓存，且 URL 带双问号 ?_spm_id=xxx?start=1000#cid
+    dom.window.localStorage.setItem(
+      MINE_KEYS.likes,
+      JSON.stringify({
+        v: 1,
+        updatedAt: 1000,
+        items: [
+          {
+            id: '15803677008',
+            kind: 'like',
+            actorName: '',
+            actionText: '赞了你的回应',
+            excerpt: '小组讨论 我离不开音综闲聊楼 的评论有了1条新的回应',
+            topicId: '508297693',
+            topicTitle: '我离不开音综闲聊楼',
+            cid: '6875990360',
+            at: 0,
+            discoveredAt: 2000,
+            url: 'https://www.douban.com/group/topic/508297693/?_spm_id=MTg5NzQzNjMz?start=1000#6875990360',
+          },
+        ],
+      }),
+    );
+    dom.window.document.getElementById('da-native-root')!.remove();
+    installNativeViews();
+    const again = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
+
+    // 误存进 likes 的新回应自动迁回 replies
+    expect(chips(again)).toContain('获赞 0');
+    expect(chips(again)).toContain('我被回复 1');
+
+    again.querySelector<HTMLElement>('[data-mine="tab"][data-tab="replies"]')!.click();
+    expect(again.textContent).toContain('的评论有了1条新的回应');
+    again.querySelector<HTMLElement>('[data-mine="open-notice"][data-i="0"]')!.click();
+    expect(opened).toHaveLength(1);
+    const url = new URL(opened[0]!);
+    expect(url.searchParams.get('start')).toBe('1000');
+    expect(url.searchParams.get('da_cid')).toBe('6875990360');
+    expect(url.searchParams.get('_spm_id')).toBeNull();
   });
 });
 

@@ -101,7 +101,14 @@ describe('从通知点进来：定位到那条回复，但不记进度', () => {
     expect(readCachedTopic('901')?.readFloor ?? 0).toBe(0);
     // 有明确提示（顶部提示条 + toast），用户知道这次不记
     expect(shadow.textContent).toContain('不记阅读进度');
-    expect(shadow.querySelector('.nu-jump-hint')?.textContent).toContain('定位查看中');
+    const hint = shadow.querySelector<HTMLElement>('.nu-jump-hint')!;
+    const stickyWrap = shadow.querySelector<HTMLElement>('.nu-topic-sticky')!;
+    const bar = shadow.querySelector<HTMLElement>('.nu-topic-bar')!;
+    expect(hint.textContent).toContain('定位查看中');
+    // 提示条与工具条收在同一个 sticky 容器里上下堆叠，不再各占 top:0 互相重合
+    expect(stickyWrap.contains(hint)).toBe(true);
+    expect(stickyWrap.contains(bar)).toBe(true);
+    expect(hint.nextElementSibling).toBe(bar);
   });
 
   it('目标在后面的页时先翻页再定位，翻页同样不记进度', async () => {

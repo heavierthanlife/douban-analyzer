@@ -70,12 +70,29 @@ describe('帖子链接拆解（跳楼要用）', () => {
 });
 
 describe('通知类型判别', () => {
-  it('「有 N 次赞」算获赞，「回复了」算回复', () => {
+  it('「有 N 次赞」算获赞，「回复了 / 有了 N 条新的回应」算回复', () => {
     expect(classifyNoticeKind('你在小组讨论 闲聊楼 的回应有1次赞')).toBe('like');
+    expect(classifyNoticeKind('小组讨论 我离不开音综闲聊楼 的评论有了1条新的回应')).toBe('reply');
     expect(classifyNoticeKind('邻居小王 回复了你：好贴')).toBe('reply');
     // 同时出现时按回复算
     expect(classifyNoticeKind('小王 回复了你，还赞了你的回应')).toBe('reply');
     expect(classifyNoticeKind('有人喜欢了你的回应')).toBe('like');
+  });
+
+  it('实测 /notification/ 里的新回应 DOM（无 .ops、URL 带双问号）也能归入回复并拆出 start', () => {
+    const liveHtml = `<!doctype html><html><body><div class="notification-list">
+      <div id="reply_notify_15803677008" class="item-req ">
+        <div class="content">
+          小组讨论 <a href="https://www.douban.com/group/topic/508297693/?_spm_id=MTg5NzQzNjMz?start=1000#6875990360" target="_blank">我离不开音综闲聊楼</a> 的评论有了1条新的回应
+        </div>
+      </div>
+    </div></body></html>`;
+    const list = parseNotificationsFromDoc(docOf(liveHtml), 'https://www.douban.com/notification/', { now: 1000 });
+    expect(list).toHaveLength(1);
+    expect(list[0]?.kind).toBe('reply');
+    expect(list[0]?.topicId).toBe('508297693');
+    expect(list[0]?.cid).toBe('6875990360');
+    expect(list[0]?.floor).toBe(1000);
   });
 });
 

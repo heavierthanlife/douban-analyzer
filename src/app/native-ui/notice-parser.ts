@@ -47,11 +47,17 @@ export function parseTopicLink(href: string): { topicId?: string; cid?: string; 
   return out;
 }
 
-/** 通知条目的类型：含「赞」且不是「回复」→ 获赞，其余算回复 */
+/**
+ * 通知条目的类型：
+ *  - 回复：含「回复 / 新的回应 / 条回应 / 回应了 / 回应你」
+ *    （注意豆瓣实测文案：「小组讨论 xxx 的评论有了1条新的回应」，里面不含「回复」二字；
+ *     而获赞文案是「你在小组讨论 xxx 的回应有1次赞」，也带「回应」，所以不能裸匹配 /回应/）
+ *  - 获赞：含「次赞 / 赞了 / 喜欢了 / 个赞」且不是回复
+ */
 export function classifyNoticeKind(contentText: string): 'like' | 'reply' {
   const t = contentText.replace(/\s+/g, '');
-  const hasReply = /回复|回应了|回应你/.test(t);
-  const hasLike = /赞|喜欢了/.test(t);
+  const hasReply = /回复|新的?回应|条回应|回应了|回应你/.test(t);
+  const hasLike = /次赞|赞了|喜欢了|个赞/.test(t);
   if (hasLike && !hasReply) return 'like';
   if (hasReply && !hasLike) return 'reply';
   // 同时出现时以「回复」优先（「回复了你，还赞了」这种也算回复）

@@ -68,11 +68,13 @@ import {
 } from './mine-data.js';
 import { isMyTopicsUrl, myTopicsKindOf, parseMyTopicsFromDoc } from './my-topics-parser.js';
 import {
+  classifyNoticeKind,
   countNoticeNodes,
   parseDoumailFromDoc,
   parseDoumailUnread,
   parseMyDoulistsFromDoc,
   parseNotificationsFromDoc,
+  parseTopicLink,
 } from './notice-parser.js';
 import {
   COLLAPSE_CHARS,
@@ -409,10 +411,17 @@ const NATIVE_UI_CSS = `
   gap: 6px;
   overflow: hidden;
 }
-.nu-jump-hint {
+.nu-topic-sticky {
   position: sticky;
   top: 0;
-  z-index: 21;
+  z-index: 20;
+  will-change: transform;
+  background: var(--nu-card);
+}
+.nu-topic-sticky .nu-sticky {
+  position: static;
+}
+.nu-jump-hint {
   padding: 5px 12px;
   background: var(--nu-accent-soft);
   color: var(--nu-accent-fg);
@@ -2978,20 +2987,20 @@ function renderTopicShell(
           </div>`;
 
     wrap.innerHTML = `
-      ${
-        jumpMode ? '<div class="nu-jump-hint">定位查看中 · 这次进楼不记阅读进度</div>' : ''
-      }
-      <div class="nu-sticky nu-topic-bar">
-        <button class="nu-chip ai" data-act="ai">AI 总结</button>
-        ${
-          totalPages > 1
-            ? `<button class="nu-chip nu-page-chip" data-act="page-pick">第 ${visiblePageNo()}/${totalPages} 页</button>`
-            : ''
-        }
-        <button class="nu-chip" data-act="share" title="分享这一楼">↗ 分享</button>
-        <button class="nu-chip" data-act="font-size" title="正文字号：点开选小 / 中 / 大">Aa ${FONT_LABELS[fontScale]}</button>
-        <button class="nu-chip" data-act="theme" title="主题：明暗与多种配色">🎨</button>
-        <button class="nu-chip" data-act="more" title="更多：高赞 / 全楼·楼主">⋯</button>
+      <div class="nu-topic-sticky">
+        ${jumpMode ? '<div class="nu-jump-hint">定位查看中 · 这次进楼不记阅读进度</div>' : ''}
+        <div class="nu-sticky nu-topic-bar">
+          <button class="nu-chip ai" data-act="ai">AI 总结</button>
+          ${
+            totalPages > 1
+              ? `<button class="nu-chip nu-page-chip" data-act="page-pick">第 ${visiblePageNo()}/${totalPages} 页</button>`
+              : ''
+          }
+          <button class="nu-chip" data-act="share" title="分享这一楼">↗ 分享</button>
+          <button class="nu-chip" data-act="font-size" title="正文字号：点开选小 / 中 / 大">Aa ${FONT_LABELS[fontScale]}</button>
+          <button class="nu-chip" data-act="theme" title="主题：明暗与多种配色">🎨</button>
+          <button class="nu-chip" data-act="more" title="更多：高赞 / 全楼·楼主">⋯</button>
+        </div>
       </div>
 
       <div class="nu-search-inline">
@@ -4676,7 +4685,7 @@ function renderTopicShell(
     };
     const reveal = (el: HTMLElement): void => {
       scrollToEl(el, { block: 'start' });
-      window.scrollBy(0, -52);
+      window.scrollBy(0, -88);
       el.classList.add('nu-cid-focus');
       window.setTimeout(() => el.classList.remove('nu-cid-focus'), 1800);
     };
@@ -5943,6 +5952,24 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
   let doulists: MyDoulist[] = readMineCache<MyDoulist>(MINE_KEYS.doulists)?.items ?? [];
   let likes: NoticeEntry[] = readMineCache<NoticeEntry>(MINE_KEYS.likes)?.items ?? [];
   let replies: NoticeEntry[] = readMineCache<NoticeEntry>(MINE_KEYS.replies)?.items ?? [];
+  // 迁移历史误分类：旧版把「评论有了1条新的回应」归进 likes，这里按当前规则自动挪回 replies
+  {
+    const fixedLikes: NoticeEntry[] = [];
+    const migratedReplies: NoticeEntry[] = [];
+    for (const item of likes) {
+      if (classifyNoticeKind(item.excerpt || item.actionText) === 'reply') {
+        migratedReplies.push({ ...item, kind: 'reply', actionText: '回复了你' });
+      } else {
+        fixedLikes.push(item);
+      }
+    }
+    if (migratedReplies.length > 0) {
+      likes = fixedLikes;
+      replies = mergeMineItems(replies, migratedReplies, (n) => n.discoveredAt || n.at || 0);
+      writeMineCache(MINE_KEYS.likes, likes);
+      writeMineCache(MINE_KEYS.replies, replies);
+    }
+  }
   let dms: DoumailEntry[] = readMineCache<DoumailEntry>(MINE_KEYS.dm)?.items ?? [];
   let dmUnread = 0;
   let dmLoaded = dms.length > 0;
@@ -6225,11 +6252,24 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
       return;
     }
     try {
-      const u = new URL(n.url ?? `https://www.douban.com/group/topic/${n.topicId}/`);
+      // 豆瓣通知链接经常出现两个问号（?_spm_id=xxx?start=1000#6875990360），
+      // 用 URL.searchParams.delete('_spm_id') 会把后面的 start=1000 一并删掉！
+      // 这里改用 parseTopicLink 拆出 topicId / cid / start，再拼回干净 URL。
+      const parsed = n.url ? parseTopicLink(n.url) : {};
+      const tid = n.topicId || parsed.topicId || '';
+      const cid = n.cid || parsed.cid || '';
+      const start = parsed.start;
+      if (tid) {
+        const u = new URL(`https://www.douban.com/group/topic/${tid}/`);
+        if (typeof start === 'number' && start > 0) u.searchParams.set('start', String(start));
+        if (cid) u.searchParams.set('da_cid', cid);
+        openInApp(u.toString());
+        return;
+      }
+      const u = new URL(n.url ?? '');
       u.hash = '';
       u.searchParams.delete('_spm_id');
-      // 用 da_cid 让楼内视图按回复 id 精确定位（比豆瓣的 #cid 更可靠）
-      if (n.cid) u.searchParams.set('da_cid', n.cid);
+      if (cid) u.searchParams.set('da_cid', cid);
       openInApp(u.toString());
     } catch {
       openInApp(n.url ?? '');
