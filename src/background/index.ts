@@ -84,7 +84,64 @@ import { FREE_PRESET, buildFreePresetPatch } from '../providers/free-preset.js';
 import { DoubanClient } from '../data/douban-client.js';
 import { DoubanError, type GroupTopicRow } from '../data/douban-client.js';
 
-const history = new IdbHistoryStore();
+interface HistorySummaryRow {
+  topicId: string;
+  title: string;
+  url: string;
+  groupId: string;
+  groupName: string;
+  analyzedAt: number;
+  total: number;
+  headline: string;
+  mode: HistoryEntry['result']['mode'];
+  topicCount: number;
+  topEntities: string[];
+  hotComments: string[];
+  highlights: string[];
+  postDate?: string;
+}
+
+function toHistorySummaryRow(e: HistoryEntry): HistorySummaryRow {
+  return {
+    topicId: e.topicId,
+    title: e.title,
+    url: e.url,
+    groupId: e.groupId,
+    groupName: e.groupName,
+    analyzedAt: e.analyzedAt,
+    total: e.total,
+    headline: e.result.headline,
+    mode: e.result.mode,
+    topicCount: e.result.topics.length,
+    topEntities: e.result.topics.slice(0, 5).map((t) => t.entity),
+    hotComments: e.result.hotComments.slice(0, 3).map((h) => h.why),
+    highlights: e.result.highlights.slice(0, 5).map((h) => h.quote),
+    postDate: e.postDate,
+  };
+}
+
+const rawHistory = new IdbHistoryStore();
+/** 历史列表轻量摘要缓存（几十 KB），写删自动失效，避免每次打开历史都全库扫 IndexedDB */
+let cachedHistoryRows: HistorySummaryRow[] | null = null;
+const history = {
+  get: (topicId: string) => rawHistory.get(topicId),
+  list: (limit?: number) => rawHistory.list(limit),
+  count: () => rawHistory.count(),
+  async put(entry: HistoryEntry): Promise<void> {
+    cachedHistoryRows = null;
+    await rawHistory.put(entry);
+  },
+  async remove(topicId: string): Promise<void> {
+    if (cachedHistoryRows) {
+      cachedHistoryRows = cachedHistoryRows.filter((r) => r.topicId !== topicId);
+    }
+    await rawHistory.remove(topicId);
+  },
+  async clear(): Promise<void> {
+    cachedHistoryRows = [];
+    await rawHistory.clear();
+  },
+};
 /** 最近一次编辑的撤销快照（只保留最近一次，120 秒内可撤） */
 const editUndo = new Map<string, { entry: HistoryEntry; at: number }>();
 const storage: StorageLike = chromeStorage();
@@ -1313,30 +1370,16 @@ async function handleMessage(msg: Message): Promise<unknown> {
       return importEntries(msg.entries ?? []);
     }
     case 'history:list': {
-      const list = await history.list(200);
-      return {
-        ok: true,
-        entries: list.map((e) => ({
-          topicId: e.topicId,
-          title: e.title,
-          url: e.url,
-          groupId: e.groupId,
-          groupName: e.groupName,
-          analyzedAt: e.analyzedAt,
-          total: e.total,
-          headline: e.result.headline,
-          mode: e.result.mode,
-          topicCount: e.result.topics.length,
-          topEntities: e.result.topics.slice(0, 5).map((t) => t.entity),
-          hotComments: e.result.hotComments.slice(0, 3).map((h) => h.why),
-          highlights: e.result.highlights.slice(0, 5).map((h) => h.quote),
-          postDate: e.postDate,
-        })),
-      };
+      if (cachedHistoryRows === null) {
+        const list = await history.list(200);
+        cachedHistoryRows = list.map(toHistorySummaryRow);
+      }
+      return { ok: true, entries: cachedHistoryRows };
     }
     case 'history:remove': {
+      const entry = await history.get(msg.topicId);
       await history.remove(msg.topicId);
-      return { ok: true };
+      return { ok: true, entry };
     }
     case 'history:clear': {
       await history.clear();
@@ -1361,6 +1404,9 @@ async function handleMessage(msg: Message): Promise<unknown> {
       return { ok: true, entries };
     }
     case 'history:count': {
+      if (cachedHistoryRows !== null && cachedHistoryRows.length < 200) {
+        return { ok: true, count: cachedHistoryRows.length };
+      }
       return { ok: true, count: await history.count() };
     }
     case 'history:stats': {

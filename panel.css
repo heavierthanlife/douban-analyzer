@@ -1229,7 +1229,6 @@
   margin: 14px -14px 0;
   padding: 8px 14px 10px;
   background: linear-gradient(to bottom, transparent, var(--da-bg) 18%);
-  backdrop-filter: blur(6px);
   border-top: 1px solid var(--da-border);
   pointer-events: auto;
 }

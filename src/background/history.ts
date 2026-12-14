@@ -66,8 +66,32 @@ export class IdbHistoryStore implements HistoryStore {
 
   async list(limit = 50): Promise<HistoryEntry[]> {
     const db = await this.db();
-    const all = await tx<HistoryEntry[]>(db, 'readonly', (store) => store.getAll());
-    return all.sort((a, b) => b.analyzedAt - a.analyzedAt).slice(0, limit);
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(STORE, 'readonly');
+      const store = transaction.objectStore(STORE);
+      if (store.indexNames.contains('analyzedAt')) {
+        // 走 analyzedAt 倒序游标：只反序列化前 limit 条，不再全库 getAll()
+        const out: HistoryEntry[] = [];
+        const req = store.index('analyzedAt').openCursor(null, 'prev');
+        req.onsuccess = () => {
+          const cursor = req.result;
+          if (!cursor || out.length >= limit) {
+            resolve(out);
+            return;
+          }
+          out.push(cursor.value as HistoryEntry);
+          cursor.continue();
+        };
+        req.onerror = () => reject(req.error ?? new Error('读取 IndexedDB 游标失败'));
+        return;
+      }
+      const req = store.getAll();
+      req.onsuccess = () => {
+        const all = (req.result as HistoryEntry[]) ?? [];
+        resolve(all.sort((a, b) => b.analyzedAt - a.analyzedAt).slice(0, limit));
+      };
+      req.onerror = () => reject(req.error ?? new Error('读取 IndexedDB 失败'));
+    });
   }
 
   async remove(topicId: string): Promise<void> {

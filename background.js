@@ -1446,8 +1446,31 @@ var IdbHistoryStore = class {
   }
   async list(limit = 50) {
     const db = await this.db();
-    const all = await tx(db, "readonly", (store) => store.getAll());
-    return all.sort((a, b) => b.analyzedAt - a.analyzedAt).slice(0, limit);
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(STORE, "readonly");
+      const store = transaction.objectStore(STORE);
+      if (store.indexNames.contains("analyzedAt")) {
+        const out = [];
+        const req2 = store.index("analyzedAt").openCursor(null, "prev");
+        req2.onsuccess = () => {
+          const cursor = req2.result;
+          if (!cursor || out.length >= limit) {
+            resolve(out);
+            return;
+          }
+          out.push(cursor.value);
+          cursor.continue();
+        };
+        req2.onerror = () => reject(req2.error ?? new Error("\u8BFB\u53D6 IndexedDB \u6E38\u6807\u5931\u8D25"));
+        return;
+      }
+      const req = store.getAll();
+      req.onsuccess = () => {
+        const all = req.result ?? [];
+        resolve(all.sort((a, b) => b.analyzedAt - a.analyzedAt).slice(0, limit));
+      };
+      req.onerror = () => reject(req.error ?? new Error("\u8BFB\u53D6 IndexedDB \u5931\u8D25"));
+    });
   }
   async remove(topicId) {
     const db = await this.db();
@@ -6954,7 +6977,45 @@ function buildFreePresetPatch(config, activate) {
 }
 
 // src/background/index.ts
-var history = new IdbHistoryStore();
+function toHistorySummaryRow(e) {
+  return {
+    topicId: e.topicId,
+    title: e.title,
+    url: e.url,
+    groupId: e.groupId,
+    groupName: e.groupName,
+    analyzedAt: e.analyzedAt,
+    total: e.total,
+    headline: e.result.headline,
+    mode: e.result.mode,
+    topicCount: e.result.topics.length,
+    topEntities: e.result.topics.slice(0, 5).map((t) => t.entity),
+    hotComments: e.result.hotComments.slice(0, 3).map((h) => h.why),
+    highlights: e.result.highlights.slice(0, 5).map((h) => h.quote),
+    postDate: e.postDate
+  };
+}
+var rawHistory = new IdbHistoryStore();
+var cachedHistoryRows = null;
+var history = {
+  get: (topicId) => rawHistory.get(topicId),
+  list: (limit) => rawHistory.list(limit),
+  count: () => rawHistory.count(),
+  async put(entry) {
+    cachedHistoryRows = null;
+    await rawHistory.put(entry);
+  },
+  async remove(topicId) {
+    if (cachedHistoryRows) {
+      cachedHistoryRows = cachedHistoryRows.filter((r) => r.topicId !== topicId);
+    }
+    await rawHistory.remove(topicId);
+  },
+  async clear() {
+    cachedHistoryRows = [];
+    await rawHistory.clear();
+  }
+};
 var editUndo = /* @__PURE__ */ new Map();
 var storage = chromeStorage();
 var lexiconStore = chromeLexiconStore(storage);
@@ -7873,30 +7934,16 @@ async function handleMessage(msg) {
       return importEntries(msg.entries ?? []);
     }
     case "history:list": {
-      const list = await history.list(200);
-      return {
-        ok: true,
-        entries: list.map((e) => ({
-          topicId: e.topicId,
-          title: e.title,
-          url: e.url,
-          groupId: e.groupId,
-          groupName: e.groupName,
-          analyzedAt: e.analyzedAt,
-          total: e.total,
-          headline: e.result.headline,
-          mode: e.result.mode,
-          topicCount: e.result.topics.length,
-          topEntities: e.result.topics.slice(0, 5).map((t) => t.entity),
-          hotComments: e.result.hotComments.slice(0, 3).map((h) => h.why),
-          highlights: e.result.highlights.slice(0, 5).map((h) => h.quote),
-          postDate: e.postDate
-        }))
-      };
+      if (cachedHistoryRows === null) {
+        const list = await history.list(200);
+        cachedHistoryRows = list.map(toHistorySummaryRow);
+      }
+      return { ok: true, entries: cachedHistoryRows };
     }
     case "history:remove": {
+      const entry = await history.get(msg.topicId);
       await history.remove(msg.topicId);
-      return { ok: true };
+      return { ok: true, entry };
     }
     case "history:clear": {
       await history.clear();
@@ -7917,6 +7964,9 @@ async function handleMessage(msg) {
       return { ok: true, entries };
     }
     case "history:count": {
+      if (cachedHistoryRows !== null && cachedHistoryRows.length < 200) {
+        return { ok: true, count: cachedHistoryRows.length };
+      }
       return { ok: true, count: await history.count() };
     }
     case "history:stats": {

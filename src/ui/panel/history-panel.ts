@@ -195,7 +195,9 @@ export function openHistoryPanel(deps: HistoryPanelDeps): { close: () => void } 
   let rows: HistoryRow[] = [];
   let logs: LogRow[] = [];
   let query = '';
+  let showLimit = 50;
   const picked = new Set<string>();
+  const searchCache = new WeakMap<HistoryRow, string>();
   let pendingDelete = '';
   let pendingTimer: number | null = null;
 
@@ -215,7 +217,9 @@ export function openHistoryPanel(deps: HistoryPanelDeps): { close: () => void } 
   // ───────────────────────── 历史 ─────────────────────────
 
   function searchText(row: HistoryRow): string {
-    return [
+    const cached = searchCache.get(row);
+    if (cached !== undefined) return cached;
+    const built = [
       row.title,
       row.headline,
       row.groupName,
@@ -224,6 +228,40 @@ export function openHistoryPanel(deps: HistoryPanelDeps): { close: () => void } 
       ...row.highlights,
       initialsOf(row.title),
     ].join(' ');
+    searchCache.set(row, built);
+    return built;
+  }
+
+  function rowActionsHtml(id: string): string {
+    return `<button class="da-mini primary" data-act="open" data-id="${escapeHtml(id)}">查看</button>
+        ${
+          pendingDelete === id
+            ? `<button class="da-mini soft-warn" data-act="delete-confirm" data-id="${escapeHtml(id)}">确认删除</button>
+               <button class="da-mini" data-act="delete-cancel" data-id="${escapeHtml(id)}">取消</button>`
+            : `<button class="da-mini" data-act="delete" data-id="${escapeHtml(id)}">删除</button>`
+        }`;
+  }
+
+  function findRowEl(id: string): HTMLElement | null {
+    if (!body || !id) return null;
+    for (const el of Array.from(body.querySelectorAll<HTMLElement>('.da-history-row[data-row-id]'))) {
+      if (el.dataset['rowId'] === id) return el;
+    }
+    return null;
+  }
+
+  /** 只更新单行的操作按钮，不再为了切换一个「确认删除」而重建 200 行 DOM */
+  function syncRowActions(id: string): void {
+    const rowEl = findRowEl(id);
+    const box = rowEl?.querySelector<HTMLElement>('.da-lex-actions');
+    if (box) box.innerHTML = rowActionsHtml(id);
+  }
+
+  function syncHistorySubtitle(shownCount: number): void {
+    if (!sub) return;
+    sub.textContent = query
+      ? `匹配 ${shownCount} / ${rows.length} 条 · 支持拼音缩写`
+      : `共 ${rows.length} 条 · 勾选后可批量导出`;
   }
 
   function historyRowHtml(row: HistoryRow): string {
@@ -236,7 +274,7 @@ export function openHistoryPanel(deps: HistoryPanelDeps): { close: () => void } 
     const here = row.topicId === deps.currentTopicId;
     const isNew = Date.now() - row.analyzedAt < 3_600_000;
     const checked = picked.has(row.topicId) ? 'checked' : '';
-    return `<div class="da-history-row" data-search="${escapeHtml(searchText(row))}">
+    return `<div class="da-history-row" data-row-id="${escapeHtml(row.topicId)}" data-search="${escapeHtml(searchText(row))}">
       <input type="checkbox" class="da-check" data-act="pick" data-id="${escapeHtml(row.topicId)}" ${checked} />
       <div class="da-lex-main">
         <div class="da-lex-name">${escapeHtml(row.title || row.topicId)}
@@ -250,35 +288,29 @@ export function openHistoryPanel(deps: HistoryPanelDeps): { close: () => void } 
         <div class="da-topic-desc" style="font-size:12px">${escapeHtml(row.headline || '')}</div>
         ${entities ? `<div style="margin-top:4px">${entities}</div>` : ''}
       </div>
-      <div class="da-lex-actions">
-        <button class="da-mini primary" data-act="open" data-id="${escapeHtml(row.topicId)}">查看</button>
-        ${
-          pendingDelete === row.topicId
-            ? `<button class="da-mini soft-warn" data-act="delete-confirm" data-id="${escapeHtml(row.topicId)}">确认删除</button>
-               <button class="da-mini" data-act="delete-cancel">取消</button>`
-            : `<button class="da-mini" data-act="delete" data-id="${escapeHtml(row.topicId)}">删除</button>`
-        }
-      </div>
+      <div class="da-lex-actions">${rowActionsHtml(row.topicId)}</div>
     </div>`;
   }
 
   function clearPendingDelete(): void {
+    const prev = pendingDelete;
     pendingDelete = '';
     if (pendingTimer !== null) {
       window.clearTimeout(pendingTimer);
       pendingTimer = null;
     }
+    if (prev) syncRowActions(prev);
   }
 
   function askDelete(id: string): void {
     clearPendingDelete();
     pendingDelete = id;
-    renderHistory();
+    syncRowActions(id);
     // 3 秒不确认就自动收回，避免一直挂着"确认删除"
     pendingTimer = window.setTimeout(() => {
       pendingDelete = '';
       pendingTimer = null;
-      renderHistory();
+      syncRowActions(id);
     }, 3000);
   }
 
@@ -299,16 +331,18 @@ export function openHistoryPanel(deps: HistoryPanelDeps): { close: () => void } 
   function renderHistory(): void {
     if (!body) return;
     const shown = rows.filter((row) => (query ? matchesSearch(searchText(row), query, ABBR) : true));
+    const visible = query ? shown : shown.slice(0, showLimit);
+    const hasMore = !query && shown.length > visible.length;
     body.innerHTML = rows.length === 0
       ? '<div class="da-muted">还没有历史记录。分析过的帖子会自动存在这里。</div>'
       : shown.length === 0
         ? `<div class="da-muted">未找到匹配记录${query ? `：「${escapeHtml(query)}」` : ''}</div>`
-        : shown.map(historyRowHtml).join('');
-    if (sub) {
-      sub.textContent = query
-        ? `匹配 ${shown.length} / ${rows.length} 条 · 支持拼音缩写`
-        : `共 ${rows.length} 条 · 勾选后可批量导出`;
-    }
+        : `${visible.map(historyRowHtml).join('')}${
+            hasMore
+              ? `<div style="text-align:center;padding:8px 0"><button class="da-mini" data-act="show-all">显示全部 ${shown.length} 条（当前 ${visible.length} 条）</button></div>`
+              : ''
+          }`;
+    syncHistorySubtitle(shown.length);
   }
 
   async function loadHistory(): Promise<void> {
@@ -317,6 +351,7 @@ export function openHistoryPanel(deps: HistoryPanelDeps): { close: () => void } 
     try {
       const res = await sendMsg<{ entries: HistoryRow[] }>({ type: 'history:list' });
       rows = res.entries ?? [];
+      showLimit = 50;
       picked.clear();
       renderHistory();
     } catch (err) {
@@ -326,7 +361,12 @@ export function openHistoryPanel(deps: HistoryPanelDeps): { close: () => void } 
     }
   }
 
-  async function openEntry(topicId: string): Promise<void> {
+  async function openEntry(topicId: string, btn?: HTMLElement | null): Promise<void> {
+    const origText = btn?.textContent ?? '';
+    if (btn) {
+      btn.textContent = '载入中…';
+      (btn as HTMLButtonElement).disabled = true;
+    }
     try {
       const res = await sendMsg<{ entry: HistoryEntryLite | null }>({
         type: 'history:get',
@@ -360,6 +400,11 @@ export function openHistoryPanel(deps: HistoryPanelDeps): { close: () => void } 
       close();
     } catch (err) {
       deps.toast(`载入失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      if (btn && btn.isConnected) {
+        btn.textContent = origText || '查看';
+        (btn as HTMLButtonElement).disabled = false;
+      }
     }
   }
 
@@ -521,30 +566,39 @@ export function openHistoryPanel(deps: HistoryPanelDeps): { close: () => void } 
         setMode('logs');
         break;
       case 'open':
-        void openEntry(id);
+        void openEntry(id, target);
+        break;
+      case 'show-all':
+        showLimit = rows.length;
+        renderHistory();
         break;
       case 'delete':
         askDelete(id);
         break;
       case 'delete-cancel':
         clearPendingDelete();
-        renderHistory();
         break;
       case 'delete-confirm':
         void (async () => {
           clearPendingDelete();
           try {
-            const saved = await sendMsg<{ entry: HistoryEntryLite | null }>({
-              type: 'history:get',
+            const removed = await sendMsg<{ ok?: boolean; entry?: HistoryEntryLite | null }>({
+              type: 'history:remove',
               topicId: id,
             });
-            await sendMsg({ type: 'history:remove', topicId: id });
+            rows = rows.filter((r) => r.topicId !== id);
             picked.delete(id);
             deps.toast('已删除');
             deps.onEntryDeleted?.(id);
-            await loadHistory();
+            const rowEl = findRowEl(id);
+            if (rowEl && rows.length > 0) {
+              rowEl.remove();
+              syncHistorySubtitle(rows.length);
+            } else {
+              renderHistory();
+            }
             deps.onDataChanged?.();
-            const entry = saved?.entry;
+            const entry = removed?.entry;
             showUndoToast('已删除 1 条历史', () => {
               void (async () => {
                 try {

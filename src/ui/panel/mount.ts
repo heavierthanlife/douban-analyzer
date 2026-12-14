@@ -661,7 +661,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   // 不读系统偏好——CSS 里也早就没有 prefers-color-scheme 了。
   const applyPanelThemeName = (theme: string): void => {
     const valid = theme === 'light' || theme === 'dark' || theme === 'mint' || theme === 'sepia' || theme === 'ocean' || theme === 'night';
-    if (!valid) return;
+    if (!valid || root.dataset['theme'] === theme) return;
     root.dataset['theme'] = theme;
     root.classList.toggle('dark', theme === 'dark' || theme === 'night');
     syncDarkIcon();

@@ -330,9 +330,9 @@ export function installAppShim(role: ShimRole, bridgeInput?: AndroidBridgeApi): 
     },
   };
 
-  const clientRole = (): 'main' | 'detail' | 'options' => {
+  const clientRole = (): 'main' | 'detail' | 'options' | 'mine' => {
     const r = (window as unknown as { __DA_ROLE__?: string }).__DA_ROLE__;
-    if (r === 'detail' || r === 'options' || r === 'main') return r;
+    if (r === 'detail' || r === 'options' || r === 'main' || r === 'mine') return r;
     return window.location.pathname.endsWith('/options.html') ? 'options' : 'main';
   };
   // 3. 运行时消息与 Port 通道

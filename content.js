@@ -1232,7 +1232,6 @@
   margin: 14px -14px 0;
   padding: 8px 14px 10px;
   background: linear-gradient(to bottom, transparent, var(--da-bg) 18%);
-  backdrop-filter: blur(6px);
   border-top: 1px solid var(--da-border);
   pointer-events: auto;
 }
@@ -3751,7 +3750,9 @@
     let rows = [];
     let logs = [];
     let query = "";
+    let showLimit = 50;
     const picked = /* @__PURE__ */ new Set();
+    const searchCache = /* @__PURE__ */ new WeakMap();
     let pendingDelete = "";
     let pendingTimer = null;
     function close() {
@@ -3767,7 +3768,9 @@
     }
     deps.shadow.addEventListener("keydown", onKey, true);
     function searchText(row) {
-      return [
+      const cached = searchCache.get(row);
+      if (cached !== void 0) return cached;
+      const built = [
         row.title,
         row.headline,
         row.groupName,
@@ -3776,13 +3779,36 @@
         ...row.highlights,
         initialsOf(row.title)
       ].join(" ");
+      searchCache.set(row, built);
+      return built;
+    }
+    function rowActionsHtml(id) {
+      return `<button class="da-mini primary" data-act="open" data-id="${escapeHtml(id)}">\u67E5\u770B</button>
+        ${pendingDelete === id ? `<button class="da-mini soft-warn" data-act="delete-confirm" data-id="${escapeHtml(id)}">\u786E\u8BA4\u5220\u9664</button>
+               <button class="da-mini" data-act="delete-cancel" data-id="${escapeHtml(id)}">\u53D6\u6D88</button>` : `<button class="da-mini" data-act="delete" data-id="${escapeHtml(id)}">\u5220\u9664</button>`}`;
+    }
+    function findRowEl(id) {
+      if (!body || !id) return null;
+      for (const el of Array.from(body.querySelectorAll(".da-history-row[data-row-id]"))) {
+        if (el.dataset["rowId"] === id) return el;
+      }
+      return null;
+    }
+    function syncRowActions(id) {
+      const rowEl = findRowEl(id);
+      const box = rowEl?.querySelector(".da-lex-actions");
+      if (box) box.innerHTML = rowActionsHtml(id);
+    }
+    function syncHistorySubtitle(shownCount) {
+      if (!sub) return;
+      sub.textContent = query ? `\u5339\u914D ${shownCount} / ${rows.length} \u6761 \xB7 \u652F\u6301\u62FC\u97F3\u7F29\u5199` : `\u5171 ${rows.length} \u6761 \xB7 \u52FE\u9009\u540E\u53EF\u6279\u91CF\u5BFC\u51FA`;
     }
     function historyRowHtml(row) {
       const entities = row.topEntities.map(cleanKeyword).filter(Boolean).slice(0, 5).map((e) => `<i class="da-badge">${escapeHtml(e)}</i>`).join("");
       const here = row.topicId === deps.currentTopicId;
       const isNew = Date.now() - row.analyzedAt < 36e5;
       const checked = picked.has(row.topicId) ? "checked" : "";
-      return `<div class="da-history-row" data-search="${escapeHtml(searchText(row))}">
+      return `<div class="da-history-row" data-row-id="${escapeHtml(row.topicId)}" data-search="${escapeHtml(searchText(row))}">
       <input type="checkbox" class="da-check" data-act="pick" data-id="${escapeHtml(row.topicId)}" ${checked} />
       <div class="da-lex-main">
         <div class="da-lex-name">${escapeHtml(row.title || row.topicId)}
@@ -3796,28 +3822,26 @@
         <div class="da-topic-desc" style="font-size:12px">${escapeHtml(row.headline || "")}</div>
         ${entities ? `<div style="margin-top:4px">${entities}</div>` : ""}
       </div>
-      <div class="da-lex-actions">
-        <button class="da-mini primary" data-act="open" data-id="${escapeHtml(row.topicId)}">\u67E5\u770B</button>
-        ${pendingDelete === row.topicId ? `<button class="da-mini soft-warn" data-act="delete-confirm" data-id="${escapeHtml(row.topicId)}">\u786E\u8BA4\u5220\u9664</button>
-               <button class="da-mini" data-act="delete-cancel">\u53D6\u6D88</button>` : `<button class="da-mini" data-act="delete" data-id="${escapeHtml(row.topicId)}">\u5220\u9664</button>`}
-      </div>
+      <div class="da-lex-actions">${rowActionsHtml(row.topicId)}</div>
     </div>`;
     }
     function clearPendingDelete() {
+      const prev = pendingDelete;
       pendingDelete = "";
       if (pendingTimer !== null) {
         window.clearTimeout(pendingTimer);
         pendingTimer = null;
       }
+      if (prev) syncRowActions(prev);
     }
     function askDelete(id) {
       clearPendingDelete();
       pendingDelete = id;
-      renderHistory();
+      syncRowActions(id);
       pendingTimer = window.setTimeout(() => {
         pendingDelete = "";
         pendingTimer = null;
-        renderHistory();
+        syncRowActions(id);
       }, 3e3);
     }
     function showUndoToast(message, undo) {
@@ -3835,10 +3859,10 @@
     function renderHistory() {
       if (!body) return;
       const shown = rows.filter((row) => query ? matchesSearch(searchText(row), query, ABBR) : true);
-      body.innerHTML = rows.length === 0 ? '<div class="da-muted">\u8FD8\u6CA1\u6709\u5386\u53F2\u8BB0\u5F55\u3002\u5206\u6790\u8FC7\u7684\u5E16\u5B50\u4F1A\u81EA\u52A8\u5B58\u5728\u8FD9\u91CC\u3002</div>' : shown.length === 0 ? `<div class="da-muted">\u672A\u627E\u5230\u5339\u914D\u8BB0\u5F55${query ? `\uFF1A\u300C${escapeHtml(query)}\u300D` : ""}</div>` : shown.map(historyRowHtml).join("");
-      if (sub) {
-        sub.textContent = query ? `\u5339\u914D ${shown.length} / ${rows.length} \u6761 \xB7 \u652F\u6301\u62FC\u97F3\u7F29\u5199` : `\u5171 ${rows.length} \u6761 \xB7 \u52FE\u9009\u540E\u53EF\u6279\u91CF\u5BFC\u51FA`;
-      }
+      const visible = query ? shown : shown.slice(0, showLimit);
+      const hasMore = !query && shown.length > visible.length;
+      body.innerHTML = rows.length === 0 ? '<div class="da-muted">\u8FD8\u6CA1\u6709\u5386\u53F2\u8BB0\u5F55\u3002\u5206\u6790\u8FC7\u7684\u5E16\u5B50\u4F1A\u81EA\u52A8\u5B58\u5728\u8FD9\u91CC\u3002</div>' : shown.length === 0 ? `<div class="da-muted">\u672A\u627E\u5230\u5339\u914D\u8BB0\u5F55${query ? `\uFF1A\u300C${escapeHtml(query)}\u300D` : ""}</div>` : `${visible.map(historyRowHtml).join("")}${hasMore ? `<div style="text-align:center;padding:8px 0"><button class="da-mini" data-act="show-all">\u663E\u793A\u5168\u90E8 ${shown.length} \u6761\uFF08\u5F53\u524D ${visible.length} \u6761\uFF09</button></div>` : ""}`;
+      syncHistorySubtitle(shown.length);
     }
     async function loadHistory() {
       if (!body) return;
@@ -3846,6 +3870,7 @@
       try {
         const res = await sendMsg({ type: "history:list" });
         rows = res.entries ?? [];
+        showLimit = 50;
         picked.clear();
         renderHistory();
       } catch (err) {
@@ -3854,7 +3879,12 @@
         )}</div>`;
       }
     }
-    async function openEntry(topicId) {
+    async function openEntry(topicId, btn) {
+      const origText = btn?.textContent ?? "";
+      if (btn) {
+        btn.textContent = "\u8F7D\u5165\u4E2D\u2026";
+        btn.disabled = true;
+      }
       try {
         const res = await sendMsg({
           type: "history:get",
@@ -3888,6 +3918,11 @@
         close();
       } catch (err) {
         deps.toast(`\u8F7D\u5165\u5931\u8D25\uFF1A${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        if (btn && btn.isConnected) {
+          btn.textContent = origText || "\u67E5\u770B";
+          btn.disabled = false;
+        }
       }
     }
     async function exportHistory(ids) {
@@ -4029,30 +4064,39 @@
           setMode("logs");
           break;
         case "open":
-          void openEntry(id);
+          void openEntry(id, target);
+          break;
+        case "show-all":
+          showLimit = rows.length;
+          renderHistory();
           break;
         case "delete":
           askDelete(id);
           break;
         case "delete-cancel":
           clearPendingDelete();
-          renderHistory();
           break;
         case "delete-confirm":
           void (async () => {
             clearPendingDelete();
             try {
-              const saved = await sendMsg({
-                type: "history:get",
+              const removed = await sendMsg({
+                type: "history:remove",
                 topicId: id
               });
-              await sendMsg({ type: "history:remove", topicId: id });
+              rows = rows.filter((r) => r.topicId !== id);
               picked.delete(id);
               deps.toast("\u5DF2\u5220\u9664");
               deps.onEntryDeleted?.(id);
-              await loadHistory();
+              const rowEl = findRowEl(id);
+              if (rowEl && rows.length > 0) {
+                rowEl.remove();
+                syncHistorySubtitle(rows.length);
+              } else {
+                renderHistory();
+              }
               deps.onDataChanged?.();
-              const entry = saved?.entry;
+              const entry = removed?.entry;
               showUndoToast("\u5DF2\u5220\u9664 1 \u6761\u5386\u53F2", () => {
                 void (async () => {
                   try {
@@ -6742,7 +6786,7 @@
     }
     const applyPanelThemeName = (theme) => {
       const valid = theme === "light" || theme === "dark" || theme === "mint" || theme === "sepia" || theme === "ocean" || theme === "night";
-      if (!valid) return;
+      if (!valid || root.dataset["theme"] === theme) return;
       root.dataset["theme"] = theme;
       root.classList.toggle("dark", theme === "dark" || theme === "night");
       syncDarkIcon();
