@@ -191,22 +191,28 @@ describe('认出「我」的多路兜底', () => {
     });
     (globalThis as unknown as { window: unknown }).window = dom.window;
     (globalThis as unknown as { document: unknown }).document = dom.window.document;
-    const seen: string[] = [];
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      const url = String(input);
-      seen.push(url);
-      // 豆瓣把 /group/mine 302 到 /group/people/<uid>/joins
-      return new Response('ok', { status: 200, headers: {} }) as Response;
-    }) as typeof fetch;
+    dom.window.localStorage.clear();
+    let fetchCalls = 0;
     // jsdom 的 Response 没有 url，这里补一个
     globalThis.fetch = (async () => {
+      fetchCalls += 1;
       const res = new Response('ok', { status: 200 });
       Object.defineProperty(res, 'url', { value: 'https://www.douban.com/group/people/888777/joins' });
       return res;
     }) as typeof fetch;
 
-    const { resolveMyUid } = await import('../src/app/native-ui/douban-actions.js');
+    const { resolveMyUid, readCachedUid, clearCachedUid } = await import('../src/app/native-ui/douban-actions.js');
     expect(await resolveMyUid(dom.window.document)).toBe('888777');
+    expect(fetchCalls).toBe(1);
+    expect(readCachedUid()).toBe('888777');
+
+    // 第二次再问：缓存命中，绝不重复发 GET /group/mine
+    expect(await resolveMyUid(dom.window.document)).toBe('888777');
+    expect(fetchCalls).toBe(1);
+
+    // 退出/切号清缓存后才会重新查
+    clearCachedUid();
+    expect(readCachedUid()).toBe('');
   });
 
   it('全都拿不到时返回空，调用方据此放行删除并由豆瓣裁决', async () => {
