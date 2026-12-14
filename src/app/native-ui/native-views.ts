@@ -11,8 +11,11 @@ import { setNativeOverlayLock, setNativePullGesture } from '../overlay-lock.js';
 import { attachPullToPrev } from '../pull-pager.js';
 import {
   clearActionLog,
+  clearCachedUid,
   collectTopic,
   deleteOwnComment,
+  currentUserId,
+  readCachedUid,
   resolveMyUid,
   fetchAvailableDoulists,
   fetchUserDoulists,
@@ -2051,11 +2054,12 @@ function recordBootTiming(text: string): void {
 
 /** 宿主（Kotlin）在 contentReady 时回报「从 onPageStarted 到界面就绪」的毫秒数 */
 function installTimingHook(): void {
-  (window as unknown as { __daRecordTiming?: (name: string, ms: number) => void }).__daRecordTiming = (
+  (window as unknown as { __daRecordTiming?: (name: string, ms: number, stage?: string) => void }).__daRecordTiming = (
     name: string,
     ms: number,
+    stage?: string,
   ) => {
-    recordAction('timing', `${name}=${Math.round(ms)}ms`);
+    recordAction('timing', `${name}=${Math.round(ms)}ms${stage ? `(${stage})` : ''}`);
   };
   (window as unknown as { __daBootTiming?: (text: string) => void }).__daBootTiming = recordBootTiming;
 }
@@ -2117,6 +2121,7 @@ function openThemeSheet(
  */
 function syncChromeTheme(theme: ThemeName): void {
   const send = (): boolean => {
+    if (typeof window === 'undefined') return true;
     const bridge = (window as unknown as { __DA_ANDROID__?: { setChromeTheme?: (t: string) => void } }).__DA_ANDROID__;
     if (typeof bridge?.setChromeTheme !== 'function') return false;
     try {
@@ -2324,8 +2329,8 @@ function renderTopicShell(
   let themeName: ThemeName = readTheme();
   /** 展开过的长文（按 'post' 或楼层 cid 记）——默认只露前 300 字 */
   const expandedTexts = new Set<string>();
-  /** 「我」是谁：认出后给自己的楼层高亮 */
-  let myUid = '';
+  /** 「我」是谁：优先同步取顶栏或缓存，避免进楼必发一次 GET /group/mine 再整楼重绘 */
+  let myUid = currentUserId(document) || readCachedUid();
   /**
    * 整楼缓存只读一次。
    *
@@ -4285,12 +4290,14 @@ function renderTopicShell(
   });
 
   // ---------- 长按自己的楼层：可删除 ----------
-  // （myUid 声明在上面：渲染时就要用它给自己的楼层加高亮）
-  void resolveMyUid().then((uid) => {
-    if (!uid || uid === myUid) return;
-    myUid = uid;
-    paint();
-  });
+  // （myUid 优先同步取过；只有缓存也没有时才异步查一次）
+  if (!myUid) {
+    void resolveMyUid().then((uid) => {
+      if (!uid || uid === myUid) return;
+      myUid = uid;
+      paint();
+    });
+  }
   /**
    * 长按弹菜单的阈值。
    *
@@ -6998,6 +7005,9 @@ export function installNativeViews(): NativeUiController {
     if (document.getElementById(NATIVE_HOST_ID)) return;
 
     const href = window.location.href;
+    if (/\/(?:passport\/login|accounts\/(?:login|logout))/i.test(href)) {
+      clearCachedUid();
+    }
     const isTopic = /\/group\/topic\/\d+/.test(href);
     const isDirectory = !isTopic && isGroupDirectoryUrl(href);
     // 「我的」：提醒 / 回应过的 / 请求 三个页都归这一个视图

@@ -106,6 +106,9 @@ class MainActivity : AppCompatActivity() {
      */
     private val uiHandler = Handler(Looper.getMainLooper())
     private val loadTokens = mutableMapOf<String, Int>()
+    /** 记录已经注入过脚本的 loadToken，避免 DOMContentLoaded + onPageFinished 重复注入 */
+    private val injectedTokens = mutableMapOf<String, Int>()
+    private val loadTriggerSource = mutableMapOf<String, String>()
     /** 每层「开始加载」的时刻，用来算「从导航到界面就绪」花了多久 */
     private val loadStartedAt = mutableMapOf<String, Long>()
 
@@ -147,11 +150,18 @@ class MainActivity : AppCompatActivity() {
   try {
     var s = document.createElement('style');
     s.id = 'da-boot-mask';
-    s.textContent = 'html{background:#F7F9F7}body{visibility:hidden!important}' +
-      '@media (prefers-color-scheme: dark){html{background:#101312}}';
+    s.textContent = 'body{visibility:hidden!important}';
     (document.head || document.documentElement).appendChild(s);
   } catch (e) {}
   setTimeout(function(){ var m = document.getElementById('da-boot-mask'); if (m) m.remove(); }, 5000);
+  function notifyReady(){
+    try { window.__DA_ANDROID__ && window.__DA_ANDROID__.domReady && window.__DA_ANDROID__.domReady(); } catch (e) {}
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', notifyReady, { once: true });
+  } else {
+    notifyReady();
+  }
 })();
 """.trimIndent()
 
@@ -334,6 +344,10 @@ class MainActivity : AppCompatActivity() {
                 if (paletteOf(currentTheme).dark != dark) applyShellTheme(if (dark) "dark" else "light")
                 mainWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
                 detailWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
+            },
+            onDomReady = { layer ->
+                val view = layerView(layer)
+                injectContentAppIfNeeded(layer, view, view.url ?: "", "dom")
             },
             onContentReady = { layer -> finishContentLoad(layer) },
             onOpenExternal = { url -> openExternal(url) },
@@ -625,7 +639,9 @@ class MainActivity : AppCompatActivity() {
                 // 详情层：只要不是用户自己点的跳转（302 / 页面自己跳），就把入口地址跟进成最终地址
                 if (layer == "detail" && !detailUserNavigated) detailEntryUrl = url
                 beginContentLoad(layer, url)
+                val curToken = loadTokens[layer] ?: 0
                 if (DoubanRouter.isDoubanFeedHome(url)) {
+                    injectedTokens[layer] = curToken
                     view.stopLoading()
                     setUa(mainWebView, desktopUserAgent)
                     mainWebView.loadUrl(DoubanRouter.GROUP_HOME)
@@ -633,6 +649,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 val full = DoubanRouter.toFullDoubanUrl(url)
                 if (full != url) {
+                    injectedTokens[layer] = curToken
                     view.stopLoading()
                     setUa(view, desiredUaFor(full))
                     view.loadUrl(full)
@@ -642,6 +659,7 @@ class MainActivity : AppCompatActivity() {
                     val targetUa = desiredUaFor(url)
                     if (view.settings.userAgentString != targetUa && lastUaSwitchedUrl != url) {
                         lastUaSwitchedUrl = url
+                        injectedTokens[layer] = curToken
                         view.stopLoading()
                         setUa(view, targetUa)
                         view.loadUrl(url)
@@ -673,8 +691,7 @@ class MainActivity : AppCompatActivity() {
                     updateTopBarForUrl(url, view.title)
                 }
                 if (DoubanRouter.isDoubanHost(url) && contentAppJs.isNotEmpty()) {
-                    val prefix = "window.__DA_ROLE__='$layer';"
-                    view.evaluateJavascript(prefix + contentAppJs, null)
+                    injectContentAppIfNeeded(layer, view, url, "finish")
                 } else if (url.startsWith("http://") || url.startsWith("https://")) {
                     // 第三方页面没有准原生界面：强制移动版视口 + 宽度自适应，然后放出来
                     view.evaluateJavascript(MOBILE_FIT_JS, null)
@@ -890,10 +907,24 @@ class MainActivity : AppCompatActivity() {
         else -> mainWebView
     }
 
+    /** 注入准原生脚本（DOMContentLoaded 优先，onPageFinished 兜底，同一页只注一次） */
+    private fun injectContentAppIfNeeded(layer: String, view: WebView, url: String, source: String) {
+        if (!DoubanRouter.isDoubanHost(url) || contentAppJs.isEmpty()) return
+        if (DoubanRouter.isDoubanFeedHome(url)) return
+        val token = loadTokens[layer] ?: 0
+        if (token <= 0 || injectedTokens[layer] == token) return
+        injectedTokens[layer] = token
+        loadTriggerSource[layer] = source
+        val prefix = "window.__DA_ROLE__='$layer';"
+        view.evaluateJavascript(prefix + contentAppJs, null)
+    }
+
     /** 开始加载一层：先透明，等准原生界面就绪再淡入 */
     private fun beginContentLoad(layer: String, url: String = "") {
         val token = (loadTokens[layer] ?: 0) + 1
         loadTokens[layer] = token
+        injectedTokens.remove(layer)
+        loadTriggerSource.remove(layer)
         loadStartedAt[layer] = SystemClock.elapsedRealtime()
         // 登录 / 注册 / 第三方页面不挂骨架：那些页面本身就是我们要让用户看到的
         showSkeleton(layer != "options" && shouldShowSkeleton(url))
@@ -910,7 +941,8 @@ class MainActivity : AppCompatActivity() {
         val started = loadStartedAt[layer]
         if (started != null) {
             val ms = SystemClock.elapsedRealtime() - started
-            layerView(layer).evaluateJavascript("window.__daRecordTiming?.('$layer', $ms);", null)
+            val src = loadTriggerSource[layer] ?: "finish"
+            layerView(layer).evaluateJavascript("window.__daRecordTiming?.('$layer', $ms, '$src');", null)
         }
         revealLayer(layer, loadTokens[layer] ?: 0)
     }

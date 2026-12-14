@@ -282,16 +282,34 @@ export function currentUserId(doc: Document = document): string {
 
 const MY_UID_KEY = 'da_my_uid_v1';
 
+/** 同步读取上次记下的「我」的 uid（缓存命中时不必再发 GET /group/mine） */
+export function readCachedUid(): string {
+  try {
+    return window.localStorage.getItem(MY_UID_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+/** 登录页 / 退出页清掉 uid 缓存，切账号后不会沿用上一个号的 id */
+export function clearCachedUid(): void {
+  try {
+    window.localStorage.removeItem(MY_UID_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
 /**
  * 认出「我」的 uid（多路兜底，尽量别失手）。
  *
  * 之前的顺序只在顶栏找，顶栏结构一变就失效，于是「我自己的回复」永远判不成立。
- * 现在按可信度：
+ * 现在按可信度与开销：
  *  1. 顶栏账号入口；
  *  2. 当前地址是 /group/people/<uid>/joins（豆瓣自己重定向过去的，那就是我）；
- *  3. `GET https://www.douban.com/group/mine` 的**重定向后地址**里含 uid
- *     （`/group/mine` 会 302 到 `/group/people/<uid>/joins`，这是最可靠的自我识别）；
- *  4. 以上都不行，用上次缓存过的 uid。
+ *  3. 先读本地缓存 da_my_uid_v1（新版顶栏链接指向 accounts.douban.com，没有 /people/<uid>，
+ *     如果每次都先联网 fetch /group/mine，进每栋楼都会白抓一次 200~300KB HTML）；
+ *  4. 本地没缓存过，才请求一次 `GET https://www.douban.com/group/mine` 从 302 地址拿 uid 并写回缓存。
  */
 export async function resolveMyUid(doc: Document = document): Promise<string> {
   const fromNav = currentUserId(doc);
@@ -316,6 +334,9 @@ export async function resolveMyUid(doc: Document = document): Promise<string> {
     return fromPath;
   }
 
+  const cached = readCachedUid();
+  if (cached) return cached;
+
   try {
     const resp = await fetch('https://www.douban.com/group/mine', { credentials: 'include' });
     recordAction('GET /group/mine', `${resp.status} ${resp.url}`);
@@ -329,14 +350,10 @@ export async function resolveMyUid(doc: Document = document): Promise<string> {
       return uid;
     }
   } catch {
-    /* 换缓存 */
+    /* 忽略网络错误 */
   }
 
-  try {
-    return window.localStorage.getItem(MY_UID_KEY) ?? '';
-  } catch {
-    return '';
-  }
+  return '';
 }
 
 /** 缓存下来的「我的收藏夹」（设置页也要用，所以写进共享存储） */

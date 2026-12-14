@@ -1589,17 +1589,40 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     const { dom } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
 
     const win = dom.window as unknown as {
-      __daRecordTiming?: (name: string, ms: number) => void;
+      __daRecordTiming?: (name: string, ms: number, stage?: string) => void;
       __daBootTiming?: (text: string) => void;
     };
     expect(typeof win.__daRecordTiming).toBe('function');
     expect(typeof win.__daBootTiming).toBe('function');
 
-    win.__daRecordTiming!('detail', 1234);
+    win.__daRecordTiming!('detail', 1234, 'dom');
     win.__daBootTiming!('shim=10 native=210 ready=230');
     const log = readActionLog();
-    expect(log.some((e) => e.detail.includes('detail=1234ms'))).toBe(true);
+    expect(log.some((e) => e.detail.includes('detail=1234ms(dom)'))).toBe(true);
     expect(log.some((e) => e.detail.includes('native=210'))).toBe(true);
+  });
+
+  it('有缓存 uid 时进楼直接用缓存高亮「我」，不再白发一次 GET /group/mine', async () => {
+    const page = talksPage(0, 1, 1, ['c1', 'c2'], replyForm(true)).replaceAll('/people/u1/', '/people/10000001/');
+    const fetched: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      fetched.push(String(input));
+      return new Response(page, { status: 200 });
+    }) as typeof fetch;
+
+    const { dom } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
+    dom.window.document.getElementById('da-native-root')!.remove();
+    dom.window.localStorage.setItem('da_my_uid_v1', '10000001');
+    fetched.length = 0;
+
+    installNativeViews();
+    await new Promise((r) => setTimeout(r, 40));
+    const shadow = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
+
+    expect(fetched.some((u) => u.includes('/group/mine'))).toBe(false);
+    const mine = shadow.querySelectorAll('.nu-comment.mine');
+    expect(mine).toHaveLength(1);
+    expect(mine[0]!.getAttribute('data-cid')).toBe('c2');
   });
 
   it('全屏看图的宿主不能被「隐藏原页面」的兜底规则一起藏掉', async () => {

@@ -42,6 +42,7 @@ class BridgeHost(
     private val onOpenOptions: (hash: String) -> Unit,
     private val onDarkModeChanged: (dark: Boolean) -> Unit,
     private val onNativeUiChanged: (on: Boolean) -> Unit,
+    private val onDomReady: (layer: String) -> Unit,
     private val onContentReady: (layer: String) -> Unit,
     private val onOpenInApp: (url: String) -> Unit,
     private val onOpenExternal: (url: String) -> Unit,
@@ -110,6 +111,10 @@ class BridgeHost(
     fun openInApp(url: String) {
         if (url.isBlank()) return
         mainHandler.post { onOpenInApp(url) }
+    }
+
+    fun notifyDomReady(role: String) {
+        mainHandler.post { onDomReady(role) }
     }
 
     fun notifyContentReady(role: String) {
@@ -560,6 +565,10 @@ class JsBridgeEndpoint(
 
     @JavascriptInterface
     fun setPullGesture(on: Boolean) = host.setPullGesture(role, on)
+
+    /** HTML 解析完毕（DOMContentLoaded）：通知宿主立刻注入准原生脚本，不等图片/外链阻塞 onPageFinished */
+    @JavascriptInterface
+    fun domReady() = host.notifyDomReady(role)
 
     /** 准原生界面已经挂好了：宿主可以把这层淡入显示（无闪屏） */
     @JavascriptInterface
