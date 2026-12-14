@@ -1696,112 +1696,7 @@ function bindLexPresets(): void {
 
 // ───────────────────────── 数据 ─────────────────────────
 
-// ───────────────────────── 我的豆列 ─────────────────────────
-
-interface DoulistRow {
-  id: string;
-  name: string;
-}
-
-const DOULIST_CACHE_KEY = 'da_doulists_v1';
-
-/**
- * 我的豆列（只读）。
- *
- * 豆列列表来自帖子页收藏时缓存下来的 `available_doulists` 结果 —— 设置页是扩展自己的
- * 源，跨域抓豆瓣会被 CORS/403 挡住，所以这里只读缓存、不假装能联网刷新。
- * 打开/复制链接不受影响，直接用豆列页地址。
- */
-async function renderDoulists(): Promise<void> {
-  const box = $('doulist-list');
-  if (!box) return;
-  let list: DoulistRow[] = [];
-  try {
-    const got = await chrome.storage.local.get([DOULIST_CACHE_KEY]);
-    const payload = got?.[DOULIST_CACHE_KEY] as { list?: DoulistRow[] } | undefined;
-    if (Array.isArray(payload?.list)) list = payload.list;
-  } catch {
-    list = [];
-  }
-
-  if (list.length === 0) {
-    box.innerHTML =
-      '<span class="hint">还没有记录。去任意帖子页点一次「收藏」，选好收藏夹后这里就会出现。</span>';
-    return;
-  }
-
-  box.innerHTML = `
-    <div class="doulist-rows">
-      ${list
-        .map(
-          (d) => `<div class="doulist-row" data-doulist-id="${d.id}">
-            <span class="doulist-name">${d.name}</span>
-            <span class="doulist-id hint">#${d.id}</span>
-            <span style="flex:1"></span>
-            <button class="doulist-open" data-id="${d.id}">打开</button>
-            <button class="doulist-copy" data-id="${d.id}">复制链接</button>
-          </div>`,
-        )
-        .join('')}
-    </div>`;
-}
-
-function doulistUrl(id: string): string {
-  return `https://www.douban.com/doulist/${encodeURIComponent(id)}/`;
-}
-
-/** 在 App 内打开（有原生桥就用桥，否则新标签页） */
-function openDoulistInApp(id: string): void {
-  const url = doulistUrl(id);
-  const bridge = (globalThis as unknown as { __DA_ANDROID__?: { openInApp?: (u: string) => void } }).__DA_ANDROID__;
-  if (bridge?.openInApp) {
-    bridge.openInApp(url);
-    return;
-  }
-  try {
-    void chrome.tabs.create({ url });
-  } catch {
-    window.open(url, '_blank');
-  }
-}
-
-function bindDoulistActions(): void {
-  $('doulist-list')?.addEventListener('click', (ev) => {
-    const target = ev.target as HTMLElement;
-    const openBtn = target.closest<HTMLElement>('.doulist-open');
-    if (openBtn?.dataset['id']) {
-      openDoulistInApp(openBtn.dataset['id']);
-      return;
-    }
-    const copyBtn = target.closest<HTMLElement>('.doulist-copy');
-    if (copyBtn?.dataset['id']) {
-      const url = doulistUrl(copyBtn.dataset['id']);
-      void navigator.clipboard
-        ?.writeText(url)
-        .then(() => toast('豆列链接已复制'))
-        .catch(() => toast(url));
-    }
-  });
-
-  $('doulist-refresh')?.addEventListener('click', () => {
-    void renderDoulists().then(() => toast('已读取本地记录'));
-  });
-
-  $('doulist-clear')?.addEventListener('click', () => {
-    void (async () => {
-      try {
-        await chrome.storage.local.remove([DOULIST_CACHE_KEY]);
-      } catch {
-        /* ignore */
-      }
-      await renderDoulists();
-      toast('已清空本地豆列记录');
-    })();
-  });
-}
-
 async function refreshDataCount(): Promise<void> {
-  void renderDoulists().catch(() => undefined);
   try {
     const stats = await send<{
       count: number;
@@ -1929,8 +1824,6 @@ function bindData(): void {
       }
     })();
   });
-
-  bindDoulistActions();
 
   $('data-clear-logs').addEventListener('click', () => {
     void (async () => {

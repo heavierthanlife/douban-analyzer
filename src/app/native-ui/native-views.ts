@@ -1855,13 +1855,7 @@ const NATIVE_UI_CSS = `
 .nu-acc-value { margin-top: 1px; font: 500 13px/1.4 system-ui, sans-serif; color: var(--nu-fg); word-break: break-all; }
 .nu-acc-btn { flex: 0 0 auto; }
 .nu-dl-head { display: flex; flex-direction: column; gap: 6px; }
-.nu-dl-cover {
-  width: 100%;
-  max-height: 150px;
-  object-fit: cover;
-  border-radius: 10px;
-}
-.nu-dl-title { margin: 2px 0 0; font: 600 16px/1.4 system-ui, sans-serif; color: var(--nu-fg); }
+.nu-dl-title { margin: 0; font: 600 16px/1.4 system-ui, sans-serif; color: var(--nu-fg); }
 .nu-dl-meta {
   display: flex;
   align-items: center;
@@ -6653,7 +6647,7 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
 /**
  * 豆列内页准原生壳。
  *
- * 只做「看」：封面 + 标题 + 作者 + 创建/更新时间 + 条目列表（标题、来源、作者、摘要、缩略图）。
+ * 只做「看」：标题 + 作者 + 创建/更新时间 + 条目列表（标题、来源、作者、摘要、缩略图）。
  * 管理动作（修改、添加内容、推荐）一律走原网页 —— 那些按钮背后是豆瓣的弹窗与上传逻辑，
  * 重写等于把能用的东西做坏。
  */
@@ -6728,7 +6722,6 @@ function renderDoulistShell(
       </div>
 
       <article class="nu-card nu-dl-head">
-        ${d.cover ? `<img class="nu-dl-cover" src="${escapeHtml(d.cover)}" alt="" loading="lazy" />` : ''}
         <h1 class="nu-dl-title">${escapeHtml(d.title)}</h1>
         <div class="nu-dl-meta">
           ${d.authorAvatar ? `<img class="nu-avatar sm" src="${escapeHtml(d.authorAvatar)}" alt="" />` : ''}

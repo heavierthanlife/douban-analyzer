@@ -104,8 +104,9 @@ describe('豆列内页解析', () => {
 });
 
 describe('豆列内页套壳', () => {
-  it('渲染头部与条目，点条目走原生桥进楼', () => {
+  it('渲染头部与条目（不放标题上方大封面），点条目走原生桥进楼', () => {
     const { shadow, opened } = boot(DOULIST_HTML, 'https://www.douban.com/doulist/20000001/');
+    expect(shadow.querySelector('.nu-dl-cover')).toBeNull();
     expect(shadow.querySelector('.nu-dl-title')?.textContent).toBe('连续剧');
     expect(shadow.textContent).toContain('共 3 条');
     expect(shadow.textContent).toContain('部分华语歌手三大音乐平台粉丝增量统计');
