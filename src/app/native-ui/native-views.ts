@@ -72,7 +72,6 @@ import {
 import {
   COLLAPSE_CHARS,
   FONT_LABELS,
-  nextFontScale,
   readFontScale,
   writeFontScale,
 } from './reading-prefs.js';
@@ -324,6 +323,53 @@ const NATIVE_UI_CSS = `
   scrollbar-width: none;
 }
 .nu-sticky::-webkit-scrollbar { display: none; }
+.nu-search-box { margin-bottom: 8px; }
+.nu-search-input {
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--nu-border);
+  border-radius: 9px;
+  background: var(--nu-bg);
+  color: var(--nu-fg);
+  font: inherit;
+  box-sizing: border-box;
+}
+.nu-search-results { max-height: 46vh; overflow-y: auto; }
+.nu-search-results .nu-doulist-row { text-align: left; }
+.nu-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  width: 100%;
+}
+.nu-bar-row::-webkit-scrollbar { display: none; }
+.nu-group-bar {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.nu-jump-hint {
+  position: sticky;
+  top: 0;
+  z-index: 21;
+  padding: 5px 12px;
+  background: var(--nu-accent-soft);
+  color: var(--nu-accent-fg);
+  font: 500 12px/1.5 system-ui, sans-serif;
+  border-bottom: 1px solid var(--nu-border);
+}
+.nu-update-note {
+  margin: 6px 2px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--nu-accent-soft);
+  color: var(--nu-accent-fg);
+  font-size: 12px;
+  text-align: center;
+}
+
 .nu-chip {
   flex: 0 0 auto;
   border: 1px solid var(--nu-border);
@@ -2682,6 +2728,9 @@ function renderTopicShell(
           </div>`;
 
     wrap.innerHTML = `
+      ${
+        jumpMode ? '<div class="nu-jump-hint">定位查看中 · 这次进楼不记阅读进度</div>' : ''
+      }
       <div class="nu-sticky nu-topic-bar">
         <button class="nu-chip ai" data-act="ai">AI 总结</button>
         ${
@@ -2690,7 +2739,7 @@ function renderTopicShell(
             : ''
         }
         <button class="nu-chip" data-act="share" title="分享这一楼">↗ 分享</button>
-        <button class="nu-chip" data-act="font-size" title="正文字号：小 / 中 / 大">Aa ${FONT_LABELS[fontScale]}</button>
+        <button class="nu-chip" data-act="font-size" title="正文字号：点开选小 / 中 / 大">Aa ${FONT_LABELS[fontScale]}</button>
         <button class="nu-chip" data-act="theme" title="主题：明暗与多种配色">🎨</button>
         <button class="nu-chip" data-act="more" title="更多：高赞 / 全楼·楼主">⋯</button>
       </div>
@@ -3233,6 +3282,33 @@ function renderTopicShell(
     return backdrop.querySelector<HTMLElement>('.nu-sheet-body')!;
   };
 
+  /** 字号抽屉：小 / 中 / 大 直接选，不再循环点击 */
+  const openFontSheet = (): void => {
+    const body = openSheet(
+      '正文字号（只影响正文）',
+      `<div class="nu-doulist">
+        ${(['s', 'm', 'l'] as const)
+          .map(
+            (k) =>
+              `<button class="nu-doulist-row" data-font="${k}">${FONT_LABELS[k]}${
+                fontScale === k ? '<span class="nu-doulist-tag">当前</span>' : ''
+              }</button>`,
+          )
+          .join('')}
+      </div>`,
+    );
+    body.addEventListener('click', (ev) => {
+      const el = (ev.target as HTMLElement).closest<HTMLElement>('[data-font]');
+      const k = el?.dataset['font'];
+      if (k !== 's' && k !== 'm' && k !== 'l') return;
+      fontScale = k;
+      writeFontScale(k);
+      closeSheets();
+      paint();
+      showMiniToast(shadow, `正文字号：${FONT_LABELS[k]}`);
+    });
+  };
+
   /** 分享抽屉：官方格式的 App 链接 / 网页链接 / 标题+链接 / 系统分享 */
   const openShareSheet = (): void => {
         const appUrl = appShareUrl(post.topicId);
@@ -3269,12 +3345,75 @@ function renderTopicShell(
         });
   };
 
+  /**
+   * 搜索本楼（只在已加载的楼层里找）。
+   *
+   * 几千层的楼没有搜索就只能一页页翻；这里对已加载楼层做纯文本匹配，
+   * 命中后点一下直接滚到那一层 —— 和「引用跳转」用同一套定位。
+   */
+  const openSearchSheet = (): void => {
+    const body = openSheet(
+      '搜索本楼（只在已加载的楼层里找）',
+      `<div class="nu-search-box">
+         <input class="nu-search-input" data-role="topic-search" placeholder="输入关键词，回车搜索" />
+       </div>
+       <div class="nu-search-results" data-role="search-results"><span class="nu-sub">输入关键词后回车</span></div>`,
+    );
+
+    const input = body.querySelector<HTMLInputElement>('[data-role="topic-search"]');
+    const box = body.querySelector<HTMLElement>('[data-role="search-results"]');
+    if (!input || !box) return;
+
+    const run = (): void => {
+      const q = input.value.trim().toLowerCase();
+      if (!q) {
+        box.innerHTML = '<span class="nu-sub">输入关键词后回车</span>';
+        return;
+      }
+      const hits = flatComments()
+        .filter((c) => plainTextOf(c.contentHtml).toLowerCase().includes(q))
+        .slice(0, 40);
+      if (hits.length === 0) {
+        box.innerHTML = `<span class="nu-sub">已加载的 ${
+          flatComments().length
+        } 层里没找到「${escapeHtml(input.value.trim())}」</span>`;
+        return;
+      }
+      box.innerHTML = `<div class="nu-doulist">${hits
+        .map(
+          (c) => `<button class="nu-doulist-row" data-search-cid="${escapeHtml(c.cid)}">
+            <span class="nu-doulist-name">#${c.floor} ${escapeHtml(c.authorName)}：${escapeHtml(
+              plainTextOf(c.contentHtml).slice(0, 60),
+            )}</span>
+          </button>`,
+        )
+        .join('')}</div>`;
+    };
+
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') run();
+    });
+    body.addEventListener('click', (ev) => {
+      const hit = (ev.target as HTMLElement).closest<HTMLElement>('[data-search-cid]');
+      const cid = hit?.dataset['searchCid'];
+      if (!cid) return;
+      closeSheets();
+      const el = wrap.querySelector<HTMLElement>(`.nu-comment[data-cid="${cid}"]`);
+      if (!el) return;
+      scrollToEl(el, { block: 'center' });
+      el.classList.add('nu-cid-focus');
+      window.setTimeout(() => el.classList.remove('nu-cid-focus'), 1800);
+    });
+    window.setTimeout(() => input.focus(), 30);
+  };
+
   /** 「更多」抽屉：高赞 + 筛选（全楼 / 只看楼主） */
   const openMoreSheet = (): void => {
     const body = openSheet(
       '更多',
       `<div class="nu-doulist">
          <button class="nu-doulist-row" data-more="hot">🔥 高赞 Top5（只在抽屉里看排名）</button>
+         <button class="nu-doulist-row" data-more="search">🔍 搜索本楼关键词</button>
        </div>
        <div class="nu-more-font">
          <span class="nu-sheet-hint">楼层筛选</span>
@@ -3291,6 +3430,9 @@ function renderTopicShell(
       if (kind === 'hot') {
         closeSheets();
         openHotSheet();
+      } else if (kind === 'search') {
+        closeSheets();
+        openSearchSheet();
       } else if (kind === 'filter') {
         filter = btn.dataset['filter'] === 'op' ? 'op' : 'all';
         closeSheets();
@@ -3567,10 +3709,7 @@ function renderTopicShell(
         openShareSheet();
         break;
       case 'font-size':
-        fontScale = nextFontScale(fontScale);
-        writeFontScale(fontScale);
-        paint();
-        showMiniToast(shadow, `正文字号：${FONT_LABELS[fontScale]}`);
+        openFontSheet();
         break;
       case 'expand-text': {
         const key = actEl.dataset['key'] ?? '';
@@ -4448,10 +4587,14 @@ function renderGroupShell(
   const appendCards = (fresh: ParsedGroupThread[]): void => {
     const list = wrap.querySelector('.nu-thread-list');
     if (!list || fresh.length === 0) return;
-    list.insertAdjacentHTML('beforeend', fresh.map(cardHtml).join(''));
+    const visibleAdd = eliteOnly ? fresh.filter((t) => t.isElite) : fresh;
+    list.insertAdjacentHTML('beforeend', visibleAdd.map(cardHtml).join(''));
   };
 
   let emptyPages = 0;
+  /** 只看精华（加精的帖子） */
+  let eliteOnly = false;
+  const shownThreads = (): ParsedGroupThread[] => (eliteOnly ? threads.filter((t) => t.isElite) : threads);
 
   /**
    * 往后翻一页。豆丁页脚只给数字页码、不给 next 链接，
@@ -4536,21 +4679,28 @@ function renderGroupShell(
         }
       </div>
 
-      <div class="nu-sticky">
-        ${h.tabs
-          .map(
-            (t) =>
-              `<a class="nu-chip ${t.active ? 'on' : ''}" href="${escapeHtml(t.url)}" style="text-decoration:none">${escapeHtml(t.label)}</a>`,
-          )
-          .join('')}
-        ${h.newTopicUrl ? `<a class="nu-chip" href="${escapeHtml(h.newTopicUrl)}" style="text-decoration:none">✏️ 发帖</a>` : ''}
-        ${initial.isSpecificGroup ? '<button class="nu-chip" data-gact="lexicon">📖 词典</button>' : ''}
-        ${initial.isSpecificGroup ? '<button class="nu-chip ai" data-gact="batch">批量分析</button>' : ''}
-        <button class="nu-chip" data-gact="theme" title="主题">🎨 ${themeById(themeName).label}</button>
-        <button class="nu-chip" data-gact="orig">原网页</button>
+      <div class="nu-sticky nu-group-bar">
+        <div class="nu-bar-row">
+          ${h.tabs
+            .map(
+              (t) =>
+                `<a class="nu-chip ${t.active ? 'on' : ''}" href="${escapeHtml(t.url)}" style="text-decoration:none">${escapeHtml(
+                  t.label,
+                )}</a>`,
+            )
+            .join('')}
+          ${h.newTopicUrl ? `<a class="nu-chip" href="${escapeHtml(h.newTopicUrl)}" style="text-decoration:none">✏️ 发帖</a>` : ''}
+        </div>
+        <div class="nu-bar-row">
+          <button class="nu-chip ${eliteOnly ? 'on' : ''}" data-gact="elite" title="只看加精的帖子">✨ 只看精华</button>
+          ${initial.isSpecificGroup ? '<button class="nu-chip" data-gact="lexicon">📖 词典</button>' : ''}
+          ${initial.isSpecificGroup ? '<button class="nu-chip ai" data-gact="batch">批量分析</button>' : ''}
+          <button class="nu-chip" data-gact="theme" title="主题">🎨 ${themeById(themeName).label}</button>
+          <button class="nu-chip" data-gact="orig">原网页</button>
+        </div>
       </div>
 
-      <div class="nu-thread-list">${threads.map(cardHtml).join('')}</div>
+      <div class="nu-thread-list">${shownThreads().map(cardHtml).join('')}</div>
       <div class="nu-list-foot">${footHtml()}</div>
     `;
   };
@@ -4562,6 +4712,10 @@ function renderGroupShell(
     if (act === 'toggle-intro') {
       introOpen = !introOpen;
       paint();
+    } else if (act === 'elite') {
+      eliteOnly = !eliteOnly;
+      paint();
+      if (eliteOnly && shownThreads().length === 0) showMiniToast(shadow, '这页没有加精的帖子');
     } else if (act === 'theme') {
       openThemeSheet(shadow, themeName, (next) => {
         const wasDark = themeIsDark(themeName);
@@ -4658,6 +4812,18 @@ function renderGroupShell(
   };
 
   /** 用重新 GET 到的首页帖子去更新列表：只重绘变化行，保住滚动锚点 */
+  /** 刷新后如果真有楼涨了回复数，给一条会自己消失的软提示（不打扰阅读） */
+  const showUpdateNote = (n: number): void => {
+    wrap.querySelector('.nu-update-note')?.remove();
+    if (n <= 0) return;
+    const note = document.createElement('div');
+    note.className = 'nu-update-note';
+    note.textContent = `刚刚更新：${n} 栋楼有新回复`;
+    const foot = wrap.querySelector('.nu-list-foot');
+    if (foot?.parentElement) foot.parentElement.insertBefore(note, foot);
+    window.setTimeout(() => note.remove(), 8000);
+  };
+
   const applyFreshThreads = (freshPage: ParsedGroupPage): void => {
     const list = wrap.querySelector('.nu-thread-list');
     if (!list) return;
@@ -4666,6 +4832,13 @@ function renderGroupShell(
     reads = loadTopicReads();
     const prevById = new Map<string, ParsedGroupThread>();
     for (const t of threads) prevById.set(t.topicId, t);
+
+    // 数一下这次刷新到底有几栋楼涨了回复数（只用来做软提示）
+    let grown = 0;
+    for (const t of freshPage.threads) {
+      const prev = prevById.get(t.topicId);
+      if (prev && t.replies > prev.replies) grown += 1;
+    }
 
     const freshIds = new Set(freshPage.threads.map((t) => t.topicId));
     const nextThreads: ParsedGroupThread[] = [
@@ -4732,6 +4905,7 @@ function renderGroupShell(
 
     threads.length = 0;
     threads.push(...nextThreads);
+    if (grown > 0) showUpdateNote(grown);
     if (!hasLoadedExtraPages) {
       nextPageUrl = freshPage.nextPageUrl;
       refreshFoot();
@@ -5646,7 +5820,14 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
       if (manual) showMiniToast(shadow, status);
     } finally {
       busy = false;
+      // 原地重绘：保住滚动位置，不整页重载
+      const y = window.scrollY || 0;
       paint();
+      try {
+        window.scrollTo?.(0, y);
+      } catch {
+        /* 测试环境没有 scrollTo */
+      }
     }
   };
 

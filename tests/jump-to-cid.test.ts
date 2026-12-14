@@ -86,8 +86,9 @@ describe('从通知点进来：定位到那条回复，但不记进度', () => {
     expect(loadTopicReads()['901']).toBeUndefined();
     // 也不写阅读位置（分界线不动）
     expect(readCachedTopic('901')?.readFloor ?? 0).toBe(0);
-    // 有明确提示，用户知道这次不记
+    // 有明确提示（顶部提示条 + toast），用户知道这次不记
     expect(shadow.textContent).toContain('不记阅读进度');
+    expect(shadow.querySelector('.nu-jump-hint')?.textContent).toContain('定位查看中');
   });
 
   it('目标在后面的页时先翻页再定位，翻页同样不记进度', async () => {

@@ -251,3 +251,44 @@ describe('豆瓣 App 链接还原', () => {
     expect(rewriteAppLinks(doc)).toBe(0);
   });
 });
+
+describe('组内「只看精华」', () => {
+  const ELITE_HTML = `<!doctype html><html><body>
+    <div id="group-info"><h1>我离不开音综</h1></div>
+    <table class="olt">
+      <tr><td class="title"><a href="/group/topic/901/">普通楼</a></td><td><a href="/people/a/">甲</a></td><td>10</td><td class="time">12-11 10:00</td></tr>
+      <tr><td class="title"><a href="/group/topic/902/">加精楼</a><span class="elite">精</span></td><td><a href="/people/b/">乙</a></td><td>20</td><td class="time">12-11 11:00</td></tr>
+    </table>
+  </body></html>`;
+
+  it('点「只看精华」只留下加精的楼，再点恢复全部', () => {
+    const dom = new JSDOM(ELITE_HTML, { url: 'https://www.douban.com/group/728481/' });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+    const storage = new Map<string, unknown>();
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      storage: {
+        local: {
+          get: async (keys: string[]) =>
+            Object.fromEntries(keys.filter((k) => storage.has(k)).map((k) => [k, storage.get(k)])),
+          set: async (items: Record<string, unknown>) => {
+            for (const [k, v] of Object.entries(items)) storage.set(k, v);
+          },
+        },
+      },
+    };
+    installNativeViews();
+    const shadow = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
+
+    const tids = (): string[] =>
+      Array.from(shadow.querySelectorAll('.nu-thread-card')).map((el) => el.getAttribute('data-tid') ?? '');
+    expect(tids()).toEqual(['901', '902']);
+
+    shadow.querySelector<HTMLElement>('[data-gact="elite"]')!.click();
+    expect(tids()).toEqual(['902']);
+    expect(shadow.querySelector<HTMLElement>('[data-gact="elite"]')!.classList.contains('on')).toBe(true);
+
+    shadow.querySelector<HTMLElement>('[data-gact="elite"]')!.click();
+    expect(tids()).toEqual(['901', '902']);
+  });
+});
