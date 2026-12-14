@@ -78,6 +78,16 @@ function boot(seedCaches = true, theme = 'light'): Booted {
         url: 'https://www.douban.com/group/topic/508297693/?start=0#6874719914',
       },
     ]);
+    writeMineCache(MINE_KEYS.publish, [
+      {
+        topicId: '300273307',
+        title: '部分华语歌手三大音乐平台粉丝增量统计',
+        url: 'https://www.douban.com/group/topic/300273307/',
+        replies: 40,
+        lastReply: '2023-12-21',
+        groupName: '我离不开音综',
+      },
+    ]);
     writeMineCache(MINE_KEYS.dm, [
       {
         id: '140152931',
@@ -147,12 +157,12 @@ describe('「我的」页：三段 + 列表 + 跳转', () => {
   it('默认打开「豆列」，三段标题带数量', () => {
     const { shadow } = boot();
     expect(shadow.textContent).toContain('我创建的豆列');
-    expect(chips(shadow)).toEqual(['豆列 2', '获赞 1', '回复 1', '私信 1']);
+    expect(chips(shadow)).toEqual(['豆列 2', '获赞 1', '回复 1', '私信 1', '我发的 1', '我回过的 0']);
   });
 
   it('工具条不再堆一排 chips：三段等宽 + 刷新/更多两个图标', () => {
     const { shadow } = boot();
-    expect(shadow.querySelectorAll('.nu-mine-tabs .nu-mine-tab')).toHaveLength(4);
+    expect(shadow.querySelectorAll('.nu-mine-tabs .nu-mine-tab')).toHaveLength(7); // 6 段 + 账号设置入口
     expect(shadow.querySelectorAll('.nu-mine-icon')).toHaveLength(2);
     // 导出与原网页收进「⋯」抽屉，主界面不再有这些按钮
     expect(shadow.querySelector('[data-mine="export-md"]')).toBeNull();
@@ -224,6 +234,25 @@ describe('「我的」页：私信段', () => {
 
     shadow.querySelector<HTMLElement>('[data-mine="open-dm"]')!.click();
     expect(opened).toEqual(['https://www.douban.com/doumail/140152931/']);
+  });
+});
+
+describe('「我的」页：我发的 / 我回过的 / 账号设置', () => {
+  it('我发的帖：标题 + 组名 + 回复数，点开走原生桥进楼', () => {
+    const { shadow, opened } = boot();
+    shadow.querySelector<HTMLElement>('[data-mine="tab"][data-tab="publish"]')!.click();
+    expect(shadow.textContent).toContain('我发起的帖子');
+    expect(shadow.textContent).toContain('部分华语歌手三大音乐平台粉丝增量统计');
+    expect(shadow.textContent).toContain('40 回复');
+
+    shadow.querySelector<HTMLElement>('[data-mine="open-topic"]')!.click();
+    expect(opened).toEqual(['https://www.douban.com/group/topic/300273307/']);
+  });
+
+  it('账号设置入口打开豆瓣账号页（套壳会接管）', () => {
+    const { shadow, opened } = boot();
+    shadow.querySelector<HTMLElement>('[data-mine="account"]')!.click();
+    expect(opened).toEqual(['https://www.douban.com/accounts/']);
   });
 });
 

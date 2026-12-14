@@ -985,7 +985,13 @@ class MainActivity : AppCompatActivity() {
                 optionsWebView.visibility == View.VISIBLE -> optionsWebView.reload()
                 swipeUtility.visibility == View.VISIBLE -> utilityWebView.reload()
                 swipeMine.visibility == View.VISIBLE -> mineWebView.reload()
-                swipeDetail.visibility == View.VISIBLE -> detailWebView.reload()
+                // 详情层如果是楼内页：刷新按钮 = 把缓存里的页全部载入（不发请求、不丢进度）；
+                // 不是楼内页（豆列 / 账号设置等）才整页重载。
+                swipeDetail.visibility == View.VISIBLE ->
+                    detailWebView.evaluateJavascript(
+                        "(function(){if(window.__daLoadAllCached){window.__daLoadAllCached();}else{location.reload();}})();",
+                        null
+                    )
                 else -> mainWebView.reload()
             }
         }
@@ -1010,12 +1016,6 @@ class MainActivity : AppCompatActivity() {
                     true
                 }
 
-                R.id.nav_account -> {
-                    lastWebTabId = R.id.nav_account
-                    if (swipeDetail.visibility == View.VISIBLE) closeDetailPage()
-                    showUtilityTab("account", DoubanRouter.ACCOUNT_URL)
-                    true
-                }
                 R.id.nav_ai -> {
                     showOptionsTab("")
                     true
@@ -1044,9 +1044,6 @@ class MainActivity : AppCompatActivity() {
                     if (swipeMine.visibility == View.VISIBLE) mineWebView.reload()
                 }
 
-                R.id.nav_account -> {
-                    showUtilityTab("account", DoubanRouter.ACCOUNT_URL, forceReload = true)
-                }
             }
         }
     }

@@ -122,13 +122,15 @@ describe('账号设置套壳', () => {
     expect(opened[0]).toContain('update_password');
   });
 
-  it('javascript: 的操作（换头像）切回原网页', () => {
-    const { shadow, leftNative } = boot(ACCOUNT_HTML, 'https://accounts.douban.com/passport/setting');
+  it('javascript: 的操作（换头像）只收起本页套壳，不动整个 App 的模式', () => {
+    const { dom, shadow, leftNative } = boot(ACCOUNT_HTML, 'https://accounts.douban.com/passport/setting');
     const avatarBtn = Array.from(shadow.querySelectorAll<HTMLElement>('[data-acc="act"]')).find((el) =>
       (el.textContent ?? '').includes('更换头像'),
     )!;
     avatarBtn.click();
-    expect(leftNative).toEqual([true]);
+    // 壳被卸掉（这一页显示原网页），但没有把全局切成原网页模式
+    expect(dom.window.document.getElementById('da-native-root')).toBeNull();
+    expect(leftNative).toEqual([]);
   });
 });
 

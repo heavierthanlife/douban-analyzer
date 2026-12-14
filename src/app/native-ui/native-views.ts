@@ -60,8 +60,10 @@ import {
   type DoumailEntry,
   type MineTab,
   type MyDoulist,
+  type MyTopicRow,
   type NoticeEntry,
 } from './mine-data.js';
+import { isMyTopicsUrl, myTopicsKindOf, parseMyTopicsFromDoc } from './my-topics-parser.js';
 import {
   countNoticeNodes,
   parseDoumailFromDoc,
@@ -1676,7 +1678,7 @@ const NATIVE_UI_CSS = `
   border-radius: 10px;
   transition: outline-color 0.3s ease;
 }
-.nu-mine-bar { display: flex; align-items: center; gap: 6px; }
+.nu-mine-bar { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
 .nu-mine-tabs { display: flex; flex: 1 1 auto; min-width: 0; gap: 4px; }
 .nu-mine-tab {
   flex: 1 1 0;
@@ -4512,6 +4514,40 @@ function renderTopicShell(
     });
   }
 
+  /**
+   * 顶栏刷新按钮在楼内 = 把缓存里的页全部铺出来。
+   *
+   * 不再整页重载：重载会丢当前页、丢滚动位置，而用户多半只想看「我缓存过的那些页」。
+   * 缓存里有洞也不怕 —— 页面上的「第 N 页还没缓存」按钮照旧能单独补。
+   */
+  const loadAllCached = (): void => {
+    const cached = readCachedTopic(post.topicId);
+    if (!cached) {
+      showMiniToast(shadow, '这栋楼还没有缓存');
+      return;
+    }
+    totalPages = Math.max(totalPages, cached.totalPages || 0);
+    const starts = cachedPageStarts(cached);
+    let added = 0;
+    for (const start of starts) {
+      if (pages.has(start)) continue;
+      const list = cached.pages[String(start)]?.comments;
+      if (list && list.length > 0) {
+        pages.set(start, [...list]);
+        added += 1;
+      }
+    }
+    if (added === 0) {
+      showMiniToast(shadow, `缓存里的 ${starts.length} 页都已经在页面上了`);
+      return;
+    }
+    const anchor = captureAnchor();
+    paint();
+    restoreAnchor(anchor);
+    showMiniToast(shadow, `已载入 ${added} 页缓存（缓存共 ${starts.length} 页）`);
+  };
+  (window as unknown as { __daLoadAllCached?: () => void }).__daLoadAllCached = loadAllCached;
+
   return {
     setDark: (dark: boolean) => {
       wrap.classList.toggle('dark', dark);
@@ -5657,6 +5693,11 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
   let dmUnread = 0;
   let dmLoaded = dms.length > 0;
   let dmBusy = false;
+  let publishRows: MyTopicRow[] = readMineCache<MyTopicRow>(MINE_KEYS.publish)?.items ?? [];
+  let replyRows: MyTopicRow[] = readMineCache<MyTopicRow>(MINE_KEYS.reply)?.items ?? [];
+  let publishLoaded = publishRows.length > 0;
+  let replyLoaded = replyRows.length > 0;
+  let topicsBusy = false;
   const syncedAt: Partial<Record<MineTab, number>> = {
     doulists: readMineCache(MINE_KEYS.doulists)?.updatedAt || 0,
     likes: readMineCache(MINE_KEYS.likes)?.updatedAt || 0,
@@ -5775,6 +5816,63 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
     }
   };
 
+  /** 「我发起的 / 我回复过的」：uid 一律动态取（绝不硬编码，别人装也能查到自己的） */
+  const readMyTopics = async (kind: 'publish' | 'reply'): Promise<MyTopicRow[]> => {
+    if (isMyTopicsUrl(window.location.href) && myTopicsKindOf(window.location.href) === kind) {
+      return parseMyTopicsFromDoc(document, window.location.href);
+    }
+    const uid = await resolveUid();
+    if (!uid) {
+      recordAction('mine-topics', 'no-uid');
+      return [];
+    }
+    const url = `https://www.douban.com/group/people/${uid}/${kind}`;
+    const html = await fetchHtmlViaIframe(url, 9000, 900);
+    if (!html) {
+      recordAction('mine-topics', `iframe-empty kind=${kind} uid=${uid}`);
+      return [];
+    }
+    const list = parseMyTopicsFromDoc(parseHtml(html), url);
+    recordAction('mine-topics', `kind=${kind} uid=${uid} found=${list.length}`);
+    return list;
+  };
+
+  /** 这两段按需加载：第一次切过去才抓 */
+  const loadTopics = async (kind: 'publish' | 'reply', manual = false): Promise<void> => {
+    if (topicsBusy) return;
+    topicsBusy = true;
+    paint();
+    const now = Date.now();
+    try {
+      const rows = await readMyTopics(kind);
+      if (rows.length > 0) {
+        const trimmed = rows.slice(0, MINE_CACHE_MAX);
+        if (kind === 'publish') {
+          publishRows = trimmed;
+          publishLoaded = true;
+          writeMineCache(MINE_KEYS.publish, publishRows, now);
+          syncedAt.publish = now;
+        } else {
+          replyRows = trimmed;
+          replyLoaded = true;
+          writeMineCache(MINE_KEYS.reply, replyRows, now);
+          syncedAt.reply = now;
+        }
+      }
+      status =
+        rows.length > 0
+          ? `${kind === 'publish' ? '我发的帖' : '我回过的帖'} ${rows.length} 条`
+          : '这次没读到列表';
+      if (manual) showMiniToast(shadow, status);
+    } catch (err) {
+      status = `读取失败：${err instanceof Error ? err.message : String(err)}`;
+      if (manual) showMiniToast(shadow, status);
+    } finally {
+      topicsBusy = false;
+      paint();
+    }
+  };
+
   const refresh = async (manual = false): Promise<void> => {
     if (busy) return;
     busy = true;
@@ -5795,6 +5893,8 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
       }
 
       if (tab === 'dm') await loadDm();
+      if (tab === 'publish') await loadTopics('publish');
+      if (tab === 'reply') await loadTopics('reply');
 
       const freshDoulists = await readDoulists();
       if (freshDoulists.length > 0) {
@@ -5832,7 +5932,7 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
   };
 
   const exportCache = (format: 'md' | 'json'): void => {
-    const input = { doulists, likes, replies, dms, syncedAt };
+    const input = { doulists, likes, replies, dms, publish: publishRows, reply: replyRows, syncedAt };
     const text = format === 'md' ? buildMineMarkdown(input) : buildMineJson(input);
     const name = mineExportFilename(format);
     const mime = format === 'md' ? 'text/markdown;charset=utf-8' : 'application/json;charset=utf-8';
@@ -5988,6 +6088,28 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
         .join('');
     }
 
+    if (tab === 'publish' || tab === 'reply') {
+      const rows = tab === 'publish' ? publishRows : replyRows;
+      if (rows.length === 0) {
+        return `<div class="nu-mine-empty">${
+          topicsBusy ? '正在读取…' : `还没有读到${tab === 'publish' ? '你发起的帖子' : '你回复过的帖子'}。`
+        }<br />点上面的「↻ 刷新」可以再读一次。</div>`;
+      }
+      return rows
+        .map(
+          (t) => `<button class="nu-mine-row" data-mine="open-topic" data-url="${escapeHtml(t.url)}">
+            <div class="nu-mine-main">
+              <div class="nu-mine-title">${escapeHtml(t.title)}</div>
+              <div class="nu-mine-sub">${escapeHtml(
+                [t.groupName, t.replies > 0 ? `${t.replies} 回复` : '', t.lastReply].filter(Boolean).join(' · '),
+              )}</div>
+            </div>
+            <span class="nu-mine-go">去看 ›</span>
+          </button>`,
+        )
+        .join('');
+    }
+
     const list = tab === 'likes' ? likes : replies;
     if (list.length === 0) {
       return `<div class="nu-mine-empty">${
@@ -6022,25 +6144,51 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
       const at = syncedAt[k] ?? 0;
       return at > 0 ? `${Math.max(1, Math.round((Date.now() - at) / 60000))} 分钟前` : '未同步';
     };
-    const list = tab === 'likes' ? likes : tab === 'replies' ? replies : tab === 'dm' ? dms : doulists;
+    const list =
+      tab === 'likes'
+        ? likes
+        : tab === 'replies'
+          ? replies
+          : tab === 'dm'
+            ? dms
+            : tab === 'publish'
+              ? publishRows
+              : tab === 'reply'
+                ? replyRows
+                : doulists;
     wrap.innerHTML = `
       <div class="nu-sticky nu-mine-bar">
-        <div class="nu-mine-tabs">
-          <button class="nu-mine-tab ${tab === 'doulists' ? 'on' : ''}" data-mine="tab" data-tab="doulists">豆列 ${
-            doulists.length
-          }</button>
-          <button class="nu-mine-tab ${tab === 'likes' ? 'on' : ''}" data-mine="tab" data-tab="likes" title="赞了我的回应">获赞 ${
-            likes.length
-          }</button>
-          <button class="nu-mine-tab ${tab === 'replies' ? 'on' : ''}" data-mine="tab" data-tab="replies" title="回复了我">回复 ${
-            replies.length
-          }</button>
-          <button class="nu-mine-tab ${tab === 'dm' ? 'on' : ''}" data-mine="tab" data-tab="dm" title="我的私信">私信 ${
-            dms.length
-          }</button>
+        <div class="nu-bar-row">
+          <div class="nu-mine-tabs">
+            <button class="nu-mine-tab ${tab === 'doulists' ? 'on' : ''}" data-mine="tab" data-tab="doulists">豆列 ${
+              doulists.length
+            }</button>
+            <button class="nu-mine-tab ${tab === 'likes' ? 'on' : ''}" data-mine="tab" data-tab="likes" title="赞了我的回应">获赞 ${
+              likes.length
+            }</button>
+            <button class="nu-mine-tab ${tab === 'replies' ? 'on' : ''}" data-mine="tab" data-tab="replies" title="回复了我">回复 ${
+              replies.length
+            }</button>
+            <button class="nu-mine-tab ${tab === 'dm' ? 'on' : ''}" data-mine="tab" data-tab="dm" title="我的私信">私信 ${
+              dms.length
+            }</button>
+          </div>
+          <button class="nu-mine-icon" data-mine="refresh" ${busy || topicsBusy || dmBusy ? 'disabled' : ''} title="${
+            busy || topicsBusy || dmBusy ? '刷新中…' : '刷新'
+          }">↻</button>
+          <button class="nu-mine-icon" data-mine="more" title="更多（导出 / 原网页）">⋯</button>
         </div>
-        <button class="nu-mine-icon" data-mine="refresh" ${busy ? 'disabled' : ''} title="${busy ? '刷新中…' : '刷新'}">↻</button>
-        <button class="nu-mine-icon" data-mine="more" title="更多（导出 / 原网页）">⋯</button>
+        <div class="nu-bar-row">
+          <div class="nu-mine-tabs">
+            <button class="nu-mine-tab ${tab === 'publish' ? 'on' : ''}" data-mine="tab" data-tab="publish" title="我发起的帖子">我发的 ${
+              publishRows.length
+            }</button>
+            <button class="nu-mine-tab ${tab === 'reply' ? 'on' : ''}" data-mine="tab" data-tab="reply" title="我回复过的帖子">我回过的 ${
+              replyRows.length
+            }</button>
+            <button class="nu-mine-tab" data-mine="account" title="豆瓣账号设置（只读套壳）">账号设置 ›</button>
+          </div>
+        </div>
       </div>
 
       <div class="nu-mine-head">
@@ -6051,7 +6199,11 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
               ? '赞了我的回应'
               : tab === 'replies'
                 ? '回复了我'
-                : `我的私信${dmUnread > 0 ? `（${dmUnread} 未读）` : ''}`
+                : tab === 'dm'
+                  ? `我的私信${dmUnread > 0 ? `（${dmUnread} 未读）` : ''}`
+                  : tab === 'publish'
+                    ? '我发起的帖子'
+                    : '我回复过的帖子'
         }</span>
         <span class="nu-sub">同步：${syncText(tab)} · 共 ${list.length} 条</span>
       </div>
@@ -6067,10 +6219,19 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
     const act = el.dataset['mine'];
     if (act === 'tab') {
       const next = el.dataset['tab'];
-      if (next === 'doulists' || next === 'likes' || next === 'replies' || next === 'dm') {
+      if (
+        next === 'doulists' ||
+        next === 'likes' ||
+        next === 'replies' ||
+        next === 'dm' ||
+        next === 'publish' ||
+        next === 'reply'
+      ) {
         tab = next;
         paint();
         if (tab === 'dm' && !dmLoaded) void loadDm();
+        if (tab === 'publish' && !publishLoaded) void loadTopics('publish');
+        if (tab === 'reply' && !replyLoaded) void loadTopics('reply');
       }
     } else if (act === 'refresh') {
       void refresh(true);
@@ -6086,6 +6247,11 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
       const id = el.dataset['id'] ?? '';
       const hit = doulists.find((d) => d.id === id);
       if (hit) openDoulist(hit);
+    } else if (act === 'account') {
+      openInApp('https://www.douban.com/accounts/');
+    } else if (act === 'open-topic') {
+      const url = el.dataset['url'] ?? '';
+      if (url) openInApp(url);
     } else if (act === 'open-dm') {
       const id = el.dataset['id'] ?? '';
       if (id) openInApp(`https://www.douban.com/doumail/${id}/`);
@@ -6517,14 +6683,28 @@ export function installNativeViews(): NativeUiController {
       bridge?.setNativeUiMode?.(false);
     };
 
+    /**
+     * 只收起「这一页」的准原生界面，不动全局模式。
+     *
+     * 豆列页 / 账号设置页的「原网页」以前调全局 switchOriginal，会把整个 App 切成原网页，
+     * 连小组 tab 也变 —— 用户回到小组还得手动切回来。这里只卸掉本页的壳，
+     * 重新进入这一页时会自动重新挂上。
+     */
+    const showOriginalLocal = (): void => {
+      document.getElementById(NATIVE_HOST_ID)?.remove();
+      setHideOriginalPage(false);
+      clearBootMask();
+      setNativePullGesture('topic', false);
+    };
+
     viewShell = topicData
       ? renderTopicShell(shadow, topicData, switchOriginal)
       : isMine
         ? renderMineShell(shadow, switchOriginal)
         : isDoulist && doulistData
-          ? renderDoulistShell(shadow, doulistData, switchOriginal)
+          ? renderDoulistShell(shadow, doulistData, showOriginalLocal)
           : isAccount && accountData
-            ? renderAccountShell(shadow, accountData, switchOriginal)
+            ? renderAccountShell(shadow, accountData, showOriginalLocal)
         : isDirectory
           ? renderMyGroupsShell(shadow, dirGroups ?? [], href, switchOriginal)
         : renderGroupShell(shadow, groupData!, switchOriginal);
