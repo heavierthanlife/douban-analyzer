@@ -66,7 +66,6 @@ class BridgeHost(
     @Volatile var engineReady: Boolean = false
     @Volatile var mainWebView: WebView? = null
     @Volatile var detailWebView: WebView? = null
-    @Volatile var utilityWebView: WebView? = null
     @Volatile var optionsWebView: WebView? = null
     @Volatile var engineWebView: WebView? = null
     @Volatile var mineWebView: WebView? = null
@@ -75,7 +74,6 @@ class BridgeHost(
     @Volatile var isDarkMode: Boolean = false
     @Volatile var mainOverlayOpen: Boolean = false
     @Volatile var detailOverlayOpen: Boolean = false
-    @Volatile var utilityOverlayOpen: Boolean = false
     @Volatile var mineOverlayOpen: Boolean = false
 
     /**
@@ -85,7 +83,6 @@ class BridgeHost(
      */
     @Volatile var mainPullGesture: Boolean = false
     @Volatile var detailPullGesture: Boolean = false
-    @Volatile var utilityPullGesture: Boolean = false
     @Volatile var minePullGesture: Boolean = false
     @Volatile var currentUserAgent: String =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -93,7 +90,6 @@ class BridgeHost(
     fun setOverlayOpen(role: String, open: Boolean) {
         when (role) {
             "detail" -> detailOverlayOpen = open
-            "utility" -> utilityOverlayOpen = open
             "mine" -> mineOverlayOpen = open
             else -> mainOverlayOpen = open
         }
@@ -123,7 +119,6 @@ class BridgeHost(
     fun setPullGesture(role: String, on: Boolean) {
         when (role) {
             "detail" -> detailPullGesture = on
-            "utility" -> utilityPullGesture = on
             "mine" -> minePullGesture = on
             else -> mainPullGesture = on
         }
@@ -134,7 +129,6 @@ class BridgeHost(
         "options" -> optionsWebView
         "mine" -> mineWebView
         "detail" -> detailWebView
-        "utility" -> utilityWebView
         else -> mainWebView
     }
 

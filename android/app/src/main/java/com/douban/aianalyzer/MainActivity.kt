@@ -52,12 +52,10 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var mainWebView: WebView
     private lateinit var detailWebView: WebView
-    private lateinit var utilityWebView: WebView
     private lateinit var optionsWebView: WebView
     private lateinit var engineWebView: WebView
     private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var swipeDetail: SwipeRefreshLayout
-    private lateinit var swipeUtility: SwipeRefreshLayout
     private lateinit var swipeMine: SwipeRefreshLayout
     private lateinit var mineWebView: WebView
     private lateinit var progressBar: ProgressBar
@@ -80,7 +78,6 @@ class MainActivity : AppCompatActivity() {
     /** 当前原生壳配色对应的主题名（light/dark/mint/sepia/ocean/night），切层时据此重套 */
     private var currentTheme: String = "light"
     private var lastWebTabId: Int = R.id.nav_group
-    private var lastUtilityKind: String = ""
 
     /** 帖子详情层的入口页与它下面原来那一层：返回时精确回到原来那一页，而不是一律回小组 */
     private var detailEntryUrl = ""
@@ -95,8 +92,6 @@ class MainActivity : AppCompatActivity() {
     private var detailUserNavigated = false
     private var detailOriginLayer = "main"
 
-    /** 私信/设置层切 Tab 时清一次历史，避免「返回」在几个 Tab 之间来回弹 */
-    private var pendingUtilityHistoryClear = false
 
     /** 根页连按两次返回才退出 */
     private var lastBackPressedAt = 0L
@@ -273,7 +268,6 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         mainWebView.destroy()
         detailWebView.destroy()
-        utilityWebView.destroy()
         optionsWebView.destroy()
         engineWebView.destroy()
         super.onDestroy()
@@ -301,12 +295,10 @@ class MainActivity : AppCompatActivity() {
 
         mainWebView = findViewById(R.id.web_main)
         detailWebView = findViewById(R.id.web_detail)
-        utilityWebView = findViewById(R.id.web_utility)
         optionsWebView = findViewById(R.id.web_options)
         engineWebView = WebView(this)
         swipeRefresh = findViewById(R.id.swipe_refresh)
         swipeDetail = findViewById(R.id.swipe_detail)
-        swipeUtility = findViewById(R.id.swipe_utility)
         swipeMine = findViewById(R.id.swipe_mine)
         mineWebView = findViewById(R.id.web_mine)
         progressBar = findViewById(R.id.progress_bar)
@@ -335,7 +327,6 @@ class MainActivity : AppCompatActivity() {
                 if (paletteOf(currentTheme).dark != dark) applyShellTheme(if (dark) "dark" else "light")
                 mainWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
                 detailWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
-                utilityWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
             },
             onContentReady = { layer -> finishContentLoad(layer) },
             onOpenExternal = { url -> openExternal(url) },
@@ -345,7 +336,7 @@ class MainActivity : AppCompatActivity() {
                 bridgeHost.isDarkMode = isDarkMode
                 applyShellTheme(theme)
                 // 「我的」「豆瓣设置」这些常驻 WebView 不会重新加载，得叫它们一声才会换色
-                for (wv in listOf(mainWebView, detailWebView, utilityWebView, mineWebView, optionsWebView)) {
+                for (wv in listOf(mainWebView, detailWebView, mineWebView, optionsWebView)) {
                     wv.evaluateJavascript(
                         "window.__daApplyTheme&&window.__daApplyTheme();" +
                             "window.__DA_APPLY_THEME__&&window.__DA_APPLY_THEME__();",
@@ -355,7 +346,7 @@ class MainActivity : AppCompatActivity() {
             },
             onOpenInApp = { url ->
                 // 走 App 内的详情层，不跳出浏览器。
-                // 不要在这里切底栏：详情层会自己记住「从哪一层点进来的」（main / mine / utility），
+                // 不要在这里切底栏：详情层会自己记住「从哪一层点进来的」（main / mine），
                 // 以前强行切到小组，导致从「我的 → 豆列」点进去再返回会掉回小组列表。
                 openDetailPage(url)
             },
@@ -365,14 +356,12 @@ class MainActivity : AppCompatActivity() {
                 updateLayoutModeLabel()
                 mainWebView.evaluateJavascript("window.__daSetNativeUi?.($on);", null)
                 detailWebView.evaluateJavascript("window.__daSetNativeUi?.($on);", null)
-                utilityWebView.evaluateJavascript("window.__daSetNativeUi?.($on);", null)
             }
         )
         bridgeHost.isResponsiveMode = true
         bridgeHost.isNativeUiMode = isNativeUiMode
         bridgeHost.mainWebView = mainWebView
         bridgeHost.detailWebView = detailWebView
-        bridgeHost.utilityWebView = utilityWebView
         bridgeHost.optionsWebView = optionsWebView
         bridgeHost.mineWebView = mineWebView
         bridgeHost.engineWebView = engineWebView
@@ -449,21 +438,17 @@ class MainActivity : AppCompatActivity() {
         rootLayout.setBackgroundColor(bgSurface)
         swipeRefresh.setBackgroundColor(bgSurface)
         swipeDetail.setBackgroundColor(bgSurface)
-        swipeUtility.setBackgroundColor(bgSurface)
         swipeMine.setBackgroundColor(bgSurface)
         // 下拉刷新的圆形进度底色也别再是白的
         swipeRefresh.setProgressBackgroundColorSchemeColor(bgBar)
         swipeDetail.setProgressBackgroundColorSchemeColor(bgBar)
-        swipeUtility.setProgressBackgroundColorSchemeColor(bgBar)
         swipeMine.setProgressBackgroundColorSchemeColor(bgBar)
         swipeRefresh.setColorSchemeColors(accent)
         swipeDetail.setColorSchemeColors(accent)
-        swipeUtility.setColorSchemeColors(accent)
         swipeMine.setColorSchemeColors(accent)
         // WebView 自己也有底色：不设的话深色主题下页面边缘/加载中会漏出一块白
         mainWebView.setBackgroundColor(bgSurface)
         detailWebView.setBackgroundColor(bgSurface)
-        utilityWebView.setBackgroundColor(bgSurface)
         mineWebView.setBackgroundColor(bgSurface)
         optionsWebView.setBackgroundColor(bgSurface)
         engineWebView.setBackgroundColor(bgSurface)
@@ -565,12 +550,6 @@ class MainActivity : AppCompatActivity() {
                 if (DoubanRouter.isDoubanFeedHome(url)) {
                     when (layer) {
                         "detail" -> closeDetailPage()
-                        "utility" -> {
-                            bottomNav.selectedItemId = R.id.nav_group
-                            showGroupTab()
-                            setUa(mainWebView, desktopUserAgent)
-                            mainWebView.loadUrl(DoubanRouter.GROUP_HOME)
-                        }
                         else -> {
                             setUa(view, desktopUserAgent)
                             view.loadUrl(DoubanRouter.GROUP_HOME)
@@ -585,13 +564,6 @@ class MainActivity : AppCompatActivity() {
                 if (layer != "detail" && DoubanRouter.isTopicUrl(full)) {
                     // 不开新 Tab、不切换底栏：返回时原样回到点进来时那一页
                     openDetailPage(full)
-                    return true
-                }
-                if (layer == "utility" && DoubanRouter.isDoubanHost(full) && (Uri.parse(full).path ?: "").lowercase().startsWith("/group")) {
-                    bottomNav.selectedItemId = R.id.nav_group
-                    showGroupTab()
-                    closeDetailPage()
-                    loadDoubanUrl(mainWebView, full)
                     return true
                 }
                 if (full != url) {
@@ -642,10 +614,6 @@ class MainActivity : AppCompatActivity() {
                 beginContentLoad(layer)
                 if (DoubanRouter.isDoubanFeedHome(url)) {
                     view.stopLoading()
-                    if (layer == "utility") {
-                        bottomNav.selectedItemId = R.id.nav_group
-                        showGroupTab()
-                    }
                     setUa(mainWebView, desktopUserAgent)
                     mainWebView.loadUrl(DoubanRouter.GROUP_HOME)
                     return
@@ -686,11 +654,6 @@ class MainActivity : AppCompatActivity() {
                     view.post {
                         if (samePage(view.url ?: "", detailEntryUrl)) view.clearHistory()
                     }
-                }
-                // 私信/设置切 Tab 后清一次历史，避免「返回」在两个 Tab 之间来回弹
-                if (layer == "utility" && pendingUtilityHistoryClear) {
-                    pendingUtilityHistoryClear = false
-                    view.post { view.clearHistory() }
                 }
 
                 if (isActiveLayer(layer)) {
@@ -736,7 +699,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun isActiveLayer(layer: String): Boolean {
         if (optionsWebView.visibility == View.VISIBLE) return false
-        if (swipeUtility.visibility == View.VISIBLE) return layer == "utility"
         if (swipeDetail.visibility == View.VISIBLE) return layer == "detail"
         if (swipeMine.visibility == View.VISIBLE) return layer == "mine"
         return layer == "main"
@@ -814,19 +776,7 @@ class MainActivity : AppCompatActivity() {
         swipeDetail.setColorSchemeColors(ContextCompat.getColor(this, R.color.douban_green))
         swipeDetail.setOnRefreshListener { detailWebView.reload() }
 
-        // 5. 独立功能页 WebView（私信 / 豆瓣设置）：切走再回小组不丢失当前组或楼
-        configureBaseSettings(utilityWebView)
-        setUa(utilityWebView, desktopUserAgent)
-        utilityWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "utility"), "__DA_ANDROID__")
-        utilityWebView.webViewClient = buildDoubanWebClient(layer = "utility", swipe = swipeUtility)
-        utilityWebView.webChromeClient = buildDoubanChromeClient(layer = "utility")
-        swipeUtility.setOnChildScrollUpCallback { _, _ ->
-            bridgeHost.utilityPullGesture || bridgeHost.utilityOverlayOpen || utilityWebView.scrollY > 0
-        }
-        swipeUtility.setColorSchemeColors(ContextCompat.getColor(this, R.color.douban_green))
-        swipeUtility.setOnRefreshListener { utilityWebView.reload() }
-
-        // 6. 「我的」WebView（豆列 / 获赞 / 收到回复）：独立一层，切走再回来不重载
+        // 5. 「我的」WebView（豆列 / 获赞 / 收到回复）：独立一层，切走再回来不重载
         configureBaseSettings(mineWebView)
         installBootMask(mineWebView)
         setUa(mineWebView, desktopUserAgent)
@@ -842,16 +792,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun openDetailPage(url: String) {
         // 记住「底下原来是哪一层」：从私信点进楼，返回就该回到私信，而不是被拽回小组
-        detailOriginLayer = when {
-            swipeUtility.visibility == View.VISIBLE -> "utility"
-            swipeMine.visibility == View.VISIBLE -> "mine"
-            else -> "main"
-        }
+        detailOriginLayer = if (swipeMine.visibility == View.VISIBLE) "mine" else "main"
         detailEntryUrl = url
         detailEntryCleared = false
         detailUserNavigated = false
         optionsWebView.visibility = View.INVISIBLE
-        swipeUtility.visibility = View.GONE
         swipeDetail.visibility = View.VISIBLE
         // 「我的」层显示时被 bringToFront 过，详情层必须重新提到最上面才盖得住
         swipeDetail.bringToFront()
@@ -882,7 +827,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun layerView(layer: String): WebView = when (layer) {
         "detail" -> detailWebView
-        "utility" -> utilityWebView
         "mine" -> mineWebView
         else -> mainWebView
     }
@@ -924,15 +868,11 @@ class MainActivity : AppCompatActivity() {
         detailEntryCleared = false
         // 回到原来那一层：私信就在私信，小组就在小组，页面与滚动位置都不动
         when (detailOriginLayer) {
-            "utility" -> {
-                val kind = lastUtilityKind.ifBlank { "account" }
-                showUtilityTab(kind, if (kind == "account") DoubanRouter.ACCOUNT_URL else DoubanRouter.DOUMAIL_HOME)
-            }
             "mine" -> showMineTab()
             else -> showGroupTab()
         }
         detailOriginLayer = "main"
-        val activeView = if (swipeUtility.visibility == View.VISIBLE) utilityWebView else mainWebView
+        val activeView = mainWebView
         updateTopBarForUrl(activeView.url ?: "", activeView.title)
         applyShellTheme(currentTheme)
     }
@@ -981,7 +921,6 @@ class MainActivity : AppCompatActivity() {
             updateLayoutModeLabel()
             mainWebView.evaluateJavascript("window.__daSetNativeUi?.($isNativeUiMode);", null)
             detailWebView.evaluateJavascript("window.__daSetNativeUi?.($isNativeUiMode);", null)
-            utilityWebView.evaluateJavascript("window.__daSetNativeUi?.($isNativeUiMode);", null)
             Toast.makeText(
                 this,
                 if (isNativeUiMode) "已切回准原生界面" else "已切到原网页（支持完整表单/传图）",
@@ -992,7 +931,6 @@ class MainActivity : AppCompatActivity() {
         btnRefresh.setOnClickListener {
             when {
                 optionsWebView.visibility == View.VISIBLE -> optionsWebView.reload()
-                swipeUtility.visibility == View.VISIBLE -> utilityWebView.reload()
                 swipeMine.visibility == View.VISIBLE -> mineWebView.reload()
                 // 详情层如果是楼内页：刷新按钮 = 把缓存里的页全部载入（不发请求、不丢进度）；
                 // 不是楼内页（豆列 / 账号设置等）才整页重载。
@@ -1036,7 +974,7 @@ class MainActivity : AppCompatActivity() {
         bottomNav.setOnItemReselectedListener { item ->
             when (item.itemId) {
                 R.id.nav_group -> {
-                    if (optionsWebView.visibility == View.VISIBLE || swipeUtility.visibility == View.VISIBLE) {
+                    if (optionsWebView.visibility == View.VISIBLE) {
                         showGroupTab()
                         return@setOnItemReselectedListener
                     }
@@ -1059,7 +997,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun showGroupTab() {
         optionsWebView.visibility = View.INVISIBLE
-        swipeUtility.visibility = View.GONE
         swipeMine.visibility = View.GONE
         swipeRefresh.visibility = View.VISIBLE
         btnSearch.visibility = View.VISIBLE
@@ -1077,7 +1014,6 @@ class MainActivity : AppCompatActivity() {
     /** 「我的」Tab：豆列 / 获赞 / 收到回复，一个独立 WebView 一层，切走再回来不重载 */
     private fun showMineTab() {
         optionsWebView.visibility = View.INVISIBLE
-        swipeUtility.visibility = View.GONE
         swipeDetail.visibility = View.GONE
         swipeRefresh.visibility = View.GONE
         swipeMine.visibility = View.VISIBLE
@@ -1097,35 +1033,9 @@ class MainActivity : AppCompatActivity() {
         mineWebView.evaluateJavascript("window.__daApplyTheme&&window.__daApplyTheme();", null)
     }
 
-    private fun showUtilityTab(kind: String, defaultUrl: String, forceReload: Boolean = false) {
-        optionsWebView.visibility = View.INVISIBLE
-        swipeMine.visibility = View.GONE
-        swipeUtility.visibility = View.VISIBLE
-        swipeUtility.bringToFront()
-        btnSearch.visibility = View.GONE
-        btnUaMode.visibility = View.VISIBLE
-        val cur = utilityWebView.url ?: ""
-        // 只在「第一次进这个功能」或明确要求刷新时加载；
-        // 切走再切回来保持离开时所在的页面（以前按 URL 猜 kind，一不匹配就整页重载成首页）
-        val needLoad = forceReload ||
-            lastUtilityKind != kind ||
-            cur.isBlank() ||
-            cur == "about:blank"
-        lastUtilityKind = kind
-        if (needLoad) {
-            pendingUtilityHistoryClear = true
-            loadDoubanUrl(utilityWebView, defaultUrl)
-            updateTopBarForUrl(defaultUrl, null)
-        } else {
-            updateTopBarForUrl(cur, utilityWebView.title)
-        }
-        applyShellTheme(currentTheme)
-        utilityWebView.evaluateJavascript("window.__daApplyTheme&&window.__daApplyTheme();", null)
-    }
 
     private fun showOptionsTab(hash: String) {
         swipeMine.visibility = View.GONE
-        swipeUtility.visibility = View.GONE
         optionsWebView.visibility = View.VISIBLE
         optionsWebView.bringToFront()
         btnSearch.visibility = View.GONE
@@ -1220,7 +1130,6 @@ class MainActivity : AppCompatActivity() {
         val isTempPage = DoubanRouter.isDoubanHost(url) && !DoubanRouter.isCoreZone(url)
         btnBackGroup.visibility = if (isTempPage) View.VISIBLE else View.GONE
         val canStepBack = when {
-            swipeUtility.visibility == View.VISIBLE -> true
             swipeMine.visibility == View.VISIBLE -> true
             swipeDetail.visibility == View.VISIBLE -> true
             else -> mainWebView.canGoBack()
@@ -1270,7 +1179,6 @@ class MainActivity : AppCompatActivity() {
     private fun activeLayerHasJsOverlay(): Boolean {
         if (optionsWebView.visibility == View.VISIBLE) return false
         return when {
-            swipeUtility.visibility == View.VISIBLE -> bridgeHost.utilityOverlayOpen
             swipeDetail.visibility == View.VISIBLE -> bridgeHost.detailOverlayOpen
             swipeMine.visibility == View.VISIBLE -> bridgeHost.mineOverlayOpen
             else -> bridgeHost.mainOverlayOpen
@@ -1279,7 +1187,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun activeLayerView(): WebView = when {
         optionsWebView.visibility == View.VISIBLE -> optionsWebView
-        swipeUtility.visibility == View.VISIBLE -> utilityWebView
         swipeDetail.visibility == View.VISIBLE -> detailWebView
         swipeMine.visibility == View.VISIBLE -> mineWebView
         else -> mainWebView
@@ -1322,14 +1229,6 @@ class MainActivity : AppCompatActivity() {
                 closeDetailPage()
             }
             return true
-        }
-        if (swipeUtility.visibility == View.VISIBLE) {
-            if (utilityWebView.canGoBack()) {
-                utilityWebView.goBack()
-                return true
-            }
-            // 已经在根页面：不自动跳别的 tab（tab 之间只由用户手动点）
-            return confirmExit()
         }
         if (swipeMine.visibility == View.VISIBLE) {
             if (mineWebView.canGoBack()) {
