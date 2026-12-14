@@ -45,6 +45,7 @@ import {
   themeById,
   themeIsDark,
   writeTheme,
+  themeSurface,
   type ThemeName,
 } from './theme.js';
 import {
@@ -1941,7 +1942,31 @@ function syncChromeTheme(theme: ThemeName): void {
 }
 
 /**
- * 给弹层套上和当前界面一致的主题作用域。
+ * 画布底色跟着主题走。
+ *
+ * 原网页被藏掉之后，露出来的画布是 <html> 的背景（HIDE_ORIG_CSS 里写死的浅灰），
+ * 浅绿 / 米色 / 海盐三套就会露出一块不随主题变的灰底。这里在每次重绘时同步一次。
+ */
+function syncPageBackdrop(theme: ThemeName): void {
+  const el = typeof document !== 'undefined' ? document.documentElement : null;
+  if (!el) return;
+  el.classList.toggle('da-app-dark', themeIsDark(theme));
+  // HIDE_ORIG_CSS 里 html 的底色是 !important 的，内联也得带 important 才压得住
+  el.style.setProperty('background-color', themeSurface(theme), 'important');
+}
+
+/**
+ * 注册「主题变了，重绘一次」的钩子。
+ *
+ * 「我的」「豆瓣设置」「豆列内页」都是常驻 WebView：主题在小组那边改完，
+ * 这些层不会重新加载，也就不会自己换色 —— 必须由宿主叫一声。
+ * 宿主切主题后会对每个层的 WebView 调 window.__daApplyTheme?.()。
+ */
+function registerThemeApplier(fn: () => void): void {
+  (window as unknown as { __daApplyTheme?: () => void }).__daApplyTheme = fn;
+}
+
+/** 给弹层套上和当前界面一致的主题作用域。
  *
  * 弹层（抽屉 / 确认框 / 提示条）是挂到 shadow 根的，不在 .nu-wrap 里，
  * 所以拿不到 .nu-theme-scope 上的主题变量 —— 以前所有抽屉都是「明亮主题」的配色。
@@ -2517,6 +2542,7 @@ function renderTopicShell(
   };
 
   const paint = (): void => {
+    syncPageBackdrop(themeName);
     waterRank = computeWaterRank(flatComments());
     wrap.dataset['fontSize'] = fontScale;
     wrap.dataset['theme'] = themeName;
@@ -4116,6 +4142,10 @@ function renderTopicShell(
     setNativePullGesture('topic', false);
   });
 
+  registerThemeApplier(() => {
+    themeName = readTheme();
+    paint();
+  });
   paint();
   syncPullGestureMode();
   syncChromeTheme(themeName);
@@ -4483,6 +4513,7 @@ function renderGroupShell(
   let themeName: ThemeName = readTheme();
 
   const paint = (): void => {
+    syncPageBackdrop(themeName);
     wrap.dataset['theme'] = themeName;
     wrap.classList.toggle('dark', themeIsDark(themeName));
     const h = initial.header;
@@ -4736,6 +4767,10 @@ function renderGroupShell(
     }
   };
 
+  registerThemeApplier(() => {
+    themeName = readTheme();
+    paint();
+  });
   paint();
   armAutoLoad();
   syncChromeTheme(themeName);
@@ -4807,6 +4842,7 @@ function renderMyGroupsShell(
   let themeName: ThemeName = readTheme();
 
   const paint = (): void => {
+    syncPageBackdrop(themeName);
     wrap.dataset['theme'] = themeName;
     wrap.classList.toggle('dark', themeIsDark(themeName));
     // 已加入的组由 /joins 同步而来，自定义组来自本地列表；两者合并后再排序
@@ -5280,6 +5316,10 @@ function renderMyGroupsShell(
     setNativeOverlayLock('sheet', true, close);
   };
 
+  registerThemeApplier(() => {
+    themeName = readTheme();
+    paint();
+  });
   paint();
 
   void readSharedTheme().then((shared) => {
@@ -5794,6 +5834,7 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
   };
 
   const paint = (): void => {
+    syncPageBackdrop(themeName);
     wrap.dataset['theme'] = themeName;
     wrap.classList.toggle('dark', themeIsDark(themeName));
     const syncText = (k: MineTab): string => {
@@ -5875,6 +5916,10 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
     }
   });
 
+  registerThemeApplier(() => {
+    themeName = readTheme();
+    paint();
+  });
   paint();
   syncChromeTheme(themeName);
   void readSharedTheme().then((shared) => {
@@ -5983,6 +6028,7 @@ function renderDoulistShell(
   };
 
   const paint = (): void => {
+    syncPageBackdrop(themeName);
     wrap.dataset['theme'] = themeName;
     wrap.classList.toggle('dark', themeIsDark(themeName));
     const d = detail;
@@ -6043,6 +6089,10 @@ function renderDoulistShell(
     }
   });
 
+  registerThemeApplier(() => {
+    themeName = readTheme();
+    paint();
+  });
   paint();
   syncChromeTheme(themeName);
   void readSharedTheme().then((shared) => {
@@ -6109,6 +6159,7 @@ function renderAccountShell(
   };
 
   const paint = (): void => {
+    syncPageBackdrop(themeName);
     wrap.dataset['theme'] = themeName;
     wrap.classList.toggle('dark', themeIsDark(themeName));
     wrap.innerHTML = `
@@ -6150,6 +6201,10 @@ function renderAccountShell(
     }
   });
 
+  registerThemeApplier(() => {
+    themeName = readTheme();
+    paint();
+  });
   paint();
   syncChromeTheme(themeName);
   void readSharedTheme().then((shared) => {

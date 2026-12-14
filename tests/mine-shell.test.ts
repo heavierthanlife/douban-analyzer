@@ -253,3 +253,32 @@ describe('「我的」页：缓存导出', () => {
     expect(json.replies).toHaveLength(1);
   });
 });
+
+describe('主题即时跟随（常驻 WebView 不会自己重载）', () => {
+  it('调 __daApplyTheme 后立刻换成新主题，连画布底色一起换', () => {
+    const { dom, shadow } = boot(true, 'light');
+    const wrap = shadow.querySelector<HTMLElement>('.nu-wrap')!;
+    expect(wrap.dataset['theme']).toBe('light');
+    expect(dom.window.document.documentElement.style.backgroundColor).not.toBe('');
+
+    // 模拟「小组那边换了米色」：写 localStorage 后宿主叫一声
+    dom.window.localStorage.setItem('da_theme_v1', 'sepia');
+    (dom.window as unknown as { __daApplyTheme?: () => void }).__daApplyTheme?.();
+
+    expect(wrap.dataset['theme']).toBe('sepia');
+    expect(wrap.classList.contains('dark')).toBe(false);
+    // 画布底色跟着变（之前浅色三套会留一块固定灰底）
+    expect(dom.window.document.documentElement.style.backgroundColor.toLowerCase()).toContain('244');
+  });
+
+  it('切到深蓝时画布也变深，且带上 dark', () => {
+    const { dom, shadow } = boot(true, 'light');
+    dom.window.localStorage.setItem('da_theme_v1', 'night');
+    (dom.window as unknown as { __daApplyTheme?: () => void }).__daApplyTheme?.();
+
+    const wrap = shadow.querySelector<HTMLElement>('.nu-wrap')!;
+    expect(wrap.dataset['theme']).toBe('night');
+    expect(wrap.classList.contains('dark')).toBe(true);
+    expect(dom.window.document.documentElement.classList.contains('da-app-dark')).toBe(true);
+  });
+});

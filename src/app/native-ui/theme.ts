@@ -56,6 +56,27 @@ export function writeTheme(theme: ThemeName): void {
   }
 }
 
+/**
+ * 每套主题的页面底色（和 native-views 里 --nu-bg 一一对应）。
+ *
+ * 为什么要单独列一份：原网页被藏掉之后露出来的画布是 <html> 的背景色，
+ * 那段规则写在普通 CSS 里（HIDE_ORIG_CSS），拿不到 .nu-theme-scope 的变量，
+ * 所以浅色三套（浅绿/米色/海盐）会露出一块固定的灰底。这里给出精确值。
+ */
+export const THEME_SURFACES: Record<ThemeName, string> = {
+  light: '#f2f3f5',
+  dark: '#101317',
+  mint: '#eaf5ec',
+  sepia: '#f4ecdd',
+  ocean: '#e9f2f9',
+  night: '#0f1724',
+};
+
+/** 这套主题的画布底色 */
+export function themeSurface(theme: ThemeName | string): string {
+  return isThemeName(theme) ? THEME_SURFACES[theme] : THEME_SURFACES.light;
+}
+
 /** 这套主题是不是深色系（决定原网页 / AI 面板要不要一起转暗） */
 export function themeIsDark(theme: ThemeName): boolean {
   return themeById(theme).isDark;
