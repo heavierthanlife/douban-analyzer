@@ -1582,6 +1582,15 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(firstAfter?.getAttribute('data-floor')).toBe('3');
   });
 
+  it('全屏看图的宿主不能被「隐藏原页面」的兜底规则一起藏掉', async () => {
+    // v168 加的兜底规则把 body 下所有非白名单节点挪到视口外 + opacity:0，
+    // 结果点击图片看起来「没反应」—— 全屏看图浮层也被藏了。
+    const src = await import('node:fs').then((m) =>
+      m.readFileSync('src/app/native-ui/native-views.ts', 'utf8'),
+    );
+    expect(src).toContain(':not(#da-lightbox-host)');
+  });
+
   it('本楼水王榜：回复数前三挂金银铜牌，只挂在他们自己的楼层上', async () => {
     const row = (cid: string, uid: string, name: string): string =>
       `<li class="comment-item" data-cid="${cid}"><div class="reply-doc">
