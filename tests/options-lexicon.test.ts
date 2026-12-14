@@ -854,5 +854,7 @@ describe('设置页跟随爬楼主题', () => {
     await wait(50);
     expect(thinkingSel.value).toBe('high');
     expect(mask.checked).toBe(false);
+    // 已移除冗余的「我的豆列」设置页卡片
+    expect(h.window.document.getElementById('doulist-list')).toBeNull();
   });
 });

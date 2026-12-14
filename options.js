@@ -2786,81 +2786,7 @@ function bindLexPresets() {
     }
   });
 }
-var DOULIST_CACHE_KEY = "da_doulists_v1";
-async function renderDoulists() {
-  const box = $("doulist-list");
-  if (!box) return;
-  let list = [];
-  try {
-    const got = await chrome.storage.local.get([DOULIST_CACHE_KEY]);
-    const payload = got?.[DOULIST_CACHE_KEY];
-    if (Array.isArray(payload?.list)) list = payload.list;
-  } catch {
-    list = [];
-  }
-  if (list.length === 0) {
-    box.innerHTML = '<span class="hint">\u8FD8\u6CA1\u6709\u8BB0\u5F55\u3002\u53BB\u4EFB\u610F\u5E16\u5B50\u9875\u70B9\u4E00\u6B21\u300C\u6536\u85CF\u300D\uFF0C\u9009\u597D\u6536\u85CF\u5939\u540E\u8FD9\u91CC\u5C31\u4F1A\u51FA\u73B0\u3002</span>';
-    return;
-  }
-  box.innerHTML = `
-    <div class="doulist-rows">
-      ${list.map(
-    (d) => `<div class="doulist-row" data-doulist-id="${d.id}">
-            <span class="doulist-name">${d.name}</span>
-            <span class="doulist-id hint">#${d.id}</span>
-            <span style="flex:1"></span>
-            <button class="doulist-open" data-id="${d.id}">\u6253\u5F00</button>
-            <button class="doulist-copy" data-id="${d.id}">\u590D\u5236\u94FE\u63A5</button>
-          </div>`
-  ).join("")}
-    </div>`;
-}
-function doulistUrl(id) {
-  return `https://www.douban.com/doulist/${encodeURIComponent(id)}/`;
-}
-function openDoulistInApp(id) {
-  const url = doulistUrl(id);
-  const bridge = globalThis.__DA_ANDROID__;
-  if (bridge?.openInApp) {
-    bridge.openInApp(url);
-    return;
-  }
-  try {
-    void chrome.tabs.create({ url });
-  } catch {
-    window.open(url, "_blank");
-  }
-}
-function bindDoulistActions() {
-  $("doulist-list")?.addEventListener("click", (ev) => {
-    const target = ev.target;
-    const openBtn = target.closest(".doulist-open");
-    if (openBtn?.dataset["id"]) {
-      openDoulistInApp(openBtn.dataset["id"]);
-      return;
-    }
-    const copyBtn = target.closest(".doulist-copy");
-    if (copyBtn?.dataset["id"]) {
-      const url = doulistUrl(copyBtn.dataset["id"]);
-      void navigator.clipboard?.writeText(url).then(() => toast("\u8C46\u5217\u94FE\u63A5\u5DF2\u590D\u5236")).catch(() => toast(url));
-    }
-  });
-  $("doulist-refresh")?.addEventListener("click", () => {
-    void renderDoulists().then(() => toast("\u5DF2\u8BFB\u53D6\u672C\u5730\u8BB0\u5F55"));
-  });
-  $("doulist-clear")?.addEventListener("click", () => {
-    void (async () => {
-      try {
-        await chrome.storage.local.remove([DOULIST_CACHE_KEY]);
-      } catch {
-      }
-      await renderDoulists();
-      toast("\u5DF2\u6E05\u7A7A\u672C\u5730\u8C46\u5217\u8BB0\u5F55");
-    })();
-  });
-}
 async function refreshDataCount() {
-  void renderDoulists().catch(() => void 0);
   try {
     const stats = await send({ type: "history:stats" });
     $("data-count").textContent = `${stats.count} \u6761`;
@@ -2962,7 +2888,6 @@ function bindData() {
       }
     })();
   });
-  bindDoulistActions();
   $("data-clear-logs").addEventListener("click", () => {
     void (async () => {
       if (!window.confirm("\u6E05\u7A7A\u6240\u6709\u5206\u6790\u65E5\u5FD7\uFF1F")) return;
