@@ -898,73 +898,117 @@ async function renderRunningHint(): Promise<void> {
 
 // ───────────────────────── 分析设置 ─────────────────────────
 
+function syncSettingsControls(s: AnalysisSettings): void {
+  const setVal = (id: string, val: string): void => {
+    const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
+    if (!el || document.activeElement === el) return;
+    el.value = val;
+  };
+  const setChecked = (id: string, checked: boolean): void => {
+    const el = document.getElementById(id) as HTMLInputElement | null;
+    if (!el || document.activeElement === el) return;
+    el.checked = checked;
+  };
+
+  setVal('set-budget', s.budget);
+  setVal('set-thinking', s.thinking);
+  setVal('set-llmtimeout', String(s.llmTimeoutSec ?? 240));
+  setVal('set-outputcap', String(s.outputTokenCap ?? 0));
+  setVal('set-segmentsize', s.segmentSize ?? 'auto');
+  setVal('set-concurrency', String(s.mapConcurrency ?? 4));
+  setChecked('set-compress', s.compressNoise);
+  setChecked('set-aliases', s.resolveAliases);
+  setChecked('set-stances', s.stanceClustering !== false);
+  setChecked('set-followup', s.followupEnabled !== false);
+  setVal('set-followup-floors', String(s.followupMaxFloors ?? 30));
+  setVal('set-temp', String(s.temperature));
+  const tempVal = document.getElementById('set-temp-val');
+  if (tempVal && document.activeElement !== document.getElementById('set-temp')) {
+    tempVal.textContent = s.temperature.toFixed(2);
+  }
+  setVal('set-maxtopics', String(s.maxTopics));
+  setVal('set-maxspend', s.maxSpendCny > 0 ? String(s.maxSpendCny) : '');
+  setVal('set-price-in', typeof s.priceInputPerM === 'number' ? String(s.priceInputPerM) : '');
+  setVal('set-price-out', typeof s.priceOutputPerM === 'number' ? String(s.priceOutputPerM) : '');
+  setVal('set-ctx', s.contextWindowOverride ? String(s.contextWindowOverride) : '');
+  setChecked('set-modedetect', s.modeDetection);
+  setChecked('set-mask', s.maskNicknames);
+}
+
+let syncConfigInFlight: Promise<void> | null = null;
+async function syncConfigFromEngine(): Promise<void> {
+  if (!state.config || syncConfigInFlight) return syncConfigInFlight ?? undefined;
+  syncConfigInFlight = (async () => {
+    try {
+      const res = await send<{ config: ConfigV2 }>({ type: 'config:get' });
+      if (!res?.config) return;
+      state.config = res.config;
+      syncSettingsControls(res.config.analysis);
+    } catch {
+      /* 忽略后台偶发不可达 */
+    } finally {
+      syncConfigInFlight = null;
+    }
+  })();
+  return syncConfigInFlight;
+}
+
 function bindSettings(): void {
   const config = state.config;
   if (!config) return;
-  const s: AnalysisSettings = config.analysis;
+  syncSettingsControls(config.analysis);
 
   const budget = $('set-budget') as HTMLSelectElement;
-  budget.value = s.budget;
   budget.addEventListener('change', () => {
     void patchSettings({ budget: budget.value as BudgetPreset });
   });
 
   const thinking = $('set-thinking') as HTMLSelectElement;
-  thinking.value = s.thinking;
   thinking.addEventListener('change', () => {
     void patchSettings({ thinking: thinking.value as ThinkingLevel });
   });
 
   const llmTimeout = $('set-llmtimeout') as HTMLSelectElement;
-  llmTimeout.value = String(s.llmTimeoutSec ?? 240);
   llmTimeout.addEventListener('change', () => {
     void patchSettings({ llmTimeoutSec: Number(llmTimeout.value) || 240 });
   });
 
   const outputCap = $('set-outputcap') as HTMLSelectElement;
-  outputCap.value = String(s.outputTokenCap ?? 0);
   outputCap.addEventListener('change', () => {
     void patchSettings({ outputTokenCap: Number(outputCap.value) || 0 });
   });
 
   const segmentSize = $('set-segmentsize') as HTMLSelectElement;
-  segmentSize.value = s.segmentSize ?? 'auto';
   segmentSize.addEventListener('change', () => {
     void patchSettings({ segmentSize: segmentSize.value as 'small' | 'auto' | 'large' });
   });
 
   const concurrency = $('set-concurrency') as HTMLSelectElement;
-  concurrency.value = String(s.mapConcurrency ?? 4);
   concurrency.addEventListener('change', () => {
     void patchSettings({ mapConcurrency: Number(concurrency.value) || 1 });
   });
 
   const compress = $('set-compress') as HTMLInputElement;
-  compress.checked = s.compressNoise;
   compress.addEventListener('change', () => {
     void patchSettings({ compressNoise: compress.checked });
   });
 
   const aliases = $('set-aliases') as HTMLInputElement;
-  aliases.checked = s.resolveAliases;
   aliases.addEventListener('change', () => {
     void patchSettings({ resolveAliases: aliases.checked });
   });
 
   const stances = $('set-stances') as HTMLInputElement;
-  stances.checked = s.stanceClustering !== false;
   stances.addEventListener('change', () => {
     void patchSettings({ stanceClustering: stances.checked });
   });
 
   const followup = $('set-followup') as HTMLInputElement;
-  followup.checked = s.followupEnabled !== false;
   followup.addEventListener('change', () => {
     void patchSettings({ followupEnabled: followup.checked });
   });
 
   const followupFloors = $('set-followup-floors') as HTMLInputElement;
-  followupFloors.value = String(s.followupMaxFloors ?? 30);
   followupFloors.addEventListener('change', () => {
     const v = Math.min(60, Math.max(5, Number(followupFloors.value) || 30));
     followupFloors.value = String(v);
@@ -973,8 +1017,6 @@ function bindSettings(): void {
 
   const temp = $('set-temp') as HTMLInputElement;
   const tempVal = $('set-temp-val');
-  temp.value = String(s.temperature);
-  tempVal.textContent = s.temperature.toFixed(2);
   temp.addEventListener('input', () => {
     tempVal.textContent = Number(temp.value).toFixed(2);
   });
@@ -983,13 +1025,11 @@ function bindSettings(): void {
   });
 
   const maxTopics = $('set-maxtopics') as HTMLInputElement;
-  maxTopics.value = String(s.maxTopics);
   maxTopics.addEventListener('change', () => {
     void patchSettings({ maxTopics: Math.min(30, Math.max(3, Number(maxTopics.value) || 12)) });
   });
 
   const maxSpend = $('set-maxspend') as HTMLInputElement;
-  maxSpend.value = s.maxSpendCny > 0 ? String(s.maxSpendCny) : '';
   maxSpend.addEventListener('change', () => {
     const v = Number(maxSpend.value);
     void patchSettings({ maxSpendCny: Number.isFinite(v) && v > 0 ? v : 0 });
@@ -998,8 +1038,6 @@ function bindSettings(): void {
   // 单价两个一起填才生效：只填一个不回写 null 以外的东西，避免"半份配置"算出怪数字
   const priceIn = $('set-price-in') as HTMLInputElement;
   const priceOut = $('set-price-out') as HTMLInputElement;
-  priceIn.value = typeof s.priceInputPerM === 'number' ? String(s.priceInputPerM) : '';
-  priceOut.value = typeof s.priceOutputPerM === 'number' ? String(s.priceOutputPerM) : '';
   const savePrice = (): void => {
     const a = Number(priceIn.value);
     const b = Number(priceOut.value);
@@ -1018,31 +1056,42 @@ function bindSettings(): void {
   priceOut.addEventListener('change', savePrice);
 
   const ctx = $('set-ctx') as HTMLInputElement;
-  ctx.value = s.contextWindowOverride ? String(s.contextWindowOverride) : '';
   ctx.addEventListener('change', () => {
     const v = Number(ctx.value);
     void patchSettings({ contextWindowOverride: v > 0 ? v : null });
   });
 
   const modeDetect = $('set-modedetect') as HTMLInputElement;
-  modeDetect.checked = s.modeDetection;
   modeDetect.addEventListener('change', () => {
     void patchSettings({ modeDetection: modeDetect.checked });
   });
 
   const mask = $('set-mask') as HTMLInputElement;
-  mask.checked = s.maskNicknames;
   mask.addEventListener('change', () => {
     void patchSettings({ maskNicknames: mask.checked });
+  });
+
+  (window as unknown as { __DA_SYNC_CONFIG__?: () => void }).__DA_SYNC_CONFIG__ = () => {
+    void syncConfigFromEngine();
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) void syncConfigFromEngine();
+  });
+  window.addEventListener('focus', () => {
+    void syncConfigFromEngine();
   });
 }
 
 async function patchSettings(patch: Partial<AnalysisSettings>): Promise<void> {
   if (!state.config) return;
-  const analysis = { ...state.config.analysis, ...patch };
-  const res = await send<{ config: ConfigV2 }>({ type: 'config:set', patch: { analysis } });
-  state.config = res.config;
-  toast('设置已保存');
+  try {
+    // 只发改动的字段，由后台 saveConfig 合并到最新持久化配置上，避免陈旧快照覆盖面板里的修改
+    const res = await send<{ config: ConfigV2 }>({ type: 'config:set', patch: { analysis: patch } });
+    if (res?.config) state.config = res.config;
+    toast('设置已保存');
+  } catch (err) {
+    toast(`保存失败：${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 
 // ───────────────────────── 代号词典总览（可展开编辑） ─────────────────────────

@@ -134,7 +134,17 @@ function boot(
           return { ok: true, config };
         }
         if (type === 'config:set') {
-          Object.assign(config, msg['patch'] ?? {});
+          const p = (msg['patch'] ?? {}) as Record<string, unknown>;
+          if (p['analysis'] && typeof p['analysis'] === 'object') {
+            config['analysis'] = {
+              ...(config['analysis'] as Record<string, unknown>),
+              ...(p['analysis'] as Record<string, unknown>),
+            };
+            const { analysis: _a, ...rest } = p;
+            Object.assign(config, rest);
+          } else {
+            Object.assign(config, p);
+          }
           return { ok: true, config };
         }
         if (type === 'providers:info') {
@@ -812,5 +822,37 @@ describe('设置页跟随爬楼主题', () => {
     (h.window as unknown as { __DA_APPLY_THEME__?: () => void }).__DA_APPLY_THEME__?.();
     await wait(30);
     expect(h.window.document.body.dataset['theme']).toBe('sepia');
+  });
+
+  it('关掉昵称脱敏只发单字段 patch，切回设置页时 __DA_SYNC_CONFIG__ 会同步最新存储状态', async () => {
+    const h = boot({}, { onboardingSeenAt: 1 });
+    await wait(80);
+    const mask = h.window.document.getElementById('set-mask') as HTMLInputElement;
+    expect(mask.checked).toBe(true);
+
+    mask.checked = false;
+    mask.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+    await wait(50);
+
+    const patchMsg = h.sent.find(
+      (m) => m['type'] === 'config:set' && 'maskNicknames' in (((m['patch'] as { analysis?: Record<string, unknown> })?.analysis) ?? {}),
+    );
+    expect(patchMsg?.['patch']).toEqual({ analysis: { maskNicknames: false } });
+
+    // 模拟外部把 thinking 改成了 high，宿主切回设置页触发 __DA_SYNC_CONFIG__
+    const thinkingSel = h.window.document.getElementById('set-thinking') as HTMLSelectElement;
+    expect(thinkingSel.value).toBe('off');
+    await (
+      h.window as unknown as {
+        chrome: { runtime: { sendMessage: (m: unknown) => Promise<unknown> } };
+      }
+    ).chrome.runtime.sendMessage({
+      type: 'config:set',
+      patch: { analysis: { thinking: 'high' } },
+    });
+    (h.window as unknown as { __DA_SYNC_CONFIG__?: () => void }).__DA_SYNC_CONFIG__?.();
+    await wait(50);
+    expect(thinkingSel.value).toBe('high');
+    expect(mask.checked).toBe(false);
   });
 });

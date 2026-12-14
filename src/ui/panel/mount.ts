@@ -706,19 +706,25 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   const THINKING_ICON: Record<Thinking, string> = { off: '💤', low: '💡', high: '🧠' };
   let thinking: Thinking = 'off';
 
-  void chrome.runtime
-    .sendMessage({ type: 'config:get' })
-    .then((res: unknown) => {
-      const conf = (res as {
-        config?: { analysis?: { thinking?: Thinking; followupEnabled?: boolean } };
-      })?.config;
-      const cur = conf?.analysis?.thinking;
-      if (cur && THINKING_ORDER.includes(cur)) thinking = cur;
-      syncThinkingIcon();
-      followupEnabled = conf?.analysis?.followupEnabled !== false;
-      if (!followupEnabled && state.status === 'result') paint();
-    })
-    .catch(() => undefined);
+  function syncPanelConfig(): void {
+    void chrome.runtime
+      .sendMessage({ type: 'config:get' })
+      .then((res: unknown) => {
+        if (disposed) return;
+        const conf = (res as {
+          config?: { analysis?: { thinking?: Thinking; followupEnabled?: boolean } };
+        })?.config;
+        const cur = conf?.analysis?.thinking;
+        if (cur && THINKING_ORDER.includes(cur)) thinking = cur;
+        syncThinkingIcon();
+        const nextFollowup = conf?.analysis?.followupEnabled !== false;
+        const followupChanged = nextFollowup !== followupEnabled;
+        followupEnabled = nextFollowup;
+        if (followupChanged && state.status === 'result') paint();
+      })
+      .catch(() => undefined);
+  }
+  syncPanelConfig();
 
   function syncThinkingIcon(): void {
     const btn = root.querySelector<HTMLElement>('[data-action="thinking"]');
@@ -761,6 +767,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
 
   function open(): void {
     panel?.classList.add('open');
+    syncPanelConfig();
     setNativeOverlayLock('panel', true, minimize);
     if (mobile && triggerBtn) {
       triggerBtn.style.bottom = `${mobileButtonInset(viewportSize())}px`;
