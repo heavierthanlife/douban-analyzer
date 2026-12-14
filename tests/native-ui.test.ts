@@ -1316,6 +1316,68 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(sent.type).toBe('image/png');
   });
 
+  it('回帖成功：楼内原有「该评论已被删除」占位符、正文/标题敏感词及重定向页验证码均不误报失败', async () => {
+    const withDeletedInThread = talksPage(0, 1, 1, ['c1', 'c2'], replyForm(false))
+      .replace('<h1>分页测试楼</h1>', '<h1>关于某发言已被删除的讨论</h1>')
+      .replace('第 1 层内容', '该评论已被删除')
+      .replace('第 2 层内容', '没有权限也需要登录太频繁');
+    const redirectedTopicWithCaptcha = talksPage(
+      0,
+      1,
+      1,
+      ['c1', 'c2', 'c3'],
+      `${replyForm(false)}<img id="captcha_image" src="/misc/captcha?id=bottom" /><input type="hidden" name="captcha-id" value="cap-bottom" />`,
+    ).replace('第 1 层内容', '该评论已被删除');
+
+    // 1) 重定向回帖子页（resp.redirected=true + resp.url=/group/topic/777/...）
+    let mode: 'redirect' | 'inline-topic' | 'reject' = 'redirect';
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? 'GET').toUpperCase() === 'POST') {
+        if (mode === 'redirect') {
+          const resp = new Response(redirectedTopicWithCaptcha, { status: 200 });
+          Object.defineProperty(resp, 'redirected', { value: true });
+          Object.defineProperty(resp, 'url', { value: 'https://www.douban.com/group/topic/777/?start=0#last' });
+          return resp;
+        }
+        if (mode === 'inline-topic') {
+          // 模拟未标 redirected 的同源/垫片响应，页面楼层内含「已被删除」
+          return new Response(withDeletedInThread, { status: 200 });
+        }
+        // 真正的拒绝页（不是帖子内容，提示在 #content 里）
+        return new Response('<html><body><div id="content"><p>你要回应的发言已被删除</p></div></body></html>', {
+          status: 200,
+        });
+      }
+      return new Response(withDeletedInThread, { status: 200 });
+    }) as typeof fetch;
+
+    const { shadow } = bootTopic(withDeletedInThread, 'https://www.douban.com/group/topic/777/');
+
+    // 回复楼内发言 c2（带 ref_cid）
+    shadow.querySelectorAll<HTMLElement>('[data-act="reply-comment"]')[1]!.click();
+    shadow.querySelector<HTMLTextAreaElement>('.nu-reply-textarea')!.value = '回复这层';
+    shadow.querySelector<HTMLElement>('[data-r="send"]')!.click();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(shadow.querySelector('.nu-reply-sheet')).toBeNull();
+
+    // 2) 非重定向帖子页也不误报
+    mode = 'inline-topic';
+    shadow.querySelector<HTMLElement>('[data-act="open-reply"]')!.click();
+    shadow.querySelector<HTMLTextAreaElement>('.nu-reply-textarea')!.value = '再发一条';
+    shadow.querySelector<HTMLElement>('[data-r="send"]')!.click();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(shadow.querySelector('.nu-reply-sheet')).toBeNull();
+
+    // 3) 豆瓣真的返回拒绝页时，依然如实报「豆瓣拒绝：已被删除」
+    mode = 'reject';
+    shadow.querySelector<HTMLElement>('[data-act="open-reply"]')!.click();
+    shadow.querySelector<HTMLTextAreaElement>('.nu-reply-textarea')!.value = '应报错';
+    shadow.querySelector<HTMLElement>('[data-r="send"]')!.click();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(shadow.querySelector('.nu-reply-sheet')).toBeTruthy();
+    expect(shadow.querySelector('.nu-reply-error')?.textContent).toContain('豆瓣拒绝：已被删除');
+  });
+
   it('楼内工具栏只留 4 个入口，其余收进「更多」抽屉（不再需要左右挪）', async () => {
     const page = talksPage(0, 1, 3, ['c1'], replyForm(true));
     globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
