@@ -46,6 +46,7 @@ import {
   saveConfig,
   setApiKey,
   upsertTarget,
+  type ConfigPatch,
   type LegacyInput,
   type StorageLike,
 } from './storage.js';
@@ -1029,7 +1030,7 @@ async function listGroupThreads(
 
 type Message =
   | { type: 'config:get' }
-  | { type: 'config:set'; patch: Partial<ConfigV2> }
+  | { type: 'config:set'; patch: ConfigPatch }
   | { type: 'key:set'; providerId: string; baseUrl?: string; apiKey: string }
   | { type: 'provider:save'; providerId: string; baseUrl?: string; model: string; label?: string; apiKey?: string; activate?: boolean }
   | { type: 'provider:activate'; id: string }

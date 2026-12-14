@@ -1149,6 +1149,8 @@ class MainActivity : AppCompatActivity() {
         }
         // 主题可能在爬楼界面里改过了：设置页是常驻 WebView，切回来时让它重新套一次
         optionsWebView.evaluateJavascript("window.__DA_APPLY_THEME__&&window.__DA_APPLY_THEME__();", null)
+        // 思考档位等配置也可能在浮层面板里改过：切回设置页时同步一次最新配置，避免界面与实际存储脱节
+        optionsWebView.evaluateJavascript("window.__DA_SYNC_CONFIG__&&window.__DA_SYNC_CONFIG__();", null)
         // 兜底：如果切进来发现还在“读取中…”，自动再触发一次加载
         optionsWebView.evaluateJavascript(
             "(function(){var el=document.getElementById('saved-list');if(el&&el.textContent.indexOf('读取中')>=0&&document.querySelectorAll('.pv-item').length===0){location.reload();}})();",

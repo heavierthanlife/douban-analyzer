@@ -2131,62 +2131,102 @@ async function renderRunningHint() {
     box.innerHTML = "";
   }
 }
+function syncSettingsControls(s) {
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (!el || document.activeElement === el) return;
+    el.value = val;
+  };
+  const setChecked = (id, checked) => {
+    const el = document.getElementById(id);
+    if (!el || document.activeElement === el) return;
+    el.checked = checked;
+  };
+  setVal("set-budget", s.budget);
+  setVal("set-thinking", s.thinking);
+  setVal("set-llmtimeout", String(s.llmTimeoutSec ?? 240));
+  setVal("set-outputcap", String(s.outputTokenCap ?? 0));
+  setVal("set-segmentsize", s.segmentSize ?? "auto");
+  setVal("set-concurrency", String(s.mapConcurrency ?? 4));
+  setChecked("set-compress", s.compressNoise);
+  setChecked("set-aliases", s.resolveAliases);
+  setChecked("set-stances", s.stanceClustering !== false);
+  setChecked("set-followup", s.followupEnabled !== false);
+  setVal("set-followup-floors", String(s.followupMaxFloors ?? 30));
+  setVal("set-temp", String(s.temperature));
+  const tempVal = document.getElementById("set-temp-val");
+  if (tempVal && document.activeElement !== document.getElementById("set-temp")) {
+    tempVal.textContent = s.temperature.toFixed(2);
+  }
+  setVal("set-maxtopics", String(s.maxTopics));
+  setVal("set-maxspend", s.maxSpendCny > 0 ? String(s.maxSpendCny) : "");
+  setVal("set-price-in", typeof s.priceInputPerM === "number" ? String(s.priceInputPerM) : "");
+  setVal("set-price-out", typeof s.priceOutputPerM === "number" ? String(s.priceOutputPerM) : "");
+  setVal("set-ctx", s.contextWindowOverride ? String(s.contextWindowOverride) : "");
+  setChecked("set-modedetect", s.modeDetection);
+  setChecked("set-mask", s.maskNicknames);
+}
+var syncConfigInFlight = null;
+async function syncConfigFromEngine() {
+  if (!state.config || syncConfigInFlight) return syncConfigInFlight ?? void 0;
+  syncConfigInFlight = (async () => {
+    try {
+      const res = await send({ type: "config:get" });
+      if (!res?.config) return;
+      state.config = res.config;
+      syncSettingsControls(res.config.analysis);
+    } catch {
+    } finally {
+      syncConfigInFlight = null;
+    }
+  })();
+  return syncConfigInFlight;
+}
 function bindSettings() {
   const config = state.config;
   if (!config) return;
-  const s = config.analysis;
+  syncSettingsControls(config.analysis);
   const budget = $("set-budget");
-  budget.value = s.budget;
   budget.addEventListener("change", () => {
     void patchSettings({ budget: budget.value });
   });
   const thinking = $("set-thinking");
-  thinking.value = s.thinking;
   thinking.addEventListener("change", () => {
     void patchSettings({ thinking: thinking.value });
   });
   const llmTimeout = $("set-llmtimeout");
-  llmTimeout.value = String(s.llmTimeoutSec ?? 240);
   llmTimeout.addEventListener("change", () => {
     void patchSettings({ llmTimeoutSec: Number(llmTimeout.value) || 240 });
   });
   const outputCap = $("set-outputcap");
-  outputCap.value = String(s.outputTokenCap ?? 0);
   outputCap.addEventListener("change", () => {
     void patchSettings({ outputTokenCap: Number(outputCap.value) || 0 });
   });
   const segmentSize = $("set-segmentsize");
-  segmentSize.value = s.segmentSize ?? "auto";
   segmentSize.addEventListener("change", () => {
     void patchSettings({ segmentSize: segmentSize.value });
   });
   const concurrency = $("set-concurrency");
-  concurrency.value = String(s.mapConcurrency ?? 4);
   concurrency.addEventListener("change", () => {
     void patchSettings({ mapConcurrency: Number(concurrency.value) || 1 });
   });
   const compress = $("set-compress");
-  compress.checked = s.compressNoise;
   compress.addEventListener("change", () => {
     void patchSettings({ compressNoise: compress.checked });
   });
   const aliases = $("set-aliases");
-  aliases.checked = s.resolveAliases;
   aliases.addEventListener("change", () => {
     void patchSettings({ resolveAliases: aliases.checked });
   });
   const stances = $("set-stances");
-  stances.checked = s.stanceClustering !== false;
   stances.addEventListener("change", () => {
     void patchSettings({ stanceClustering: stances.checked });
   });
   const followup = $("set-followup");
-  followup.checked = s.followupEnabled !== false;
   followup.addEventListener("change", () => {
     void patchSettings({ followupEnabled: followup.checked });
   });
   const followupFloors = $("set-followup-floors");
-  followupFloors.value = String(s.followupMaxFloors ?? 30);
   followupFloors.addEventListener("change", () => {
     const v = Math.min(60, Math.max(5, Number(followupFloors.value) || 30));
     followupFloors.value = String(v);
@@ -2194,8 +2234,6 @@ function bindSettings() {
   });
   const temp = $("set-temp");
   const tempVal = $("set-temp-val");
-  temp.value = String(s.temperature);
-  tempVal.textContent = s.temperature.toFixed(2);
   temp.addEventListener("input", () => {
     tempVal.textContent = Number(temp.value).toFixed(2);
   });
@@ -2203,20 +2241,16 @@ function bindSettings() {
     void patchSettings({ temperature: Number(temp.value) });
   });
   const maxTopics = $("set-maxtopics");
-  maxTopics.value = String(s.maxTopics);
   maxTopics.addEventListener("change", () => {
     void patchSettings({ maxTopics: Math.min(30, Math.max(3, Number(maxTopics.value) || 12)) });
   });
   const maxSpend = $("set-maxspend");
-  maxSpend.value = s.maxSpendCny > 0 ? String(s.maxSpendCny) : "";
   maxSpend.addEventListener("change", () => {
     const v = Number(maxSpend.value);
     void patchSettings({ maxSpendCny: Number.isFinite(v) && v > 0 ? v : 0 });
   });
   const priceIn = $("set-price-in");
   const priceOut = $("set-price-out");
-  priceIn.value = typeof s.priceInputPerM === "number" ? String(s.priceInputPerM) : "";
-  priceOut.value = typeof s.priceOutputPerM === "number" ? String(s.priceOutputPerM) : "";
   const savePrice = () => {
     const a = Number(priceIn.value);
     const b = Number(priceOut.value);
@@ -2233,28 +2267,37 @@ function bindSettings() {
   priceIn.addEventListener("change", savePrice);
   priceOut.addEventListener("change", savePrice);
   const ctx = $("set-ctx");
-  ctx.value = s.contextWindowOverride ? String(s.contextWindowOverride) : "";
   ctx.addEventListener("change", () => {
     const v = Number(ctx.value);
     void patchSettings({ contextWindowOverride: v > 0 ? v : null });
   });
   const modeDetect = $("set-modedetect");
-  modeDetect.checked = s.modeDetection;
   modeDetect.addEventListener("change", () => {
     void patchSettings({ modeDetection: modeDetect.checked });
   });
   const mask = $("set-mask");
-  mask.checked = s.maskNicknames;
   mask.addEventListener("change", () => {
     void patchSettings({ maskNicknames: mask.checked });
+  });
+  window.__DA_SYNC_CONFIG__ = () => {
+    void syncConfigFromEngine();
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) void syncConfigFromEngine();
+  });
+  window.addEventListener("focus", () => {
+    void syncConfigFromEngine();
   });
 }
 async function patchSettings(patch) {
   if (!state.config) return;
-  const analysis = { ...state.config.analysis, ...patch };
-  const res = await send({ type: "config:set", patch: { analysis } });
-  state.config = res.config;
-  toast("\u8BBE\u7F6E\u5DF2\u4FDD\u5B58");
+  try {
+    const res = await send({ type: "config:set", patch: { analysis: patch } });
+    if (res?.config) state.config = res.config;
+    toast("\u8BBE\u7F6E\u5DF2\u4FDD\u5B58");
+  } catch (err) {
+    toast(`\u4FDD\u5B58\u5931\u8D25\uFF1A${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 var lexGroups = [];
 var lexExpanded = /* @__PURE__ */ new Set();

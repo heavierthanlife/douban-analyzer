@@ -260,12 +260,19 @@ export function mergeConfig(partial: Partial<ConfigV2>): ConfigV2 {
   return merged;
 }
 
+export type ConfigPatch = Omit<Partial<ConfigV2>, 'analysis'> & {
+  analysis?: Partial<AnalysisSettings>;
+};
+
 export async function saveConfig(
-  patch: Partial<ConfigV2>,
+  patch: ConfigPatch,
   storage: StorageLike = chromeStorage(),
 ): Promise<ConfigV2> {
   const current = await loadConfig(storage);
-  const next = mergeConfig({ ...current, ...patch });
+  const analysis = patch.analysis
+    ? { ...DEFAULT_SETTINGS, ...current.analysis, ...patch.analysis }
+    : current.analysis;
+  const next = mergeConfig({ ...current, ...patch, analysis });
   await storage.set({ [CONFIG_KEY]: next });
   return next;
 }

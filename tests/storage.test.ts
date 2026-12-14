@@ -38,6 +38,18 @@ describe('配置存储', () => {
     expect(cfg.model).toBe('m');
   });
 
+  it('只改 analysis 的某几个字段（如面板切 thinking），不能把 maskNicknames=false 等其它开关重置回默认', async () => {
+    const store = memoryStorage();
+    await saveConfig({ analysis: { maskNicknames: false, budget: 'deep', temperature: 0.55 } }, store);
+    // 模拟浮层面板点击思考按钮，只发 { analysis: { thinking: 'high' } }
+    await saveConfig({ analysis: { thinking: 'high' } }, store);
+    const cfg = await loadConfig(store);
+    expect(cfg.analysis.thinking).toBe('high');
+    expect(cfg.analysis.maskNicknames).toBe(false);
+    expect(cfg.analysis.budget).toBe('deep');
+    expect(cfg.analysis.temperature).toBe(0.55);
+  });
+
   it('key 增删独立', async () => {
     const store = memoryStorage();
     await setApiKey('deepseek', 'sk-1', store);

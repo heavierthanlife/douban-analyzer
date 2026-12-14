@@ -6822,14 +6822,20 @@
     const THINKING_ORDER = ["off", "low", "high"];
     const THINKING_ICON = { off: "\u{1F4A4}", low: "\u{1F4A1}", high: "\u{1F9E0}" };
     let thinking = "off";
-    void chrome.runtime.sendMessage({ type: "config:get" }).then((res) => {
-      const conf = res?.config;
-      const cur = conf?.analysis?.thinking;
-      if (cur && THINKING_ORDER.includes(cur)) thinking = cur;
-      syncThinkingIcon();
-      followupEnabled = conf?.analysis?.followupEnabled !== false;
-      if (!followupEnabled && state.status === "result") paint();
-    }).catch(() => void 0);
+    function syncPanelConfig() {
+      void chrome.runtime.sendMessage({ type: "config:get" }).then((res) => {
+        if (disposed) return;
+        const conf = res?.config;
+        const cur = conf?.analysis?.thinking;
+        if (cur && THINKING_ORDER.includes(cur)) thinking = cur;
+        syncThinkingIcon();
+        const nextFollowup = conf?.analysis?.followupEnabled !== false;
+        const followupChanged = nextFollowup !== followupEnabled;
+        followupEnabled = nextFollowup;
+        if (followupChanged && state.status === "result") paint();
+      }).catch(() => void 0);
+    }
+    syncPanelConfig();
     function syncThinkingIcon() {
       const btn = root.querySelector('[data-action="thinking"]');
       if (btn) btn.textContent = THINKING_ICON[thinking];
@@ -6862,6 +6868,7 @@
     };
     function open() {
       panel?.classList.add("open");
+      syncPanelConfig();
       setNativeOverlayLock("panel", true, minimize);
       if (mobile && triggerBtn) {
         triggerBtn.style.bottom = `${mobileButtonInset(viewportSize())}px`;

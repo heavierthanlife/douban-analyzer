@@ -2176,7 +2176,8 @@ function mergeConfig(partial) {
 }
 async function saveConfig(patch, storage2 = chromeStorage()) {
   const current = await loadConfig(storage2);
-  const next = mergeConfig({ ...current, ...patch });
+  const analysis = patch.analysis ? { ...DEFAULT_SETTINGS, ...current.analysis, ...patch.analysis } : current.analysis;
+  const next = mergeConfig({ ...current, ...patch, analysis });
   await storage2.set({ [CONFIG_KEY]: next });
   return next;
 }
