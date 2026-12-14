@@ -19,43 +19,98 @@ type ClientPanelWindow = Window & {
   __daSyncNativeHideAi?: () => void;
   __daBootTiming?: (t: string) => void;
   __DA_ASSET_VER__?: string;
+  __DA_PANEL_READY__?: boolean;
 };
 
-let panelLoadPromise: Promise<void> | null = null;
+let panelLoadPromise: Promise<boolean> | null = null;
+
+function isPanelMounted(): boolean {
+  const win = window as ClientPanelWindow;
+  return Boolean(win.__DA_PANEL_READY__ || document.getElementById('douban-ai-analyzer-host'));
+}
 
 /**
  * 按需懒加载独立拆包的 AI 面板 bundle（content-panel.js）。
  *
  * 准原生模式下首屏不再解析/挂载 300KB+ 的面板代码与大段 CSS，
  * 只在用户点击「AI 总结 / 批量分析 / 词典」或切到原网页模式时才从本地同源路径秒级拉起。
+ * 极端 CSP 阻断 `<script src>` 时回退到原生 `evalAsset`，并等待脚本真正执行就绪后再 resolve；
+ * 超时未就绪会清空 `panelLoadPromise`，允许后续点击重试。
  */
-function ensurePanelLoaded(): Promise<void> {
-  if (document.getElementById('douban-ai-analyzer-host')) {
-    return Promise.resolve();
+export function ensurePanelLoaded(fallbackTimeoutMs = 4000): Promise<boolean> {
+  if (isPanelMounted()) {
+    return Promise.resolve(true);
   }
   if (panelLoadPromise) return panelLoadPromise;
 
-  panelLoadPromise = new Promise<void>((resolve) => {
+  panelLoadPromise = new Promise<boolean>((resolve) => {
     let settled = false;
-    const finish = (): void => {
+    let pollTimer: number | null = null;
+    let deadlineTimer: number | null = null;
+
+    const cleanup = (): void => {
+      window.removeEventListener('da:panel-ready', onReady);
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      if (deadlineTimer !== null) {
+        window.clearTimeout(deadlineTimer);
+        deadlineTimer = null;
+      }
+    };
+
+    const finish = (ok: boolean): void => {
       if (settled) return;
       settled = true;
-      (window as ClientPanelWindow).__daSyncNativeHideAi?.();
-      resolve();
+      cleanup();
+      if (ok) {
+        (window as ClientPanelWindow).__daSyncNativeHideAi?.();
+      } else {
+        panelLoadPromise = null;
+      }
+      resolve(ok);
     };
+
+    const onReady = (): void => {
+      finish(true);
+    };
+    window.addEventListener('da:panel-ready', onReady);
+
+    const waitForEvalReady = (): void => {
+      if (isPanelMounted()) {
+        finish(true);
+        return;
+      }
+      pollTimer = window.setInterval(() => {
+        if (isPanelMounted()) finish(true);
+      }, 25);
+      deadlineTimer = window.setTimeout(() => {
+        finish(isPanelMounted());
+      }, Math.max(100, fallbackTimeoutMs));
+    };
+
     const ver = (window as ClientPanelWindow).__DA_ASSET_VER__;
     const script = document.createElement('script');
-    script.src = ver ? `/__da_assets__/web/content-panel.js?v=${encodeURIComponent(ver)}` : '/__da_assets__/web/content-panel.js';
+    script.src = ver
+      ? `/__da_assets__/web/content-panel.js?v=${encodeURIComponent(ver)}`
+      : '/__da_assets__/web/content-panel.js';
     script.async = true;
-    script.onload = () => finish();
+    script.onload = () => finish(true);
     script.onerror = () => {
       script.remove();
-      try {
-        window.__DA_ANDROID__?.evalAsset?.('content-panel.js');
-      } catch {
-        /* ignore */
+      const evalAsset = window.__DA_ANDROID__?.evalAsset;
+      if (typeof evalAsset !== 'function') {
+        finish(false);
+        return;
       }
-      window.setTimeout(finish, 0);
+      try {
+        evalAsset.call(window.__DA_ANDROID__, 'content-panel.js');
+      } catch {
+        finish(false);
+        return;
+      }
+      waitForEvalReady();
     };
     (document.head || document.documentElement).appendChild(script);
   });
@@ -119,6 +174,7 @@ function installPanelLazyStubs(): void {
  * onPageFinished 在重定向或回退时可能连续触发多次，必须做幂等守卫。
  */
 async function bootClient(): Promise<void> {
+  if (typeof window === 'undefined') return;
   if (window.__DA_CLIENT_BOOTED__) return;
   window.__DA_CLIENT_BOOTED__ = true;
 

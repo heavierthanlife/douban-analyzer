@@ -12,6 +12,17 @@
 
 const IFRAME_CLASS = 'da-hidden-fetch-frame';
 
+/** 判断原生 OkHttp 拉回来的页面是不是风控/登录拦截页（是则回退同源 iframe） */
+function isBlockedDoubanDoc(finalUrl: string, html: string): boolean {
+  if (/\/misc\/sorry|accounts\.douban\.com|\/passport\/login/i.test(finalUrl)) return true;
+  if (/检测到有异常请求|sec\.douban\.com\/?[^"'<>]*challenge/i.test(html)) return true;
+  if (/<title[^>]*>\s*(?:登录豆瓣|豆瓣\s*-\s*登录|禁止访问)\s*<\/title>/i.test(html)) return true;
+  if (/action=["'][^"']*\/misc\/sorry/i.test(html) || /accounts\.douban\.com\/j\/mobile\/login/i.test(html)) {
+    return true;
+  }
+  return false;
+}
+
 async function tryFetchHtmlViaNativeBridge(url: string, timeoutMs: number): Promise<string | null> {
   if (typeof window === 'undefined') return null;
   const bridge = (window as unknown as { __DA_ANDROID__?: { httpStart?: unknown } }).__DA_ANDROID__;
@@ -33,7 +44,7 @@ async function tryFetchHtmlViaNativeBridge(url: string, timeoutMs: number): Prom
     if (!resp.ok) return null;
     const html = await resp.text();
     if (!html || html.length <= 200) return null;
-    if (/\/misc\/sorry/i.test(resp.url || '')) return null;
+    if (isBlockedDoubanDoc(resp.url || '', html)) return null;
     return html;
   } catch {
     return null;

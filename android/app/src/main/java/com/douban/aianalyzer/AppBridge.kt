@@ -54,6 +54,27 @@ class BridgeHost(
     private val prefs: SharedPreferences =
         context.getSharedPreferences("da_app_storage", Context.MODE_PRIVATE)
 
+    init {
+        migrateLegacyNulPrefixes()
+    }
+
+    /** 将 v189 写入的 "\u0000raw:"（含 XML 1.0 非法 NUL 字节）一次性平滑迁回可见 ASCII 前缀 */
+    private fun migrateLegacyNulPrefixes() {
+        try {
+            val all = prefs.all
+            var editor: SharedPreferences.Editor? = null
+            for ((k, raw) in all) {
+                val s = raw as? String ?: continue
+                if (s.startsWith(LEGACY_NUL_RAW_PREFIX)) {
+                    if (editor == null) editor = prefs.edit()
+                    editor.putString(k, RAW_JSON_PREFIX + s.substring(LEGACY_NUL_RAW_PREFIX.length))
+                }
+            }
+            editor?.apply()
+        } catch (_: Exception) {
+        }
+    }
+
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(600, TimeUnit.SECONDS)
@@ -211,11 +232,14 @@ class BridgeHost(
         else -> JSONObject.quote(value.toString())
     }
 
-    /** 兼容新版 "\u0000raw:<json>" 零解析直出与旧版 "{\"v\":...}" 包装格式（升级零数据丢失） */
+    /** 兼容新版 "da_raw:<json>"（XML 1.0 安全可见前缀）、v189 "\u0000raw:<json>" 与旧版 "{\"v\":...}" */
     private fun extractRawJsonValue(raw: Any?): String? {
         val s = raw as? String ?: return null
         if (s.startsWith(RAW_JSON_PREFIX)) {
             return s.substring(RAW_JSON_PREFIX.length)
+        }
+        if (s.startsWith(LEGACY_NUL_RAW_PREFIX)) {
+            return s.substring(LEGACY_NUL_RAW_PREFIX.length)
         }
         return try {
             val obj = JSONObject(s)
@@ -307,6 +331,7 @@ class BridgeHost(
 
         val builder = Request.Builder().url(url)
         var contentType = "application/json; charset=utf-8"
+        var requestWantsStream = false
 
         try {
             val hdrs = JSONObject(headersJson)
@@ -314,6 +339,13 @@ class BridgeHost(
             while (keys.hasNext()) {
                 val k = keys.next()
                 val v = hdrs.optString(k)
+                if (k.equals("x-da-stream", ignoreCase = true)) {
+                    requestWantsStream = v == "1" || v.equals("true", ignoreCase = true)
+                    continue
+                }
+                if (k.equals("accept", ignoreCase = true) && v.contains("text/event-stream", ignoreCase = true)) {
+                    requestWantsStream = true
+                }
                 if (k.equals("content-type", ignoreCase = true) && v.isNotBlank()) {
                     contentType = v
                 } else if (!k.equals("content-length", ignoreCase = true)) {
@@ -363,8 +395,13 @@ class BridgeHost(
                         resHeaders.put(name.lowercase(), response.header(name) ?: "")
                     }
                     val qHdr = JSONObject.quote(resHeaders.toString())
+                    val finalUrl = response.request.url.toString()
+                    val redirected = response.priorResponse != null
+                    val qFinalUrl = JSONObject.quote(finalUrl)
                     val respType = response.header("Content-Type").orEmpty()
-                    val isEventStream = respType.contains("text/event-stream", ignoreCase = true)
+                    val isEventStream =
+                        respType.contains("text/event-stream", ignoreCase = true) ||
+                            (requestWantsStream && response.isSuccessful)
 
                     if (!isEventStream) {
                         // 普通 HTML / JSON 请求：在 OkHttp 工作线程一次性读完并单次投递主线程，避免每 4KB 一次 evaluateJavascript
@@ -375,8 +412,8 @@ class BridgeHost(
                         val qBody = JSONObject.quote(b64)
                         evalJs(
                             target,
-                            "if(window.__daAppCallbacks?.onHttpComplete){window.__daAppCallbacks.onHttpComplete($qId,${response.code},$qHdr,$qBody);}" +
-                                "else{window.__daAppCallbacks?.onHttpHead?.($qId,${response.code},$qHdr);" +
+                            "if(window.__daAppCallbacks?.onHttpComplete){window.__daAppCallbacks.onHttpComplete($qId,${response.code},$qHdr,$qBody,$qFinalUrl,$redirected);}" +
+                                "else{window.__daAppCallbacks?.onHttpHead?.($qId,${response.code},$qHdr,$qFinalUrl,$redirected);" +
                                 (if (b64.isNotEmpty()) "window.__daAppCallbacks?.onHttpChunk?.($qId,$qBody);" else "") +
                                 "window.__daAppCallbacks?.onHttpDone?.($qId,\"\");}"
                         )
@@ -384,7 +421,7 @@ class BridgeHost(
                     }
 
                     // SSE 流式请求：按 ~32ms 时间窗或 24KB 阈值合并连续 token 分片，降低主线程跨进程唤醒频率
-                    evalJs(target, "window.__daAppCallbacks?.onHttpHead?.($qId, ${response.code}, $qHdr);")
+                    evalJs(target, "window.__daAppCallbacks?.onHttpHead?.($qId, ${response.code}, $qHdr, $qFinalUrl, $redirected);")
                     val ins = response.body?.byteStream()
                     if (ins != null) {
                         val buf = ByteArray(8192)
@@ -560,7 +597,9 @@ class BridgeHost(
     }
 
     companion object {
-        private const val RAW_JSON_PREFIX = "\u0000raw:"
+        // 可见 ASCII 前缀（XML 1.0 安全）：旧版包装格式恒为 "{\"v\":...}" 以 '{' 开头，绝不冲突
+        private const val RAW_JSON_PREFIX = "da_raw:"
+        private const val LEGACY_NUL_RAW_PREFIX = "\u0000raw:"
         private val ALLOWED_EVAL_ASSETS = setOf("content-app.js", "content-panel.js")
     }
 }

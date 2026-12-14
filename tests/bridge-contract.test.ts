@@ -71,4 +71,24 @@ describe('原生桥契约（端点必须真的转发）', () => {
     expect(endpointMethods().has('setChromeTheme')).toBe(true);
     expect(declaredMethods().has('setChromeTheme')).toBe(true);
   });
+
+  it('Android 存储前缀不得含 XML 1.0 非法 NUL 字符，同时保留对 v189 旧前缀的平滑迁移', () => {
+    const src = readFileSync(BRIDGE_KT, 'utf8');
+    const m = /RAW_JSON_PREFIX\s*=\s*"([^"]+)"/.exec(src);
+    expect(m?.[1]).toBeTruthy();
+    expect(m?.[1]).not.toContain('\\u0000');
+    expect(m?.[1]?.startsWith('{')).toBe(false);
+    expect(src).toContain('LEGACY_NUL_RAW_PREFIX');
+    expect(src).toContain('migrateLegacyNulPrefixes');
+  });
+
+  it('KeepAliveService 具备异步启停竞态保护（先 startForeground 再按 desiredActive 自停）', () => {
+    const keepAliveKt = readFileSync(
+      join(ROOT, 'android/app/src/main/java/com/douban/aianalyzer/KeepAliveService.kt'),
+      'utf8',
+    );
+    expect(keepAliveKt).toContain('desiredActive');
+    expect(keepAliveKt).toContain('pendingStart');
+    expect(keepAliveKt).toContain('stopSelf(startId)');
+  });
 });
