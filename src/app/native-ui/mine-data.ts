@@ -9,7 +9,7 @@
  * 取数（网络/页面解析）不在这里，见 notice-parser.ts。
  */
 
-export type MineTab = 'doulists' | 'likes' | 'replies' | 'dm';
+export type MineTab = 'doulists' | 'likes' | 'replies' | 'dm' | 'publish' | 'reply';
 
 export interface MyDoulist {
   id: string;
@@ -89,6 +89,8 @@ export const MINE_KEYS = {
   likes: 'da_mine_likes_v1',
   replies: 'da_mine_replies_v1',
   dm: 'da_mine_dm_v1',
+  publish: 'da_mine_publish_v1',
+  reply: 'da_mine_reply_v1',
 } as const;
 
 function store(): Storage | null {
@@ -170,11 +172,22 @@ export function isMineCacheStale(cache: MineCache<unknown> | null, now = Date.no
 
 /* ───────────────────────── 导出 ───────────────────────── */
 
+export interface MyTopicRow {
+  topicId: string;
+  title: string;
+  url: string;
+  replies: number;
+  lastReply: string;
+  groupName: string;
+}
+
 export interface MineExportInput {
   doulists: MyDoulist[];
   likes: NoticeEntry[];
   replies: NoticeEntry[];
   dms?: DoumailEntry[];
+  publish?: MyTopicRow[];
+  reply?: MyTopicRow[];
   /** 各类缓存最后同步时间（毫秒） */
   syncedAt?: Partial<Record<MineTab, number>>;
 }
@@ -210,8 +223,18 @@ export function buildMineMarkdown(input: MineExportInput, now = Date.now()): str
   lines.push(`导出时间：${timeText(now)}`);
   const synced = input.syncedAt ?? {};
   const tabLabel = (k: MineTab): string =>
-    k === 'doulists' ? '豆列' : k === 'likes' ? '获赞' : k === 'replies' ? '回复' : '私信';
-  const syncLine = (['doulists', 'likes', 'replies', 'dm'] as MineTab[])
+    k === 'doulists'
+      ? '豆列'
+      : k === 'likes'
+        ? '获赞'
+        : k === 'replies'
+          ? '回复'
+          : k === 'dm'
+            ? '私信'
+            : k === 'publish'
+              ? '我发的'
+              : '我回过的';
+  const syncLine = (['doulists', 'likes', 'replies', 'dm', 'publish', 'reply'] as MineTab[])
     .map((k) => `${tabLabel(k)} ${synced[k] ? timeText(synced[k]!) : '未同步'}`)
     .join(' · ');
   lines.push(`数据同步：${syncLine}`, '');
@@ -243,6 +266,21 @@ export function buildMineMarkdown(input: MineExportInput, now = Date.now()): str
     lines.push(`- ${d.name} — ${d.excerpt.replace(/\s+/g, ' ').slice(0, 80)} （${d.createdAt || timeText(d.at)}）`);
   }
   lines.push('');
+  const topicSection = (title: string, rows: MyTopicRow[]): void => {
+    lines.push(`## ${title}（${rows.length}）`, '');
+    if (rows.length === 0) lines.push('（空）');
+    for (const t of rows) {
+      lines.push(
+        `- ${t.title}${t.groupName ? ` —— ${t.groupName}` : ''}${t.replies > 0 ? ` · ${t.replies} 回复` : ''}${
+          t.lastReply ? ` · ${t.lastReply}` : ''
+        } — ${t.url}`,
+      );
+    }
+    lines.push('');
+  };
+  topicSection('我发的帖', input.publish ?? []);
+  topicSection('我回过的帖', input.reply ?? []);
+
   return lines.join('\n');
 }
 
@@ -256,6 +294,8 @@ export function buildMineJson(input: MineExportInput, now = Date.now()): string 
       likes: input.likes,
       replies: input.replies,
       dms: input.dms ?? [],
+      publish: input.publish ?? [],
+      reply: input.reply ?? [],
     },
     null,
     2,

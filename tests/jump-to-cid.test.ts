@@ -48,6 +48,19 @@ function topicPage(start: number, page: number, total: number, ids: string[]): s
   </div></body></html>`;
 }
 
+/**
+ * 先建 JSDOM 窗口、再执行 seed（写缓存），最后挂载。
+ * 注意：writeCachedTopicPage 依赖 window.localStorage，必须在窗口建好之后调用。
+ */
+function bootWith(html: string, url: string, seed?: () => void): { dom: JSDOM; shadow: ShadowRoot } {
+  const dom = new JSDOM(html, { url });
+  (globalThis as unknown as { window: unknown }).window = dom.window;
+  (globalThis as unknown as { document: unknown }).document = dom.window.document;
+  seed?.();
+  installNativeViews();
+  return { dom, shadow: dom.window.document.getElementById('da-native-root')!.shadowRoot! };
+}
+
 function boot(html: string, url: string): { dom: JSDOM; shadow: ShadowRoot } {
   const dom = new JSDOM(html, { url });
   (globalThis as unknown as { window: unknown }).window = dom.window;
@@ -149,20 +162,20 @@ describe('定位阅读与「上次阅读位置」不能打架', () => {
     const html = topicPage(0, 1, 1, ['c1', 'c2', 'c3', 'c4', 'c5']);
     globalThis.fetch = (async () => new Response(html, { status: 200 })) as typeof fetch;
 
-    // 先给这栋楼留下「上次读到第 3 层」的缓存
-    writeCachedTopicPage({
-      topicId: '904',
-      url: 'https://www.douban.com/group/topic/904/',
-      title: '定位测试楼',
-      pageSize: 100,
-      totalPages: 1,
-      start: 0,
-      comments: [],
+    // 先给这栋楼留下「上次读到第 3 层」的缓存（必须在窗口建好之后写）
+    const { shadow } = bootWith(html, 'https://www.douban.com/group/topic/904/?da_cid=c3', () => {
+      writeCachedTopicPage({
+        topicId: '904',
+        url: 'https://www.douban.com/group/topic/904/',
+        title: '定位测试楼',
+        pageSize: 100,
+        totalPages: 1,
+        start: 0,
+        comments: [],
+      });
+      writeCachedReadFloor('904', 3);
     });
-    writeCachedReadFloor('904', 3);
-
-    const { dom } = boot(html, 'https://www.douban.com/group/topic/904/?da_cid=c3');
-    const shadow = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
+    expect(readCachedTopic('904')?.readFloor).toBe(3);
     await new Promise((r) => setTimeout(r, 80));
 
     // 目标层被高亮（定位生效）
@@ -171,4 +184,60 @@ describe('定位阅读与「上次阅读位置」不能打架', () => {
     expect(shadow.querySelector('.nu-resume-bar')?.hasAttribute('hidden')).toBe(true);
   });
 
+});
+
+describe('楼内顶栏刷新 = 载入全楼缓存', () => {
+  it('缓存里的页先自动铺好；再点刷新会说「都已经在页面上」，不重复请求', async () => {
+    const page1 = topicPage(0, 1, 2, ['a1', 'a2']);
+    const page2 = topicPage(100, 2, 2, ['b1']);
+    const fetched: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      fetched.push(url);
+      return new Response(url.includes('start=100') ? page2 : page1, { status: 200 });
+    }) as typeof fetch;
+
+    // 预置第 2 页缓存（必须在窗口建好之后写）
+    const { dom, shadow } = bootWith(page1, 'https://www.douban.com/group/topic/907/', () => {
+    writeCachedTopicPage({
+      topicId: '907',
+      url: 'https://www.douban.com/group/topic/907/',
+      title: '缓存测试楼',
+      pageSize: 100,
+      totalPages: 2,
+      start: 100,
+      comments: [
+        {
+          cid: 'b1',
+          floor: 101,
+          authorName: '乙',
+          authorId: 'u2',
+          authorAvatar: '',
+          isOp: false,
+          createdAt: '2026-12-11 11:00',
+          ipLocation: '',
+          contentHtml: '缓存页内容',
+          images: [],
+          likes: 0,
+          isLiked: false,
+          quoteAuthor: '',
+          quoteText: '',
+        },
+      ],
+    });
+    });
+
+    expect(readCachedTopic('907')?.pages['100']?.comments?.length).toBe(1);
+    await new Promise((r) => setTimeout(r, 80));
+
+    // 进楼就把缓存页铺出来了（这是既有行为）
+    expect(shadow.querySelectorAll('.nu-comment')).toHaveLength(3);
+    expect(shadow.textContent).toContain('缓存页内容');
+
+    const before = fetched.length;
+    (dom.window as unknown as { __daLoadAllCached?: () => void }).__daLoadAllCached?.();
+    // 已经不缺页：不重复发请求，并且明说一句
+    expect(fetched.length).toBe(before);
+    expect(shadow.textContent).toContain('都已经在页面上了');
+  });
 });
