@@ -347,11 +347,31 @@ const NATIVE_UI_CSS = `
   scrollbar-width: none;
   width: 100%;
 }
+.nu-group-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+  width: 100%;
+}
+.nu-group-row > * {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-left: 4px;
+  padding-right: 4px;
+}
+
 .nu-bar-row::-webkit-scrollbar { display: none; }
 .nu-group-bar {
   flex-direction: column;
   align-items: stretch;
   gap: 6px;
+  overflow: hidden;
 }
 .nu-jump-hint {
   position: sticky;
@@ -1679,7 +1699,38 @@ const NATIVE_UI_CSS = `
   border-radius: 10px;
   transition: outline-color 0.3s ease;
 }
-.nu-mine-bar { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.nu-mine-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 6px;
+  overflow: visible;
+}
+.nu-mine-grid {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: 30px;
+  gap: 4px;
+}
+.nu-mine-grid .nu-mine-tab {
+  width: 100%;
+  height: 30px;
+  padding: 0 2px;
+  font-size: 11px;
+}
+.nu-mine-side {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 68px;
+}
+.nu-mine-side .nu-mine-icon { width: 100%; height: 30px; }
+.nu-mine-side-row { display: flex; gap: 4px; }
+.nu-mine-side-row .nu-mine-icon { flex: 1 1 0; min-width: 0; }
+
 .nu-mine-tabs { display: flex; flex: 1 1 auto; min-width: 0; gap: 4px; }
 .nu-mine-tab {
   flex: 1 1 0;
@@ -4756,23 +4807,36 @@ function renderGroupShell(
       </div>
 
       <div class="nu-sticky nu-group-bar">
-        <div class="nu-bar-row">
-          ${h.tabs
-            .map(
-              (t) =>
-                `<a class="nu-chip ${t.active ? 'on' : ''}" href="${escapeHtml(t.url)}" style="text-decoration:none">${escapeHtml(
-                  t.label,
-                )}</a>`,
-            )
-            .join('')}
-          ${h.newTopicUrl ? `<a class="nu-chip" href="${escapeHtml(h.newTopicUrl)}" style="text-decoration:none">✏️ 发帖</a>` : ''}
-        </div>
-        <div class="nu-bar-row">
-          <button class="nu-chip ${eliteOnly ? 'on' : ''}" data-gact="elite" title="只看加精的帖子">✨ 只看精华</button>
+        ${
+          h.tabs.length > 0
+            ? `<div class="nu-group-row">
+                ${h.tabs
+                  .map(
+                    (t) =>
+                      `<a class="nu-chip ${t.active ? 'on' : ''}" href="${escapeHtml(
+                        t.url,
+                      )}" style="text-decoration:none">${escapeHtml(t.label)}</a>`,
+                  )
+                  .join('')}
+                ${
+                  h.newTopicUrl
+                    ? `<a class="nu-chip" href="${escapeHtml(h.newTopicUrl)}" style="text-decoration:none">✏️ 发帖</a>`
+                    : ''
+                }
+              </div>`
+            : ''
+        }
+        <div class="nu-group-row">
+          ${
+            h.tabs.length === 0 && h.newTopicUrl
+              ? `<a class="nu-chip" href="${escapeHtml(h.newTopicUrl)}" style="text-decoration:none">✏️ 发帖</a>`
+              : ''
+          }
+          <button class="nu-chip ${eliteOnly ? 'on' : ''}" data-gact="elite" title="只看加精的帖子">✨ 精华</button>
           ${initial.isSpecificGroup ? '<button class="nu-chip" data-gact="lexicon">📖 词典</button>' : ''}
           ${initial.isSpecificGroup ? '<button class="nu-chip ai" data-gact="batch">批量分析</button>' : ''}
           <button class="nu-chip" data-gact="theme" title="主题">🎨 ${themeById(themeName).label}</button>
-          <button class="nu-chip" data-gact="orig">原网页</button>
+          <button class="nu-chip" data-gact="orig" title="切到豆瓣原网页">🌐 网页</button>
         </div>
       </div>
 
@@ -6198,35 +6262,33 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
                 : doulists;
     wrap.innerHTML = `
       <div class="nu-sticky nu-mine-bar">
-        <div class="nu-bar-row">
-          <div class="nu-mine-tabs">
-            <button class="nu-mine-tab ${tab === 'doulists' ? 'on' : ''}" data-mine="tab" data-tab="doulists">豆列 ${
-              doulists.length
-            }</button>
-            <button class="nu-mine-tab ${tab === 'likes' ? 'on' : ''}" data-mine="tab" data-tab="likes" title="赞了我的回应">获赞 ${
-              likes.length
-            }</button>
-            <button class="nu-mine-tab ${tab === 'replies' ? 'on' : ''}" data-mine="tab" data-tab="replies" title="回复了我">回复 ${
-              replies.length
-            }</button>
-            <button class="nu-mine-tab ${tab === 'dm' ? 'on' : ''}" data-mine="tab" data-tab="dm" title="我的私信">私信 ${
-              dms.length
-            }</button>
-          </div>
-          <button class="nu-mine-icon" data-mine="refresh" ${busy || topicsBusy || dmBusy ? 'disabled' : ''} title="${
-            busy || topicsBusy || dmBusy ? '刷新中…' : '刷新'
-          }">↻</button>
-          <button class="nu-mine-icon" data-mine="more" title="更多（导出 / 原网页）">⋯</button>
+        <div class="nu-mine-grid">
+          <button class="nu-mine-tab ${tab === 'likes' ? 'on' : ''}" data-mine="tab" data-tab="likes" title="赞了我的回应">获赞 ${
+            likes.length
+          }</button>
+          <button class="nu-mine-tab ${tab === 'dm' ? 'on' : ''}" data-mine="tab" data-tab="dm" title="我的私信">私信 ${
+            dms.length
+          }</button>
+          <button class="nu-mine-tab ${tab === 'doulists' ? 'on' : ''}" data-mine="tab" data-tab="doulists">豆列 ${
+            doulists.length
+          }</button>
+          <button class="nu-mine-tab ${tab === 'publish' ? 'on' : ''}" data-mine="tab" data-tab="publish" title="我发起的帖子">我发的 ${
+            publishRows.length
+          }</button>
+          <button class="nu-mine-tab ${tab === 'reply' ? 'on' : ''}" data-mine="tab" data-tab="reply" title="我回复过的帖子">我回过的 ${
+            replyRows.length
+          }</button>
+          <button class="nu-mine-tab ${tab === 'replies' ? 'on' : ''}" data-mine="tab" data-tab="replies" title="回复了我">我被回复 ${
+            replies.length
+          }</button>
         </div>
-        <div class="nu-bar-row">
-          <div class="nu-mine-tabs">
-            <button class="nu-mine-tab ${tab === 'publish' ? 'on' : ''}" data-mine="tab" data-tab="publish" title="我发起的帖子">我发的 ${
-              publishRows.length
-            }</button>
-            <button class="nu-mine-tab ${tab === 'reply' ? 'on' : ''}" data-mine="tab" data-tab="reply" title="我回复过的帖子">我回过的 ${
-              replyRows.length
-            }</button>
-            <button class="nu-mine-tab" data-mine="account" title="豆瓣账号设置（只读套壳）">账号设置 ›</button>
+        <div class="nu-mine-side">
+          <button class="nu-mine-icon" data-mine="refresh" ${busy || topicsBusy || dmBusy ? 'disabled' : ''} title="${
+            busy || topicsBusy || dmBusy ? '刷新中…' : '重新读取'
+          }">↻</button>
+          <div class="nu-mine-side-row">
+            <button class="nu-mine-icon" data-mine="account" title="账号设置">⚙</button>
+            <button class="nu-mine-icon" data-mine="more" title="导出 / 原网页">⋯</button>
           </div>
         </div>
       </div>

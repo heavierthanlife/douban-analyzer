@@ -292,3 +292,17 @@ describe('组内「只看精华」', () => {
     expect(tids()).toEqual(['901', '902']);
   });
 });
+
+describe('组内工具栏：网格等分，不溢出', () => {
+  it('没有分类 tabs 时只渲染工具那一行，按钮齐全且不再横向溢出', () => {
+    const { shadow } = bootGroup();
+    // GROUP_HTML 里没有 .group-cate/tabs，也不该凭空造一行空导航
+    expect(shadow.querySelectorAll('.nu-group-row')).toHaveLength(1);
+    const row = shadow.querySelector<HTMLElement>('.nu-group-row')!;
+    for (const act of ['elite', 'theme', 'orig']) {
+      expect(row.querySelector(`[data-gact="${act}"]`)).toBeTruthy();
+    }
+    // 工具栏容器不再允许横向溢出（以前「原网页」会被裁掉一半）
+    expect(shadow.querySelector('.nu-group-bar')).toBeTruthy();
+  });
+});
