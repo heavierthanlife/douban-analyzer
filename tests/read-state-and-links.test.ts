@@ -299,9 +299,11 @@ describe('组内工具栏：网格等分，不溢出', () => {
     // GROUP_HTML 里没有 .group-cate/tabs，也不该凭空造一行空导航
     expect(shadow.querySelectorAll('.nu-group-row')).toHaveLength(1);
     const row = shadow.querySelector<HTMLElement>('.nu-group-row')!;
-    for (const act of ['elite', 'theme', 'orig']) {
+    for (const act of ['elite', 'theme']) {
       expect(row.querySelector(`[data-gact="${act}"]`)).toBeTruthy();
     }
+    // 「原网页」已删：顶栏的准原生切换按钮已经能切回去
+    expect(shadow.querySelector('[data-gact="orig"]')).toBeNull();
     // 工具栏容器不再允许横向溢出（以前「原网页」会被裁掉一半）
     expect(shadow.querySelector('.nu-group-bar')).toBeTruthy();
   });
