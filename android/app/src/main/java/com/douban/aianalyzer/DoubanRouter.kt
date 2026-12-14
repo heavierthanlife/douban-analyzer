@@ -13,7 +13,6 @@ import android.net.Uri
 object DoubanRouter {
 
     const val GROUP_HOME = "https://www.douban.com/group/mine"
-    const val DOUMAIL_HOME = "https://www.douban.com/doumail/"
     /** 「我的」页基座：豆瓣提醒中心（/notice/ 会 302 到这里） */
     const val NOTICE_HOME = "https://www.douban.com/notification/"
     const val ACCOUNT_URL = "https://www.douban.com/accounts/"
@@ -149,14 +148,6 @@ object DoubanRouter {
     }
 
     /** 判断当前 URL 是否落在“核心保留区”（小组 / 搜索 / 私信 / 账号与设置 / 登录） */
-    /** 是不是「我的」相关的页面（提醒 / 回应过的 / 请求） */
-    fun isNoticePage(url: String): Boolean {
-        val path = Uri.parse(url).path?.lowercase() ?: return false
-        return path.startsWith("/notification") ||
-            path.startsWith("/reply_notify") ||
-            path.startsWith("/request")
-    }
-
     fun isCoreZone(url: String): Boolean {
         val uri = Uri.parse(url)
         val host = uri.host?.lowercase() ?: return false
