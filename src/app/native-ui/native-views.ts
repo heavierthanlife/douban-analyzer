@@ -30,6 +30,7 @@ import { recordAction } from './douban-actions.js';
 import { fetchHtmlViaIframe } from './page-fetch.js';
 import { isDoulistDetailUrl, parseDoulistDetail, type DoulistDetail, type DoulistItem } from './doulist-parser.js';
 import { isAccountSettingUrl, parseAccountFromDoc, type AccountPage, type AccountRow } from './account-parser.js';
+import { accountFormKindOf, parseAccountFormPage, type AccountFormPage } from './account-form-parser.js';
 import { realClick, findCommentVoteControl, readOriginalCommentLiked } from './orig-actions.js';
 import { DOUBAN_IMAGE_ACCEPT, normalizeReplyImage } from './reply-image.js';
 import {
@@ -1711,6 +1712,45 @@ const NATIVE_UI_CSS = `
   font: 16px/1 system-ui, sans-serif;
 }
 .nu-mine-icon:disabled { opacity: 0.55; }
+.nu-acc-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.nu-acc-bar::-webkit-scrollbar { display: none; }
+.nu-acc-bar .nu-chip { flex: 0 0 auto; }
+.nu-acc-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: 600 13px/1.4 system-ui, sans-serif;
+  color: var(--nu-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nu-acc-hint {
+  margin: 8px 2px 10px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--nu-muted);
+}
+.nu-acc-form-title { margin: 0 0 6px; font: 600 16px/1.4 system-ui, sans-serif; color: var(--nu-fg); }
+.nu-acc-field { margin: 14px 0; }
+.nu-acc-input {
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--nu-border);
+  border-radius: 9px;
+  background: var(--nu-bg);
+  color: var(--nu-fg);
+  font: inherit;
+  box-sizing: border-box;
+}
+.nu-acc-submit { width: 100%; margin-top: 16px; }
+.nu-acc-note { margin-top: 12px; font-size: 12.5px; color: var(--nu-accent-fg); }
 .nu-acc-head { display: flex; align-items: center; gap: 10px; }
 .nu-acc-avatar { width: 46px; height: 46px; border-radius: 50%; object-fit: cover; }
 .nu-acc-name { font: 600 15px/1.35 system-ui, sans-serif; color: var(--nu-fg); }
@@ -6510,26 +6550,28 @@ function renderAccountShell(
     wrap.dataset['theme'] = themeName;
     wrap.classList.toggle('dark', themeIsDark(themeName));
     wrap.innerHTML = `
-      <div class="nu-sticky nu-mine-bar">
-        <div class="nu-mine-tabs">
-          <button class="nu-mine-tab on" data-acc="noop">账号设置 · ${page.rows.length} 项</button>
-        </div>
-        <button class="nu-mine-icon" data-acc="refresh" title="刷新">↻</button>
-        <button class="nu-mine-icon" data-acc="orig" title="原网页（改头像 / 密码等表单）">⋯</button>
+      <div class="nu-sticky nu-acc-bar">
+        <span class="nu-acc-title">账号设置 · ${page.rows.length} 项</span>
+        <button class="nu-chip" data-acc="refresh" title="刷新">↻ 刷新</button>
+        <button class="nu-chip" data-acc="orig" title="原网页（更换头像 / 城市这类需要弹窗的操作）">原网页</button>
       </div>
 
       <article class="nu-card nu-acc-head">
         ${page.avatar ? `<img class="nu-acc-avatar" src="${escapeHtml(page.avatar)}" alt="" loading="lazy" />` : ''}
         <div class="nu-mine-main">
           <div class="nu-acc-name">${escapeHtml(page.nickname)}</div>
-          <div class="nu-sub">这里只读；改头像、密码、绑定这些表单操作会切到豆瓣原页面</div>
+          <div class="nu-sub">每一项点右侧按钮即可修改；密码、邮箱、手机号都在 App 内完成</div>
         </div>
       </article>
+
+      <p class="nu-acc-hint">
+        只有「更换头像 / 常居地 / 家乡 / 生日」这类需要弹窗或上传的，才会临时切到原网页
+        —— 操作完点顶栏「准原生」就切回来。
+      </p>
 
       <div class="nu-thread-list nu-mine-list">
         ${page.rows.map(rowHtml).join('')}
       </div>
-      <div class="nu-mine-foot">表单（上传头像、下拉、验证码）仍在豆瓣原页面完成 · 点右上「⋯」可随时切过去。</div>
     `;
   };
 
@@ -6546,6 +6588,139 @@ function renderAccountShell(
     } else if (act === 'orig') {
       switchOriginal();
     }
+  });
+
+  registerThemeApplier(() => {
+    themeName = readTheme();
+    paint();
+  });
+  paint();
+  syncChromeTheme(themeName);
+  void readSharedTheme().then((shared) => {
+    if (!shared || shared === themeName) return;
+    themeName = shared;
+    writeTheme(shared);
+    paint();
+  });
+
+  return {
+    setDark: (dark: boolean) => {
+      wrap.classList.toggle('dark', dark);
+      paint();
+    },
+  };
+}
+
+
+/* ───────────────────────── 账号子页面：表单套壳（提交仍交给豆瓣自己） ───────────────────────── */
+
+/**
+ * 改密码 / 解绑邮箱 / 换绑手机 的准原生表单壳。
+ *
+ * 提交时把值写回原页面 DOM 的 input，再点页面自己的提交按钮：
+ * 校验、跳转、错误提示全部由豆瓣处理，我们只负责「长得像 App」。
+ */
+function renderAccountFormShell(
+  shadow: ShadowRoot,
+  page: AccountFormPage,
+  backToSettings: () => void,
+): { setDark: (d: boolean) => void } {
+  const style = document.createElement('style');
+  style.textContent = NATIVE_UI_CSS;
+  shadow.appendChild(style);
+
+  const wrap = document.createElement('div');
+  wrap.className = isDarkPreferred() ? 'nu-wrap nu-theme-scope dark' : 'nu-wrap nu-theme-scope';
+  shadow.appendChild(wrap);
+
+  let themeName: ThemeName = readTheme();
+  let busy = false;
+  let note = '';
+
+  /** 用「页面自己的」Event 构造器：跨环境用 Node 的 Event 会抛类型错误 */
+  const fireEvent = (target: HTMLElement, type: string): void => {
+    try {
+      const Ctor = (window as unknown as { Event?: typeof Event }).Event ?? Event;
+      target.dispatchEvent(new Ctor(type, { bubbles: true }));
+    } catch {
+      /* 事件派发失败不影响写值 */
+    }
+  };
+
+  const applyValues = (): void => {
+    let applied = 0;
+    for (const field of page.fields) {
+      const input = wrap.querySelector<HTMLInputElement>(`[data-field="${field.name}"]`);
+      const target = document.querySelector<HTMLInputElement>(`input[name="${field.name}"]`);
+      if (!input || !target) continue;
+      target.value = input.value;
+      fireEvent(target, 'input');
+      fireEvent(target, 'change');
+      applied += 1;
+    }
+    if (applied === 0) note = '没找到对应的输入框，建议在原网页里操作。';
+  };
+
+  const submit = (): void => {
+    if (busy) return;
+    applyValues();
+    const btn = document.querySelector<HTMLElement>(page.submitSelector);
+    if (!btn) {
+      note = '没找到原页面的提交按钮，建议在原网页里操作。';
+      paint();
+      return;
+    }
+    busy = true;
+    note = '正在提交…';
+    paint();
+    btn.click();
+    // 提交后看页面自己给出的结果
+    window.setTimeout(() => {
+      busy = false;
+      const bodyText = (document.body?.innerText ?? '').replace(/\s+/g, ' ');
+      const bad = /(错误|失败|不正确|不能|请输入|无效|已锁定|too many)/.exec(bodyText);
+      const good = /(成功|已更新|已解绑|已修改|完成)/.exec(bodyText);
+      note = bad ? `豆瓣返回：${(bad[0] ?? '').slice(0, 20)}` : good ? '已提交' : '已提交，若没变化可在原网页确认结果';
+      paint();
+      showMiniToast(shadow, note);
+    }, 1400);
+  };
+
+  const paint = (): void => {
+    syncPageBackdrop(themeName);
+    wrap.dataset['theme'] = themeName;
+    wrap.classList.toggle('dark', themeIsDark(themeName));
+    wrap.innerHTML = `
+      <div class="nu-sticky nu-acc-bar">
+        <button class="nu-chip" data-af="back">‹ 返回</button>
+        <button class="nu-chip" data-af="submit" ${busy ? 'disabled' : ''}>${escapeHtml(page.submitText)}</button>
+      </div>
+      <article class="nu-card">
+        <h1 class="nu-acc-form-title">${escapeHtml(page.title)}</h1>
+        <p class="nu-sub">${escapeHtml(page.hint)}</p>
+        ${page.fields
+          .map(
+            (f) => `<div class="nu-acc-field">
+              <label class="nu-acc-label" for="af-${escapeHtml(f.name)}">${escapeHtml(f.label)}</label>
+              <input class="nu-acc-input" id="af-${escapeHtml(f.name)}" data-field="${escapeHtml(
+                f.name,
+              )}" type="${f.type}" placeholder="${escapeHtml(f.placeholder)}" autocomplete="off" />
+            </div>`,
+          )
+          .join('')}
+        ${note ? `<div class="nu-acc-note">${escapeHtml(note)}</div>` : ''}
+        <button class="nu-primary nu-acc-submit" data-af="submit" ${busy ? 'disabled' : ''}>${escapeHtml(
+          busy ? '提交中…' : page.submitText,
+        )}</button>
+      </article>
+    `;
+  };
+
+  wrap.addEventListener('click', (ev) => {
+    const el = (ev.target as HTMLElement).closest<HTMLElement>('[data-af]');
+    if (!el) return;
+    if (el.dataset['af'] === 'submit') submit();
+    else if (el.dataset['af'] === 'back') backToSettings();
   });
 
   registerThemeApplier(() => {
@@ -6625,6 +6800,8 @@ export function installNativeViews(): NativeUiController {
     const isDoulist = !isTopic && isDoulistDetailUrl(href);
     // 豆瓣设置（accounts.douban.com/passport/setting）：只读套壳，表单仍回原网页
     const isAccount = !isTopic && isAccountSettingUrl(href);
+    // 账号子页面（改密码 / 解绑邮箱 / 换绑手机）：用原生表单壳，提交仍交给豆瓣
+    const accountFormKind = !isTopic ? accountFormKindOf(href) : null;
 
     const topicData = isTopic ? parseTopicFromDoc(document, href) : null;
     const dirGroups = isDirectory ? parseJoinedGroupsFromDoc(document, href) : null;
@@ -6634,6 +6811,7 @@ export function installNativeViews(): NativeUiController {
         : null;
     const doulistData = isDoulist ? parseDoulistDetail(document, href) : null;
     const accountData = isAccount ? parseAccountFromDoc(document, href) : null;
+    const accountForm = accountFormKind ? parseAccountFormPage(document, accountFormKind) : null;
 
     if (topicData) {
       // 记一条「最近看过」：楼层用缓存里上次读到的位置，方便从历史一键回到那层
@@ -6667,7 +6845,7 @@ export function installNativeViews(): NativeUiController {
       }
     }
 
-    if (!topicData && !isDirectory && !isMine && !isDoulist && !isAccount && !groupData) {
+    if (!topicData && !isDirectory && !isMine && !isDoulist && !isAccount && !accountForm && !groupData) {
       unmount();
       return;
     }
@@ -6705,6 +6883,11 @@ export function installNativeViews(): NativeUiController {
           ? renderDoulistShell(shadow, doulistData, showOriginalLocal)
           : isAccount && accountData
             ? renderAccountShell(shadow, accountData, showOriginalLocal)
+            : accountForm && accountFormKind
+              ? renderAccountFormShell(shadow, accountForm, () => {
+                  // 「返回」＝回到账号设置页
+                  window.location.href = 'https://accounts.douban.com/passport/setting';
+                })
         : isDirectory
           ? renderMyGroupsShell(shadow, dirGroups ?? [], href, switchOriginal)
         : renderGroupShell(shadow, groupData!, switchOriginal);
