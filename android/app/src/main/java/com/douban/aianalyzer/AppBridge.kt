@@ -66,8 +66,8 @@ class BridgeHost(
             for ((k, raw) in all) {
                 val s = raw as? String ?: continue
                 if (s.startsWith(LEGACY_NUL_RAW_PREFIX)) {
-                    if (editor == null) editor = prefs.edit()
-                    editor.putString(k, RAW_JSON_PREFIX + s.substring(LEGACY_NUL_RAW_PREFIX.length))
+                    val ed = editor ?: prefs.edit().also { editor = it }
+                    ed.putString(k, RAW_JSON_PREFIX + s.substring(LEGACY_NUL_RAW_PREFIX.length))
                 }
             }
             editor?.apply()
