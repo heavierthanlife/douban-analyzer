@@ -21,10 +21,13 @@ describe('面板主题：唯一真源是 .da-root / .da-root.dark', () => {
     expect(code).not.toContain('prefers-color-scheme');
   });
 
-  it('亮色与暗色都定义了同一组变量', () => {
+  it('六套主题（默认明亮 + 暗夜 + 浅绿/米色/海盐/深蓝）都定义了同一组变量', () => {
+    for (const theme of ['mint', 'sepia', 'ocean', 'night']) {
+      expect(css).toContain(`.da-root[data-theme="${theme}"]`);
+    }
     for (const name of ['--da-bg', '--da-fg', '--da-border', '--da-btn-bg', '--da-accent']) {
       const count = css.split(`${name}:`).length - 1;
-      expect(count, `${name} 应该出现两次（亮色 + 暗色）`).toBe(2);
+      expect(count, `${name} 应该在 6 套主题中都定义`).toBe(6);
     }
   });
 

@@ -2829,5 +2829,27 @@ describe('个性域名（非数字 ID）豆瓣小组支持', () => {
       groupName: '我离不开音综',
     });
   });
+
+  it('准原生壳已在页面上时，后挂载的 AI 面板自动隐藏右下角浮动触发按钮（不与左上 AI 总结重复）', () => {
+    const h = boot('https://www.douban.com/group/topic/9/', undefined, {
+      html: '<div id="da-native-root"></div><div id="content"></div>',
+    });
+    const host = h.window.document.getElementById('douban-ai-analyzer-host')!;
+    expect(host.classList.contains('da-hide-trigger')).toBe(true);
+  });
+
+  it('AI 面板启动读取 da_theme_v1 并通过 __daSyncPanelTheme 跟随六套主题', async () => {
+    const h = boot('https://www.douban.com/group/topic/9/', undefined, {
+      storage: { da_theme_v1: 'sepia' },
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    const root = h.shadow.querySelector<HTMLElement>('.da-root')!;
+    expect(root.dataset['theme']).toBe('sepia');
+    expect(root.classList.contains('dark')).toBe(false);
+
+    (h.window as unknown as { __daSyncPanelTheme?: (t: string) => void }).__daSyncPanelTheme?.('night');
+    expect(root.dataset['theme']).toBe('night');
+    expect(root.classList.contains('dark')).toBe(true);
+  });
 });
 

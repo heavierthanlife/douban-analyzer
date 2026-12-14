@@ -1369,6 +1369,27 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(chromeThemes).toContain('night');
   });
 
+  it('切主题（哪怕都是浅色系）也同步通知 AI 面板，并且 __daSyncNativeHideAi 能补藏后到的面板按钮', async () => {
+    const page = talksPage(0, 1, 1, ['c1'], replyForm(true));
+    globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
+    const { dom, shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
+    const panelThemes: string[] = [];
+    (dom.window as unknown as { __daSyncPanelTheme?: (t: string) => void }).__daSyncPanelTheme = (t: string) => {
+      panelThemes.push(t);
+    };
+
+    shadow.querySelector<HTMLElement>('[data-act="theme"]')!.click();
+    shadow.querySelector<HTMLElement>('[data-theme-id="sepia"]')!.click();
+    expect(panelThemes).toContain('sepia');
+
+    // 模拟异步延后挂载的 #douban-ai-analyzer-host
+    const aiHost = dom.window.document.createElement('div');
+    aiHost.id = 'douban-ai-analyzer-host';
+    dom.window.document.body.appendChild(aiHost);
+    (dom.window as unknown as { __daSyncNativeHideAi?: () => void }).__daSyncNativeHideAi?.();
+    expect(aiHost.classList.contains('da-hide-trigger')).toBe(true);
+  });
+
   it('桥晚一步挂上时，原生壳配色也会补发（不会整次启动停在宿主默认色）', async () => {
     const page = talksPage(0, 1, 1, ['c1'], replyForm(true));
     globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;

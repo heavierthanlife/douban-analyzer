@@ -248,3 +248,41 @@ describe('楼内顶栏刷新 = 载入全楼缓存', () => {
     expect(shadow.textContent).toContain('都已经在页面上了');
   });
 });
+
+describe('靠近底部的楼层：不盲目向下推 88px（不会掉到地平线下方）', () => {
+  it('scrollIntoView 后目标 top 已经在工具条下方（top >= pad）时，不再额外 scrollBy(-88)', async () => {
+    const html = topicPage(0, 1, 1, ['c1', 'c2', 'c3']);
+    globalThis.fetch = (async () => new Response(html, { status: 200 })) as typeof fetch;
+
+    const dom = new JSDOM(html, { url: 'https://www.douban.com/group/topic/908/?da_cid=c3' });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+
+    let scrollByCalls = 0;
+    dom.window.scrollBy = (() => {
+      scrollByCalls += 1;
+    }) as typeof dom.window.scrollBy;
+
+    const origRect = dom.window.HTMLElement.prototype.getBoundingClientRect;
+    dom.window.HTMLElement.prototype.getBoundingClientRect = function () {
+      if (this.dataset?.['cid'] === 'c3') {
+        // 模拟目标在页面最底部：scrollIntoView 停在 maxScrollY 时，top=320 已在可视区内
+        return { top: 320, bottom: 420, left: 0, right: 300, width: 300, height: 100, x: 0, y: 320, toJSON() {} };
+      }
+      if (this.classList?.contains('nu-topic-sticky')) {
+        return { top: 0, bottom: 80, left: 0, right: 300, width: 300, height: 80, x: 0, y: 0, toJSON() {} };
+      }
+      return origRect.call(this);
+    };
+
+    try {
+      installNativeViews();
+      await new Promise((r) => setTimeout(r, 80));
+      const shadow = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
+      expect(focusCids(shadow)).toEqual(['c3']);
+      expect(scrollByCalls).toBe(0);
+    } finally {
+      dom.window.HTMLElement.prototype.getBoundingClientRect = origRect;
+    }
+  });
+});

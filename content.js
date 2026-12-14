@@ -68,6 +68,92 @@
   --da-warn-bg: rgba(224, 184, 114, 0.12);
   --da-heat: #3f7d52;
 }
+/* \u516D\u5957\u4E3B\u9898\uFF1A\u548C\u51C6\u539F\u751F\u89C6\u56FE\u5171\u7528 da_theme_v1\uFF08light / dark / mint / sepia / ocean / night\uFF09 */
+.da-root[data-theme="mint"] {
+  color-scheme: light;
+  --da-bg: #eaf5ec;
+  --da-fg: #1c2b21;
+  --da-fg-2: #2f4637;
+  --da-muted: #5f7266;
+  --da-head-bg: #dff0e2;
+  --da-border: #d6e8da;
+  --da-card: #ffffff;
+  --da-card-2: #e7f4ea;
+  --da-accent: #2e963d;
+  --da-accent-soft: rgba(46, 150, 61, 0.12);
+  --da-accent-border: rgba(46, 150, 61, 0.45);
+  --da-on-accent: #ffffff;
+  --da-btn-bg: linear-gradient(135deg, #ffffff, #eaf5ec);
+  --da-btn-fg: #1f7a34;
+  --da-btn-border: rgba(46, 150, 61, 0.3);
+  --da-input-bg: #ffffff;
+  --da-heat: #93d6a1;
+}
+.da-root[data-theme="sepia"] {
+  color-scheme: light;
+  --da-bg: #f4ecdd;
+  --da-fg: #3a3125;
+  --da-fg-2: #524535;
+  --da-muted: #7c6f5c;
+  --da-head-bg: #ece1cc;
+  --da-border: #e2d5bf;
+  --da-card: #fffcf4;
+  --da-card-2: #f0e7d5;
+  --da-accent: #2f7d43;
+  --da-accent-soft: rgba(47, 125, 67, 0.12);
+  --da-accent-border: rgba(47, 125, 67, 0.45);
+  --da-on-accent: #ffffff;
+  --da-btn-bg: linear-gradient(135deg, #fffcf4, #f0e7d5);
+  --da-btn-fg: #1f6b36;
+  --da-btn-border: rgba(47, 125, 67, 0.3);
+  --da-input-bg: #fffcf4;
+  --da-heat: #9ac9a6;
+}
+.da-root[data-theme="ocean"] {
+  color-scheme: light;
+  --da-bg: #e9f2f9;
+  --da-fg: #1a2a35;
+  --da-fg-2: #2d4252;
+  --da-muted: #5c7284;
+  --da-head-bg: #ddebf6;
+  --da-border: #d3e2ee;
+  --da-card: #ffffff;
+  --da-card-2: #e5f0f8;
+  --da-accent: #1f7bb0;
+  --da-accent-soft: rgba(31, 123, 176, 0.12);
+  --da-accent-border: rgba(31, 123, 176, 0.45);
+  --da-on-accent: #ffffff;
+  --da-btn-bg: linear-gradient(135deg, #ffffff, #e9f2f9);
+  --da-btn-fg: #166189;
+  --da-btn-border: rgba(31, 123, 176, 0.3);
+  --da-input-bg: #ffffff;
+  --da-heat: #86c3e6;
+}
+.da-root[data-theme="night"] {
+  color-scheme: dark;
+  --da-bg: #0f1724;
+  --da-fg: #e4ebf5;
+  --da-fg-2: #c5d2e3;
+  --da-muted: #93a5bb;
+  --da-head-bg: #162133;
+  --da-border: #29374a;
+  --da-card: #182231;
+  --da-card-2: #1e2a3b;
+  --da-accent: #5aa9e6;
+  --da-accent-soft: rgba(90, 169, 230, 0.18);
+  --da-accent-border: rgba(90, 169, 230, 0.45);
+  --da-on-accent: #0b1522;
+  --da-btn-bg: linear-gradient(135deg, #1e2a3b, #141d2b);
+  --da-btn-fg: #7cc0f5;
+  --da-btn-border: rgba(90, 169, 230, 0.32);
+  --da-btn-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  --da-input-bg: #131c29;
+  --da-danger: #f08a84;
+  --da-danger-bg: rgba(240, 138, 132, 0.12);
+  --da-warn: #e0b872;
+  --da-warn-bg: rgba(224, 184, 114, 0.12);
+  --da-heat: #2f6c9a;
+}
 
 .da-btn {
   position: fixed;
@@ -6225,6 +6311,9 @@
     let currentTopicPostDate = opts.mode === "topic" ? normalizePostDate(opts.postDate) || extractTopicPostDate() : "";
     root.innerHTML = renderShell({ title: opts.title, postDate: currentTopicPostDate, mode: opts.mode });
     shadow.appendChild(root);
+    if (document.getElementById("da-native-root") || document.getElementById("da-native-hide-orig")) {
+      host.classList.add("da-hide-trigger");
+    }
     document.body.appendChild(host);
     const panel = root.querySelector(".da-panel");
     const body = root.querySelector('[data-role="body"]');
@@ -6651,11 +6740,40 @@
       followupPort = null;
       setFollowupBusy(false);
     }
-    void chrome.storage.local.get(["darkMode"]).then((r) => {
+    const applyPanelThemeName = (theme) => {
+      const valid = theme === "light" || theme === "dark" || theme === "mint" || theme === "sepia" || theme === "ocean" || theme === "night";
+      if (!valid) return;
+      root.dataset["theme"] = theme;
+      root.classList.toggle("dark", theme === "dark" || theme === "night");
+      syncDarkIcon();
+    };
+    try {
+      const localTheme = window.localStorage?.getItem("da_theme_v1");
+      if (localTheme) applyPanelThemeName(localTheme);
+    } catch {
+    }
+    void chrome.storage.local.get(["da_theme_v1", "darkMode"]).then((r) => {
+      const sharedTheme = typeof r["da_theme_v1"] === "string" ? r["da_theme_v1"] : "";
+      if (sharedTheme === "light" || sharedTheme === "dark" || sharedTheme === "mint" || sharedTheme === "sepia" || sharedTheme === "ocean" || sharedTheme === "night") {
+        applyPanelThemeName(sharedTheme);
+        return;
+      }
       const dark = r["darkMode"] === true;
       root.classList.toggle("dark", dark);
       syncDarkIcon();
       window.__daSetNativeDark?.(dark);
+    });
+    chrome.storage.onChanged?.addListener((changes, area) => {
+      if (area !== "local") return;
+      const nextTheme = changes["da_theme_v1"]?.newValue;
+      if (typeof nextTheme === "string") {
+        applyPanelThemeName(nextTheme);
+        return;
+      }
+      if ("darkMode" in changes && !root.dataset["theme"]) {
+        root.classList.toggle("dark", changes["darkMode"]?.newValue === true);
+        syncDarkIcon();
+      }
     });
     const THINKING_ORDER = ["off", "low", "high"];
     const THINKING_ICON = { off: "\u{1F4A4}", low: "\u{1F4A1}", high: "\u{1F9E0}" };
@@ -6694,6 +6812,9 @@
       root.classList.toggle("dark", dark);
       syncDarkIcon();
       void chrome.storage.local.set({ darkMode: dark });
+    };
+    window.__daSyncPanelTheme = (theme) => {
+      applyPanelThemeName(theme);
     };
     function open() {
       panel?.classList.add("open");
