@@ -157,13 +157,16 @@ describe('「我的」页：三段 + 列表 + 跳转', () => {
   it('默认打开「豆列」，三段标题带数量', () => {
     const { shadow } = boot();
     expect(shadow.textContent).toContain('我创建的豆列');
-    expect(chips(shadow)).toEqual(['豆列 2', '获赞 1', '回复 1', '私信 1', '我发的 1', '我回过的 0']);
+    // 上行：获赞 / 私信 / 豆列；下行：我发的 / 我回过的 / 我被回复
+    expect(chips(shadow)).toEqual(['获赞 1', '私信 1', '豆列 2', '我发的 1', '我回过的 0', '我被回复 1']);
   });
 
   it('工具条不再堆一排 chips：三段等宽 + 刷新/更多两个图标', () => {
     const { shadow } = boot();
-    expect(shadow.querySelectorAll('.nu-mine-tabs .nu-mine-tab')).toHaveLength(7); // 6 段 + 账号设置入口
-    expect(shadow.querySelectorAll('.nu-mine-icon')).toHaveLength(2);
+    expect(shadow.querySelectorAll('.nu-mine-grid .nu-mine-tab')).toHaveLength(6);
+    // 右侧窄栏：重载 + 设置 + 工具抽屉
+    expect(shadow.querySelectorAll('.nu-mine-side .nu-mine-icon')).toHaveLength(3);
+    expect(shadow.querySelector('[data-mine="account"]')?.textContent).toBe('⚙');
     // 导出与原网页收进「⋯」抽屉，主界面不再有这些按钮
     expect(shadow.querySelector('[data-mine="export-md"]')).toBeNull();
     expect(shadow.querySelector('[data-mine="orig"]')).toBeNull();
