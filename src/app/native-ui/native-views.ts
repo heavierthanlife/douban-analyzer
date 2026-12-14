@@ -2163,12 +2163,11 @@ function syncPageBackdrop(theme: ThemeName): void {
   const doc = typeof document !== 'undefined' ? document : null;
   const el = doc?.documentElement ?? null;
   if (!doc || !el) return;
-  // 同步通知 AI 面板切换 6 套主题（哪怕刚异步挂上也能在下次重绘对齐）
-  (window as unknown as { __daSyncPanelTheme?: (t: ThemeName) => void }).__daSyncPanelTheme?.(theme);
-  // 同一个文档、同一个主题就别重复写 style（每次重绘都 setProperty 会触发整页样式重算）；
-  // 换文档（测试 / 重新挂载）时必须重设，否则新文档上没有这段内联样式
+  // 同一个文档、同一个主题就别重复写 style 与通知面板（避免每次重绘触发全树样式重算）；
+  // 换文档（测试 / 重新挂载）或切换主题时同步一次
   if (backdropCache.doc === doc && backdropCache.theme === theme) return;
   backdropCache = { doc, theme };
+  (window as unknown as { __daSyncPanelTheme?: (t: ThemeName) => void }).__daSyncPanelTheme?.(theme);
   el.classList.toggle('da-app-dark', themeIsDark(theme));
   // HIDE_ORIG_CSS 里 html 的底色是 !important 的，内联也得带 important 才压得住
   el.style.setProperty('background-color', themeSurface(theme), 'important');

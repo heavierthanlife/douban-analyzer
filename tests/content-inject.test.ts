@@ -2231,16 +2231,23 @@ describe('历史删除：先确认，再给 5 秒撤销', () => {
     shadow.querySelector('[data-action="history"]')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 80));
 
+    const rowBefore = shadow.querySelector('.da-history-row[data-row-id="506773403"]');
+    const listCallsBefore = sent.filter((t) => t === 'history:list').length;
+
     const del = shadow.querySelector('[data-act="delete"]') as HTMLElement;
     expect(del).toBeTruthy();
     del.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 30));
+    // 点「删除」只就地更新按钮，不销毁整张列表节点
+    expect(shadow.querySelector('.da-history-row[data-row-id="506773403"]')).toBe(rowBefore);
     expect(sent).not.toContain('history:remove');
     const confirm = shadow.querySelector('[data-act="delete-confirm"]') as HTMLElement;
     expect(confirm).toBeTruthy();
     confirm.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 80));
     expect(sent).toContain('history:remove');
+    // 删除后本地直接移出，不再额外往返发 history:list 全库重查
+    expect(sent.filter((t) => t === 'history:list').length).toBe(listCallsBefore);
 
     const undo = shadow.querySelector('.da-undo-toast [data-act="undo"]') as HTMLElement;
     expect(undo).toBeTruthy();
