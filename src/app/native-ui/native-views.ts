@@ -2123,9 +2123,15 @@ function syncChromeTheme(theme: ThemeName): void {
  * 原网页被藏掉之后，露出来的画布是 <html> 的背景（HIDE_ORIG_CSS 里写死的浅灰），
  * 浅绿 / 米色 / 海盐三套就会露出一块不随主题变的灰底。这里在每次重绘时同步一次。
  */
+let backdropCache: { doc: Document | null; theme: string } = { doc: null, theme: '' };
 function syncPageBackdrop(theme: ThemeName): void {
-  const el = typeof document !== 'undefined' ? document.documentElement : null;
-  if (!el) return;
+  const doc = typeof document !== 'undefined' ? document : null;
+  const el = doc?.documentElement ?? null;
+  if (!doc || !el) return;
+  // 同一个文档、同一个主题就别重复写 style（每次重绘都 setProperty 会触发整页样式重算）；
+  // 换文档（测试 / 重新挂载）时必须重设，否则新文档上没有这段内联样式
+  if (backdropCache.doc === doc && backdropCache.theme === theme) return;
+  backdropCache = { doc, theme };
   el.classList.toggle('da-app-dark', themeIsDark(theme));
   // HIDE_ORIG_CSS 里 html 的底色是 !important 的，内联也得带 important 才压得住
   el.style.setProperty('background-color', themeSurface(theme), 'important');
@@ -2306,6 +2312,22 @@ function renderTopicShell(
     const div = document.createElement('div');
     div.innerHTML = html;
     return (div.textContent ?? '').replace(/\s+/g, ' ').trim();
+  };
+
+  /**
+   * 楼层正文的纯文本缓存。
+   *
+   * bodyBlock 每层都要判断「是否超过 300 字」，而 plainTextOf 要建一个临时 div 解析 HTML ——
+   * 每次重绘都跑一遍几百上千次 DOM 解析，是滑动/翻页卡顿的主要来源之一。
+   * pages 里的 comment 对象是稳定的，用 WeakMap 按对象缓存即可。
+   */
+  const commentTextCache = new WeakMap<ParsedTopicComment, string>();
+  const commentTextOf = (c: ParsedTopicComment): string => {
+    const hit = commentTextCache.get(c);
+    if (hit !== undefined) return hit;
+    const text = plainTextOf(c.contentHtml);
+    commentTextCache.set(c, text);
+    return text;
   };
 
   // ---------- 缓存：先把「上次看过的页」铺回来，能无缝上下刷 ----------
@@ -2688,8 +2710,14 @@ function renderTopicShell(
    * 正文块：超过 300 字先折起来（CSS 高度截断 + 渐隐），按钮展开。
    * key 用 'post' 或楼层 cid，展开状态记在 expandedTexts 里，翻页/重绘都不丢。
    */
-  const bodyBlock = (key: string, html: string, cls: 'nu-rich' | 'nu-comment-body', extra = ''): string => {
-    const text = plainTextOf(html);
+  const bodyBlock = (
+    key: string,
+    html: string,
+    cls: 'nu-rich' | 'nu-comment-body',
+    extra = '',
+    knownText?: string,
+  ): string => {
+    const text = knownText ?? plainTextOf(html);
     const long = text.length > COLLAPSE_CHARS;
     const open = expandedTexts.has(key);
     const clamp = long && !open ? ' nu-clamp' : '';
@@ -2753,11 +2781,13 @@ function renderTopicShell(
 
   const paint = (): void => {
     syncPageBackdrop(themeName);
-    waterRank = computeWaterRank(flatComments());
+    // 一次算好整楼列表：引用块以前每层都重建一次，几千层就是 O(n²)
+    const flatAll = flatComments();
+    waterRank = computeWaterRank(flatAll);
     wrap.dataset['fontSize'] = fontScale;
     wrap.dataset['theme'] = themeName;
     wrap.classList.toggle('dark', themeIsDark(themeName));
-    const flat = flatComments();
+    const flat = flatAll;
     let view = [...flat];
     if (filter === 'op') {
       view = view.filter((c) => c.isOp);
@@ -2825,7 +2855,7 @@ function renderTopicShell(
      * 点非缩略图的任何位置 → 跳回那一层（用 quoteCid 精确定位）。
      */
     const quoteHtml = (c: ParsedTopicComment): string => {
-      const quoted = c.quoteCid ? flatComments().find((x) => x.cid === c.quoteCid) : undefined;
+      const quoted = c.quoteCid ? flatAll.find((x) => x.cid === c.quoteCid) : undefined;
       // 被引用楼层就在已加载的页里：直接用它的原文和图片；纯图回复的原文就是空，
       // 不要退回引用块里的「[图片]」占位，也不显示昵称
       const rawText = quoted ? plainTextOf(quoted.contentHtml) : c.quoteText || '';
@@ -2890,6 +2920,7 @@ function renderTopicShell(
               c.contentHtml,
               'nu-comment-body',
               c.isFolded && foldedCollapsed.has(c.cid) ? ' style="display:none"' : '',
+              commentTextOf(c),
             )}
           </div>`;
 
@@ -4237,6 +4268,14 @@ function renderTopicShell(
     myUid = uid;
     paint();
   });
+  /**
+   * 长按弹菜单的阈值。
+   *
+   * 原来 520ms + 12px 容差，稍微按久一点就弹，而且和「页首往下拉加载上一页」抢手势。
+   * 现在 1.5 秒、容差收到 8px，并且页面一开始滚动就取消 —— 拖动页面绝不会误弹。
+   */
+  const LONG_PRESS_MS = 1_500;
+  const PRESS_TOLERANCE = 8;
   let pressTimer: number | null = null;
   let pressStart: { x: number; y: number } | null = null;
 
@@ -4342,12 +4381,15 @@ function renderTopicShell(
       const cid = el.dataset['cid'] ?? '';
       if (!cid) return;
       const touch = (ev as TouchEvent).touches[0];
-      pressStart = { x: touch?.clientX ?? 0, y: touch?.clientY ?? 0 };
+      // 先清掉上一次的计时器，再落新的起点 ——
+      // 反过来的话 cancelPress() 会把刚落下的 pressStart 又清成 null，
+      // 于是「手指一动就取消」永远不会生效（以前就是这么误触的）。
       cancelPress();
+      pressStart = { x: touch?.clientX ?? 0, y: touch?.clientY ?? 0 };
       pressTimer = window.setTimeout(() => {
         pressTimer = null;
         openCommentMenu(cid);
-      }, 520);
+      }, LONG_PRESS_MS);
     },
     { passive: true },
   );
@@ -4357,12 +4399,19 @@ function renderTopicShell(
       if (pressTimer === null || !pressStart) return;
       const touch = (ev as TouchEvent).touches[0];
       if (!touch) return;
-      if (Math.abs(touch.clientX - pressStart.x) > 12 || Math.abs(touch.clientY - pressStart.y) > 12) cancelPress();
+      if (
+        Math.abs(touch.clientX - pressStart.x) > PRESS_TOLERANCE ||
+        Math.abs(touch.clientY - pressStart.y) > PRESS_TOLERANCE
+      ) {
+        cancelPress();
+      }
     },
     { passive: true },
   );
   wrap.addEventListener('touchend', cancelPress, { passive: true });
   wrap.addEventListener('touchcancel', cancelPress, { passive: true });
+  // 页面一旦滚动（拖页面 / 下拉刷页 / 惯性），长按就作废
+  window.addEventListener('scroll', cancelPress, { passive: true });
   window.addEventListener('pagehide', cancelPress);
 
   // 点链接离开本楼前先把「读到第几层」落到缓存里，回来直接跳回这一层
@@ -4487,11 +4536,15 @@ function renderTopicShell(
    * 我们存下来的那一页就少了几条 —— 楼层号于是出现跳跃（比如 785 直接跳到 801），
    * 看起来像 App 漏读。进楼后在后台把缓存过的页重新抓一遍，条数或末条 cid 变了就换掉。
    */
+  // 进楼时只补最近 2 页、而且延后 1.2s —— 以前一进来就并发抓 6 页（每页 200~300KB），
+  // 首屏还没稳就开始抢带宽，既卡又费电。
   const staleTargets = sortedStarts()
     .filter((s) => s !== entryStart)
     .sort((a, b) => Math.abs(a - entryStart) - Math.abs(b - entryStart))
-    .slice(0, 6);
+    .slice(0, 2);
   if (staleTargets.length > 0) {
+    // 延后 1.2s 再补：先把首屏渲染完，别和首屏抢带宽
+    window.setTimeout(() => {
     void (async () => {
       let changed = false;
       for (const start of staleTargets) {
@@ -4523,6 +4576,7 @@ function renderTopicShell(
       paint();
       restoreAnchor(anchor);
     })();
+    }, 1200);
   }
 
   /**
@@ -5918,7 +5972,7 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
     if (countNoticeNodes(document) > 0) {
       return parseNotificationsFromDoc(document, window.location.href, { now: Date.now() });
     }
-    const html = await fetchHtmlViaIframe(NOTICE_PAGE_URL, 9000, 900);
+    const html = await fetchHtmlViaIframe(NOTICE_PAGE_URL, 9000, 500);
     if (!html) return [];
     return parseNotificationsFromDoc(parseHtml(html), NOTICE_PAGE_URL, { now: Date.now() });
   };
@@ -5934,7 +5988,7 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
       return [];
     }
     const url = `https://www.douban.com/people/${uid}/doulists/all`;
-    const html = await fetchHtmlViaIframe(url, 9000, 900);
+    const html = await fetchHtmlViaIframe(url, 9000, 500);
     if (!html) {
       recordAction('mine-doulists', `iframe-empty ${url}`);
       return [];
@@ -5950,7 +6004,7 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
       dmUnread = parseDoumailUnread(document);
       return parseDoumailFromDoc(document, window.location.href);
     }
-    const html = await fetchHtmlViaIframe('https://www.douban.com/doumail/', 9000, 900);
+    const html = await fetchHtmlViaIframe('https://www.douban.com/doumail/', 9000, 500);
     if (!html) {
       recordAction('mine-dm', 'iframe-empty');
       return [];
@@ -5999,7 +6053,7 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
       return [];
     }
     const url = `https://www.douban.com/group/people/${uid}/${kind}`;
-    const html = await fetchHtmlViaIframe(url, 9000, 900);
+    const html = await fetchHtmlViaIframe(url, 9000, 500);
     if (!html) {
       recordAction('mine-topics', `iframe-empty kind=${kind} uid=${uid}`);
       return [];

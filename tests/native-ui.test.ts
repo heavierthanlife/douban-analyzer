@@ -1438,6 +1438,38 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(shadow.querySelector('.nu-sheet')).toBeNull();
   });
 
+  it('长按 1.5 秒才弹菜单；手指一动就取消（不和下拉刷页抢）', async () => {
+    const page = talksPage(0, 1, 1, ['c1'], replyForm(true));
+    globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
+    const { shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
+    const el = shadow.querySelector<HTMLElement>('.nu-comment[data-cid="c1"]')!;
+    const win = shadow.ownerDocument.defaultView!;
+    const touch = (type: string, x: number, y: number): void => {
+      const ev = new win.Event(type, { bubbles: true }) as Event & { touches: unknown[] };
+      Object.defineProperty(ev, 'touches', { value: type === 'touchend' ? [] : [{ clientX: x, clientY: y }] });
+      el.dispatchEvent(ev);
+    };
+
+    // 按 0.8 秒就松手：不弹
+    touch('touchstart', 0, 0);
+    await new Promise((r) => setTimeout(r, 800));
+    expect(shadow.querySelector('.nu-sheet-backdrop')).toBeNull();
+    touch('touchend', 0, 0);
+
+    // 手指移动 10px（超过 8px 容差）：即使按满 1.6 秒也不弹
+    touch('touchstart', 0, 0);
+    touch('touchmove', 0, 10);
+    await new Promise((r) => setTimeout(r, 1600));
+    expect(shadow.querySelector('.nu-sheet-backdrop')).toBeNull();
+    touch('touchend', 0, 10);
+
+    // 老老实实按住 1.6 秒：弹出来
+    touch('touchstart', 0, 0);
+    await new Promise((r) => setTimeout(r, 1600));
+    expect(shadow.querySelector('.nu-sheet-backdrop')).toBeTruthy();
+    touch('touchend', 0, 0);
+  }, 12_000);
+
   it('「⋯」抽屉里有水王前三和「只看我」筛选，搜索不再藏在这里', async () => {
     const page = talksPage(0, 1, 1, ['c1', 'c2'], replyForm(true));
     globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
@@ -1714,7 +1746,8 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     }) as typeof fetch;
     installNativeViews();
     const again = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
-    await new Promise((r) => setTimeout(r, 80));
+    // 补抓现在延后 1.2s 才发（先让首屏渲染完），等它跑完
+    await new Promise((r) => setTimeout(r, 1500));
 
     // 后台补抓把第 2 页补全：4 → 6 层，楼层号 101/102/103 都在
     expect(again.querySelectorAll('.nu-comment')).toHaveLength(6);
