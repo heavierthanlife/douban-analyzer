@@ -30,6 +30,7 @@ import {
   type AnalyzePayload,
   type PanelState,
 } from './render.js';
+import { escapeHtml } from '../../shared/text.js';
 import { resultToMarkdown } from '../../shared/export-markdown.js';
 import { openDigestDrawer } from './digest-drawer.js';
 import { setNativeOverlayLock } from '../../app/overlay-lock.js';
@@ -1007,6 +1008,26 @@ export function mountPanel(opts: MountOptions): PanelHandle {
     const backBtn = root.querySelector<HTMLElement>('[data-role="history-back"]');
     if (backBtn) backBtn.hidden = !(openedFromHistory && state.status === 'result');
     if (!bodyOwnedByBatch) {
+      const nextRunningLayout =
+        state.status === 'running' ? `${state.paused ? '1' : '0'}:${state.staleHint ?? ''}` : '';
+      if (state.status === 'running' && body.dataset['runningLayout'] === nextRunningLayout) {
+        const labelEl = body.querySelector<HTMLElement>('.da-progress-label');
+        const barEl = body.querySelector<HTMLElement>('.da-bar > i');
+        const stagesEl = body.querySelector<HTMLElement>('.da-stages');
+        if (labelEl && barEl && stagesEl) {
+          const pct = Math.max(3, Math.min(99, state.stage.percent ?? 5));
+          labelEl.textContent = state.stage.message;
+          barEl.style.width = `${pct}%`;
+          stagesEl.innerHTML = state.trail
+            .slice(-4)
+            .reverse()
+            .map((t) => escapeHtml(t))
+            .join('<br>');
+          triggerLabel();
+          return;
+        }
+      }
+      body.dataset['runningLayout'] = nextRunningLayout;
       // 追问开关是运行期配置，不写进历史
       const view =
         state.status === 'result'

@@ -11,7 +11,7 @@ android {
         applicationId = "com.douban.aianalyzer"
         minSdk = 24
         targetSdk = 35
-        versionCode = 188
+        versionCode = 189
         versionName = "0.1-beta"
     }
 
@@ -30,7 +30,9 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

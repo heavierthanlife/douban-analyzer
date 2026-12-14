@@ -54,6 +54,10 @@ export function createTaskWatcher(opts: TaskWatcherOptions): TaskWatcher {
 
   function startPing(): void {
     stopPing();
+    // Android App 后台常驻在 engineWebView 中，不存在 MV3 Service Worker 30s 休眠，无需 20s 轮询唤醒
+    if (typeof window !== 'undefined' && Boolean((window as unknown as { __DA_ANDROID__?: unknown }).__DA_ANDROID__)) {
+      return;
+    }
     pingTimer = window.setInterval(() => {
       try {
         port?.postMessage({ action: 'ping' });

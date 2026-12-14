@@ -148,16 +148,18 @@ export function openLightbox(images: string[], startIndex = 0): void {
   let panTy = 0;
   let tapInfo: { x: number; y: number; t: number } | null = null;
   let moved = false;
+  let stageW = 0;
+  let stageH = 0;
 
   const applyTransform = (): void => {
     imgEl.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
     imgEl.style.cursor = scale > 1 ? 'move' : 'pointer';
   };
 
-  /** 拖到边界就停住，别把图拖没 */
+  /** 拖到边界就停住，别把图拖没（触摸期间复用缓存宽高，避免每帧同步强制回流） */
   const clampPan = (): void => {
-    const w = stage.clientWidth;
-    const h = stage.clientHeight;
+    const w = stageW || stage.clientWidth;
+    const h = stageH || stage.clientHeight;
     const maxX = Math.max(0, (w * scale - w) / 2);
     const maxY = Math.max(0, (h * scale - h) / 2);
     tx = Math.min(maxX, Math.max(-maxX, tx));
@@ -168,6 +170,7 @@ export function openLightbox(images: string[], startIndex = 0): void {
     scale = 1;
     tx = 0;
     ty = 0;
+    imgEl.style.transition = 'transform 0.18s ease';
     applyTransform();
   }
 
@@ -176,6 +179,10 @@ export function openLightbox(images: string[], startIndex = 0): void {
     (ev) => {
       const touches = ev.touches;
       moved = false;
+      stageW = stage.clientWidth;
+      stageH = stage.clientHeight;
+      // 手指拖动与双指缩放期间关掉 0.18s CSS transition，消除滞后橡皮筋感
+      imgEl.style.transition = 'none';
       if (touches.length >= 2) {
         const [a, b] = [touches[0]!, touches[1]!];
         pinchStartDist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1;
@@ -223,6 +230,10 @@ export function openLightbox(images: string[], startIndex = 0): void {
     (ev) => {
       if (ev.touches.length > 0) return;
       pinchStartDist = 0;
+      imgEl.style.transition = 'transform 0.18s ease';
+      if (scale <= 1.02 && (scale !== 1 || tx !== 0 || ty !== 0)) {
+        resetTransform();
+      }
       const changed = ev.changedTouches[0];
       const tap = tapInfo;
       tapInfo = null;

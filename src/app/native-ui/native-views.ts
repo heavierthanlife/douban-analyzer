@@ -138,6 +138,7 @@ import {
   getCacheCap,
   pruneIdleTopics,
   readCachedTopic,
+  readCachedTopicFloor,
   setCacheCap,
   topicCacheBytes,
   topicCacheStats,
@@ -207,6 +208,11 @@ body > *:not(#da-native-root):not(#douban-ai-analyzer-host):not(#da-lightbox-hos
   opacity: 0 !important;
   pointer-events: none !important;
   z-index: -1 !important;
+}
+/* 平时跳过屏外原网页的布局与绘制，仅在 realClick 触发真实控件点击的瞬间临时解除 */
+html:not(.da-orig-probing) #wrapper,
+html:not(.da-orig-probing) body > *:not(#da-native-root):not(#douban-ai-analyzer-host):not(#da-lightbox-host):not(script):not(style):not(link):not(noscript):not(template) {
+  content-visibility: hidden !important;
 }
 body {
   margin: 0 !important;
@@ -714,6 +720,8 @@ const NATIVE_UI_CSS = `
   border: 1px solid var(--nu-border);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.025);
   transition: background 0.35s ease;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 88px;
 }
 .nu-comment.flash {
   background: var(--nu-accent-soft);
@@ -934,6 +942,8 @@ const NATIVE_UI_CSS = `
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
   text-decoration: none;
   color: inherit;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
 }
 .nu-thread-card:active {
   background: var(--nu-accent-soft);
@@ -2336,8 +2346,13 @@ function renderTopicShell(
   let totalPages = Math.max(1, initial.totalPages || 1);
   /** start → 该页楼层。允许「中间有洞」：用户可能跳着看过几页 */
   const pages = new Map<number, ParsedTopicComment[]>();
+  let pagesRev = 0;
+  const setPage = (start: number, list: ParsedTopicComment[]): void => {
+    pages.set(start, list);
+    pagesRev += 1;
+  };
   const entryStart = initial.pageStart || 0;
-  pages.set(entryStart, [...initial.comments]);
+  setPage(entryStart, [...initial.comments]);
 
   let filter: 'all' | 'op' | 'mine' = 'all';
   let replyTo: ParsedTopicComment | null = null;
@@ -2401,7 +2416,7 @@ function renderTopicShell(
     for (const start of cachedPageStarts(cachedTopic)) {
       if (pages.has(start)) continue;
       const list = cachedTopic.pages[String(start)]?.comments;
-      if (list && list.length > 0) pages.set(start, [...list]);
+      if (list && list.length > 0) setPage(start, [...list]);
     }
     // 7 天内的阅读位置才自动跳回去，太久以前的楼没必要再打断用户
     if (cachedTopic.readFloor > 0 && Date.now() - (cachedTopic.readAt || 0) < 7 * 86_400_000) {
@@ -2436,7 +2451,35 @@ function renderTopicShell(
     }
   }
 
-  const sortedStarts = (): number[] => [...pages.keys()].sort((a, b) => a - b);
+  let cachedFlat: {
+    rev: number;
+    starts: number[];
+    flat: ParsedTopicComment[];
+    byCid: Map<string, ParsedTopicComment>;
+    waterRank: ReturnType<typeof computeWaterRank>;
+    maxFloor: number;
+  } | null = null;
+
+  const getFlatState = () => {
+    if (cachedFlat && cachedFlat.rev === pagesRev) return cachedFlat;
+    const starts = [...pages.keys()].sort((a, b) => a - b);
+    const flat: ParsedTopicComment[] = [];
+    const byCid = new Map<string, ParsedTopicComment>();
+    let maxFloor = 0;
+    for (const start of starts) {
+      for (const c of pages.get(start) ?? []) {
+        if (byCid.has(c.cid)) continue;
+        byCid.set(c.cid, c);
+        flat.push(c);
+        if (c.floor > maxFloor) maxFloor = c.floor;
+      }
+    }
+    const wr = computeWaterRank(flat);
+    cachedFlat = { rev: pagesRev, starts, flat, byCid, waterRank: wr, maxFloor };
+    return cachedFlat;
+  };
+
+  const sortedStarts = (): number[] => getFlatState().starts;
   const minStart = (): number => sortedStarts()[0] ?? entryStart;
   const maxStart = (): number => {
     const starts = sortedStarts();
@@ -2445,26 +2488,9 @@ function renderTopicShell(
   const hasPrevPage = (): boolean => minStart() > 0;
   const hasNextPage = (): boolean => maxStart() + pageSize < totalPages * pageSize;
 
-  const flatComments = (): ParsedTopicComment[] => {
-    const out: ParsedTopicComment[] = [];
-    const seen = new Set<string>();
-    for (const start of sortedStarts()) {
-      for (const c of pages.get(start) ?? []) {
-        if (seen.has(c.cid)) continue;
-        seen.add(c.cid);
-        out.push(c);
-      }
-    }
-    return out;
-  };
-
-  const maxLoadedFloor = (): number => {
-    let max = 0;
-    for (const c of flatComments()) {
-      if (c.floor > max) max = c.floor;
-    }
-    return max;
-  };
+  const flatComments = (): ParsedTopicComment[] => getFlatState().flat;
+  const commentByCid = (cid: string): ParsedTopicComment | undefined => getFlatState().byCid.get(cid);
+  const maxLoadedFloor = (): number => getFlatState().maxFloor;
 
   /**
    * 「定位阅读」模式：从「我的 → 获赞 / 回复」点进来，URL 带 da_cid。
@@ -2497,14 +2523,37 @@ function renderTopicShell(
 
   const allImages = (): string[] => [...post.images, ...flatComments().flatMap((c) => c.images)];
 
-  // ---------- 位置锚定：往上插内容后把用户停在同一层楼 ----------
-  const captureAnchor = (): { floor: number; top: number } | null => {
-    for (const el of Array.from(wrap.querySelectorAll<HTMLElement>('.nu-comment[data-floor]'))) {
-      if (el.getBoundingClientRect().bottom > 4) {
-        return { floor: Number.parseInt(el.dataset['floor'] ?? '0', 10) || 0, top: el.getBoundingClientRect().top };
+  // ---------- 位置锚定与二分楼层探测（有序楼层数组 O(log N) 查找，避免滚动遍历全楼 DOM） ----------
+  let commentFloorEls: HTMLElement[] = [];
+
+  const findFirstVisibleFloorEl = (minBottom: number): HTMLElement | null => {
+    const els =
+      commentFloorEls.length > 0 && commentFloorEls[0]?.isConnected
+        ? commentFloorEls
+        : Array.from(wrap.querySelectorAll<HTMLElement>('.nu-comment[data-floor]'));
+    const n = els.length;
+    if (n === 0) return null;
+    if (els[0]!.getBoundingClientRect().bottom > minBottom) return els[0]!;
+    if (els[n - 1]!.getBoundingClientRect().bottom <= minBottom) return null;
+    let lo = 1;
+    let hi = n - 1;
+    let ans = n - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      if (els[mid]!.getBoundingClientRect().bottom > minBottom) {
+        ans = mid;
+        hi = mid - 1;
+      } else {
+        lo = mid + 1;
       }
     }
-    return null;
+    return els[ans] ?? null;
+  };
+
+  const captureAnchor = (): { floor: number; top: number } | null => {
+    const el = findFirstVisibleFloorEl(4);
+    if (!el) return null;
+    return { floor: Number.parseInt(el.dataset['floor'] ?? '0', 10) || 0, top: el.getBoundingClientRect().top };
   };
 
   const restoreAnchor = (anchor: { floor: number; top: number } | null): void => {
@@ -2747,7 +2796,11 @@ function renderTopicShell(
     if (refreshingLatest) return;
     refreshingLatest = true;
     const anchor = captureAnchor();
-    paint();
+    const refreshBtn = wrap.querySelector<HTMLButtonElement>('[data-act="refresh-latest"]');
+    if (refreshBtn) {
+      refreshBtn.disabled = true;
+      refreshBtn.textContent = '刷新中…';
+    }
     let lastStart = Math.max(0, (totalPages - 1) * pageSize);
     let added = 0;
     try {
@@ -2758,7 +2811,7 @@ function renderTopicShell(
         const seen = new Set(before.map((c) => c.cid));
         const merged = [...before, ...fresh.filter((c) => !seen.has(c.cid))];
         const gains = merged.length - before.length;
-        pages.set(start, merged);
+        setPage(start, merged);
         writeCachedTopicPage({
           topicId: post.topicId,
           url: post.url,
@@ -2831,7 +2884,7 @@ function renderTopicShell(
       return;
     }
     searchHits = flatComments()
-      .filter((c) => plainTextOf(c.contentHtml).toLowerCase().includes(q))
+      .filter((c) => commentTextOf(c).toLowerCase().includes(q))
       .slice(0, 40);
     searchOpen = true;
     paint();
@@ -2851,8 +2904,8 @@ function renderTopicShell(
     });
   };
 
-  /** 本楼水王榜：每次重绘按当前已加载的楼层重算（楼没读完时是「截至目前」） */
-  let waterRank = computeWaterRank(flatComments());
+  /** 本楼水王榜：随 pagesRev 缓存计算（楼没读完时是「截至目前」） */
+  let waterRank = getFlatState().waterRank;
 
   const waterBadge = (c: ParsedTopicComment): string => {
     const hit = waterEntryOf(waterRank, c);
@@ -2863,33 +2916,63 @@ function renderTopicShell(
     }${hit.rank === 1 ? ' 水王' : ''} ${hit.count}</i>`;
   };
 
+  const opTextPlain = plainTextOf(post.contentHtml);
+  let topicShellMounted = false;
+  let lastOpBodySig = '';
+  let lastTopEdgeHtml = '';
+  let lastBottomEdgeHtml = '';
+  let lastSearchPanelHtml = '';
+
+  const computeCommentSig = (c: ParsedTopicComment, byCid: Map<string, ParsedTopicComment>): string => {
+    const mine = myUid && c.authorId === myUid ? 1 : 0;
+    const w = waterEntryOf(waterRank, c);
+    const wKey = w ? `${w.rank}.${w.count}` : '';
+    const fold = c.isFolded ? (foldedCollapsed.has(c.cid) ? 2 : 1) : 0;
+    const exp = expandedTexts.has(c.cid) ? 1 : 0;
+    const qExp = quoteExpanded.has(c.cid) ? 1 : 0;
+    const qHas = c.quoteCid && byCid.has(c.quoteCid) ? 1 : 0;
+    return `${mine}|${wKey}|${c.isLiked ? 1 : 0}|${c.likes}|${fold}|${exp}|${qExp}|${qHas}|${c.contentHtml.length}`;
+  };
+
+  const syncCommentCardSig = (cid: string): void => {
+    const c = commentByCid(cid);
+    if (!c) return;
+    const card = Array.from(wrap.querySelectorAll<HTMLElement>('.nu-comment[data-cid]')).find(
+      (el) => el.dataset['cid'] === cid,
+    );
+    if (card) card.dataset['rowSig'] = computeCommentSig(c, getFlatState().byCid);
+  };
+
   const paint = (): void => {
+    const ownerDoc = wrap.ownerDocument;
+    if (!ownerDoc) return;
     syncPageBackdrop(themeName);
-    // 一次算好整楼列表：引用块以前每层都重建一次，几千层就是 O(n²)
-    const flatAll = flatComments();
-    waterRank = computeWaterRank(flatAll);
+    const flatState = getFlatState();
+    const flatAll = flatState.flat;
+    const byCid = flatState.byCid;
+    waterRank = flatState.waterRank;
     wrap.dataset['fontSize'] = fontScale;
     wrap.dataset['theme'] = themeName;
     wrap.classList.toggle('dark', themeIsDark(themeName));
     const flat = flatAll;
-    let view = [...flat];
+    let view = flat;
     if (filter === 'op') {
-      view = view.filter((c) => c.isOp);
+      view = flat.filter((c) => c.isOp);
     } else if (filter === 'mine') {
-      view = view.filter((c) => Boolean(myUid) && c.authorId === myUid);
+      view = flat.filter((c) => Boolean(myUid) && c.authorId === myUid);
     }
 
     // 「全部 + 正序」时按页铺开，中间缺页就明确标出缺口，绝不拿相邻页冒充
     const rowList: Array<
       | { kind: 'comment'; comment: ParsedTopicComment }
       | { kind: 'gap'; start: number }
-      | { kind: 'short'; missing: number }
+      | { kind: 'short'; start: number; missing: number }
       | { kind: 'unread' }
     > = [];
     let unreadMarked = false;
     if (filter === 'all') {
       let prevStart: number | null = null;
-      for (const start of sortedStarts()) {
+      for (const start of flatState.starts) {
         if (prevStart !== null && start - prevStart > pageSize) {
           for (let gap = prevStart + pageSize; gap < start; gap += pageSize) {
             rowList.push({ kind: 'gap', start: gap });
@@ -2897,18 +2980,15 @@ function renderTopicShell(
         }
         const list = pages.get(start) ?? [];
         for (const c of list) {
-          // 「上次看到这里」的分界线：插在读到的那一层之后
           if (!unreadMarked && readFloorMark > 0 && c.floor === readFloorMark + 1) {
             rowList.push({ kind: 'unread' });
             unreadMarked = true;
           }
           rowList.push({ kind: 'comment', comment: c });
         }
-        // 一页本该有 pageSize 条：少了就说明豆瓣那边有回复被删/被藏，
-        // 不解释一句，用户会以为是 App 漏读（楼层号会在这一页后面跳）。
         const isLastLoadedPage = start + pageSize >= totalPages * pageSize;
         if (!isLastLoadedPage && list.length > 0 && list.length < pageSize) {
-          rowList.push({ kind: 'short', missing: pageSize - list.length });
+          rowList.push({ kind: 'short', start, missing: pageSize - list.length });
         }
         prevStart = start;
       }
@@ -2916,9 +2996,7 @@ function renderTopicShell(
       for (const c of view) rowList.push({ kind: 'comment', comment: c });
     }
 
-    const cachedStarts = sortedStarts();
-    // 「缓存全部」必须每一页都在，不能用「后面没有下一页」来推断：
-    // 直接跳到最后一页时后面当然没有下一页，但前面八页可能压根没加载过。
+    const cachedStarts = flatState.starts;
     const pageStartsAll = (): number[] => {
       const out: number[] = [];
       for (let s = 0; s < totalPages * pageSize; s += pageSize) out.push(s);
@@ -2926,27 +3004,16 @@ function renderTopicShell(
     };
     const missingStarts = pageStartsAll().filter((s) => !pages.has(s));
     const fullyLoaded = missingStarts.length === 0;
-    // 后面没有下一页、但前面还有没缓存的页：给一个「往前补」的按钮
     const olderMissing = missingStarts.filter((s) => s < (cachedStarts[0] ?? 0));
     const prevPageNo = Math.max(1, minStart() / pageSize);
     const nextPageNo = Math.floor(maxStart() / pageSize) + 2;
 
-    /**
-     * 引用块：被引用的楼层如果能找到（同一个 flatComments 里），
-     * 就用它的**原文 + 图片**来展示，而不是只显示引用里那截文字：
-     *  - 混合回复：原文（>50 字折叠，可展开）+ 小缩略图（点图看大图）
-     *  - 纯图回复：只有小缩略图
-     * 点非缩略图的任何位置 → 跳回那一层（用 quoteCid 精确定位）。
-     */
     const quoteHtml = (c: ParsedTopicComment): string => {
-      const quoted = c.quoteCid ? flatAll.find((x) => x.cid === c.quoteCid) : undefined;
-      // 被引用楼层就在已加载的页里：直接用它的原文和图片；纯图回复的原文就是空，
-      // 不要退回引用块里的「[图片]」占位，也不显示昵称
-      const rawText = quoted ? plainTextOf(quoted.contentHtml) : c.quoteText || '';
+      const quoted = c.quoteCid ? byCid.get(c.quoteCid) : undefined;
+      const rawText = quoted ? commentTextOf(quoted) : c.quoteText || '';
       const images = quoted?.images?.length ? quoted.images : [];
       if (!rawText && images.length === 0) return '';
       const author = c.quoteAuthor || (quoted?.authorName ?? '');
-      // 纯图引用只显示缩略图：没原文就别硬塞昵称
       const showAuthor = Boolean(author) && Boolean(rawText);
       const key = c.cid;
       const long = rawText.length > 50;
@@ -2956,7 +3023,7 @@ function renderTopicShell(
         .slice(0, 3)
         .map(
           (img) =>
-            `<img class="nu-quote-thumb" src="${escapeHtml(img)}" data-da-img="${escapeHtml(img)}" alt="" loading="lazy" />`,
+            `<img class="nu-quote-thumb" src="${escapeHtml(img)}" data-da-img="${escapeHtml(img)}" alt="" loading="lazy" decoding="async" />`,
         )
         .join('');
       return `<div class="nu-quote" data-act="jump-quote" data-qauthor="${escapeHtml(author)}" data-qcid="${escapeHtml(
@@ -2976,7 +3043,7 @@ function renderTopicShell(
             c.cid,
           )}" data-floor="${c.floor}">
             <div class="nu-author-row" style="margin-bottom:3px">
-              ${c.authorAvatar ? `<img class="nu-avatar sm" src="${escapeHtml(c.authorAvatar)}" alt="" />` : '<div class="nu-avatar sm"></div>'}
+              ${c.authorAvatar ? `<img class="nu-avatar sm" src="${escapeHtml(c.authorAvatar)}" alt="" loading="lazy" decoding="async" />` : '<div class="nu-avatar sm"></div>'}
               <div class="nu-author-meta">
                 <span class="nu-author-name">${escapeHtml(c.authorName)}${c.isOp ? ' <i class="nu-op-badge">楼主</i>' : ''}${
                   myUid && c.authorId === myUid ? '<i class="nu-me-badge">我</i>' : ''
@@ -3008,137 +3075,284 @@ function renderTopicShell(
             )}
           </div>`;
 
-    wrap.innerHTML = `
-      <div class="nu-topic-sticky">
-        ${jumpMode ? '<div class="nu-jump-hint">定位查看中 · 这次进楼不记阅读进度</div>' : ''}
-        <div class="nu-sticky nu-topic-bar">
-          <button class="nu-chip ai" data-act="ai">AI 总结</button>
-          ${
-            totalPages > 1
-              ? `<button class="nu-chip nu-page-chip" data-act="page-pick">第 ${visiblePageNo()}/${totalPages} 页</button>`
-              : ''
-          }
-          <button class="nu-chip" data-act="share" title="分享这一楼">↗ 分享</button>
-          <button class="nu-chip" data-act="font-size" title="正文字号：点开选小 / 中 / 大">Aa ${FONT_LABELS[fontScale]}</button>
-          <button class="nu-chip" data-act="theme" title="主题：明暗与多种配色">🎨</button>
-          <button class="nu-chip" data-act="more" title="更多：高赞 / 全楼·楼主">⋯</button>
-        </div>
-      </div>
-
-      <div class="nu-search-inline">
-        <input class="nu-search-input" data-role="inline-search" value="${escapeHtml(
-          searchQuery,
-        )}" placeholder="搜索本楼关键词（已加载 ${flat.length} 层）" />
-        <button class="nu-chip" data-act="search-run">搜索</button>
-        ${searchOpen ? '<button class="nu-chip" data-act="search-close">收起</button>' : ''}
-      </div>
-      ${
-        searchOpen
-          ? `<div class="nu-search-panel">${
-              searchHits.length === 0
-                ? `<span class="nu-sub">已加载的 ${flat.length} 层里没找到「${escapeHtml(searchQuery.trim())}」</span>`
-                : searchHits
-                    .map(
-                      (c) => `<button class="nu-search-hit" data-act="search-hit" data-cid="${escapeHtml(c.cid)}">
-                        <span class="nu-search-floor">#${c.floor}</span>
-                        <span class="nu-search-text">${escapeHtml(c.authorName)}：${escapeHtml(
-                          plainTextOf(c.contentHtml).slice(0, 50),
-                        )}</span>
-                      </button>`,
-                    )
-                    .join('')
-            }</div>`
-          : ''
-      }
-
-      <article class="nu-card">
-        ${post.groupName ? `<a class="nu-group-link" href="${escapeHtml(post.groupUrl)}">${escapeHtml(post.groupName)} ›</a>` : ''}
-        <h1 class="nu-topic-title">${escapeHtml(post.title)}</h1>
-        <div class="nu-author-row">
-          ${post.authorAvatar ? `<img class="nu-avatar" src="${escapeHtml(post.authorAvatar)}" alt="" />` : '<div class="nu-avatar"></div>'}
-          <div class="nu-author-meta">
-            <span class="nu-author-name">${escapeHtml(post.authorName)} <i class="nu-op-badge">楼主</i></span>
-            <span class="nu-sub">${escapeHtml(post.createTime)}${post.ipLocation ? ` · ${escapeHtml(post.ipLocation)}` : ''}</span>
+    if (!topicShellMounted) {
+      topicShellMounted = true;
+      lastOpBodySig = expandedTexts.has('post') ? '1' : '0';
+      lastTopEdgeHtml = '';
+      lastBottomEdgeHtml = '';
+      lastSearchPanelHtml = '';
+      wrap.innerHTML = `
+        <div class="nu-topic-sticky">
+          ${jumpMode ? '<div class="nu-jump-hint">定位查看中 · 这次进楼不记阅读进度</div>' : ''}
+          <div class="nu-sticky nu-topic-bar">
+            <button class="nu-chip ai" data-act="ai">AI 总结</button>
+            <span data-role="page-chip-slot">${
+              totalPages > 1
+                ? `<button class="nu-chip nu-page-chip" data-act="page-pick">第 1/${totalPages} 页</button>`
+                : ''
+            }</span>
+            <button class="nu-chip" data-act="share" title="分享这一楼">↗ 分享</button>
+            <button class="nu-chip" data-act="font-size" title="正文字号：点开选小 / 中 / 大">Aa ${FONT_LABELS[fontScale]}</button>
+            <button class="nu-chip" data-act="theme" title="主题：明暗与多种配色">🎨</button>
+            <button class="nu-chip" data-act="more" title="更多：高赞 / 全楼·楼主">⋯</button>
           </div>
         </div>
-        ${bodyBlock('post', post.contentHtml, 'nu-rich')}
-        ${
-          // 挂件卡片必须由 paint 自己渲染：之前只放空槽、靠 mount 后注入，
-          // 任何一次重绘（字号、主题、uid 解析…）都会把注入的内容抹掉 →「闪一下就没了」
-          postEntities
+
+        <div class="nu-search-inline">
+          <input class="nu-search-input" data-role="inline-search" value="${escapeHtml(
+            searchQuery,
+          )}" placeholder="搜索本楼关键词（已加载 ${flat.length} 层）" />
+          <button class="nu-chip" data-act="search-run">搜索</button>
+          <button class="nu-chip" data-act="search-close" ${searchOpen ? '' : 'hidden'}>收起</button>
+        </div>
+        <div data-role="search-panel-slot"></div>
+
+        <article class="nu-card">
+          ${post.groupName ? `<a class="nu-group-link" href="${escapeHtml(post.groupUrl)}">${escapeHtml(post.groupName)} ›</a>` : ''}
+          <h1 class="nu-topic-title">${escapeHtml(post.title)}</h1>
+          <div class="nu-author-row">
+            ${post.authorAvatar ? `<img class="nu-avatar" src="${escapeHtml(post.authorAvatar)}" alt="" loading="lazy" decoding="async" />` : '<div class="nu-avatar"></div>'}
+            <div class="nu-author-meta">
+              <span class="nu-author-name">${escapeHtml(post.authorName)} <i class="nu-op-badge">楼主</i></span>
+              <span class="nu-sub">${escapeHtml(post.createTime)}${post.ipLocation ? ` · ${escapeHtml(post.ipLocation)}` : ''}</span>
+            </div>
+          </div>
+          <div data-role="op-body-slot">${bodyBlock('post', post.contentHtml, 'nu-rich', '', opTextPlain)}</div>
+          ${postEntities
             .map(
               (e) =>
                 `<div class="nu-entity-slot" data-entity-slot="${escapeHtml(e.id)}">${entityHtmlOf(e.id)}</div>`,
             )
-            .join('')
-        }
-      </article>
+            .join('')}
+        </article>
 
-      ${
-        hasPrevPage()
-          ? `<button class="nu-page-edge" data-act="load-prev">↑ 加载第 ${prevPageNo} 页（也可在页面顶部下拉）</button>`
-          : '<div class="nu-page-edge done">已是第 1 页</div>'
+        <div data-role="top-edge-slot"></div>
+
+        <div class="nu-resume-bar" hidden>
+          <span data-role="resume-text"></span>
+          <button class="nu-act-btn" data-act="resume-top">回到顶部</button>
+          <button class="nu-act-btn" data-act="resume-hide">✕</button>
+        </div>
+
+        <div class="nu-comment-list" data-role="comments-box"></div>
+
+        <div class="nu-refresh-row">
+          <button class="nu-act-btn nu-refresh-btn" data-act="refresh-latest" ${refreshingLatest ? 'disabled' : ''}>${
+            refreshingLatest ? '刷新中…' : '↻ 刷新最新'
+          }</button>
+          <span class="nu-sub" data-role="refreshed-at">${escapeHtml(formatSince(lastRefreshAt, Date.now()))}</span>
+        </div>
+
+        <div data-role="bottom-edge-slot"></div>
+
+        <button class="nu-jump-latest" data-act="jump-latest" hidden>↓ 最新</button>
+
+        <div class="nu-bottom-bar">
+          <button class="nu-fake-input" data-act="open-reply">${post.canReply ? '写点什么…' : '登录后可回帖'}</button>
+          <button class="nu-bar-btn ${post.isLiked ? 'on' : ''}" data-act="like-post">👍 ${post.likeCount || '赞'}</button>
+          <button class="nu-bar-btn ${post.isCollected ? 'on' : ''}" data-act="fav-post">${post.isCollected ? '⭐ 已藏' : '☆ 收藏'}</button>
+        </div>
+      `;
+    } else {
+      const fontBtn = wrap.querySelector<HTMLElement>('[data-act="font-size"]');
+      if (fontBtn) fontBtn.textContent = `Aa ${FONT_LABELS[fontScale]}`;
+
+      const searchInput = wrap.querySelector<HTMLInputElement>('[data-role="inline-search"]');
+      if (searchInput) {
+        const nextPh = `搜索本楼关键词（已加载 ${flat.length} 层）`;
+        if (searchInput.placeholder !== nextPh) searchInput.placeholder = nextPh;
+        if (shadow.activeElement !== searchInput && searchInput.value !== searchQuery) {
+          searchInput.value = searchQuery;
+        }
+      }
+      const searchCloseBtn = wrap.querySelector<HTMLElement>('[data-act="search-close"]');
+      if (searchCloseBtn) searchCloseBtn.hidden = !searchOpen;
+
+      const nextOpSig = expandedTexts.has('post') ? '1' : '0';
+      if (nextOpSig !== lastOpBodySig) {
+        lastOpBodySig = nextOpSig;
+        const opSlot = wrap.querySelector<HTMLElement>('[data-role="op-body-slot"]');
+        if (opSlot) opSlot.innerHTML = bodyBlock('post', post.contentHtml, 'nu-rich', '', opTextPlain);
       }
 
-      <div class="nu-resume-bar" hidden>
-        <span data-role="resume-text"></span>
-        <button class="nu-act-btn" data-act="resume-top">回到顶部</button>
-        <button class="nu-act-btn" data-act="resume-hide">✕</button>
-      </div>
+      const refreshBtn = wrap.querySelector<HTMLButtonElement>('[data-act="refresh-latest"]');
+      if (refreshBtn) {
+        refreshBtn.disabled = refreshingLatest;
+        refreshBtn.textContent = refreshingLatest ? '刷新中…' : '↻ 刷新最新';
+      }
+      const refreshedAtEl = wrap.querySelector<HTMLElement>('[data-role="refreshed-at"]');
+      if (refreshedAtEl) refreshedAtEl.textContent = formatSince(lastRefreshAt, Date.now());
 
-      <div class="nu-comment-list" data-role="comments-box">
-        ${
-          rowList.length === 0
-            ? '<div class="nu-card" style="text-align:center;color:var(--nu-muted)">当前筛选下没有楼层</div>'
-            : rowList
-                .map((row) => {
-                  if (row.kind === 'gap') {
-                    return `<button class="nu-page-edge gap" data-act="load-gap" data-start="${row.start}">第 ${
-                      Math.floor(row.start / pageSize) + 1
-                    } 页还没缓存 · 点这里补上</button>`;
-                  }
-                  if (row.kind === 'unread') {
-                    return '<div class="nu-unread-line">↑ 上次看到这里</div>';
-                  }
-                  if (row.kind === 'short') {
-                    return `<div class="nu-page-short">本页少了 ${row.missing} 条 · 豆瓣那边已删除或隐藏（所以楼层号会跳）</div>`;
-                  }
-                  return commentHtml(row.comment);
-                })
+      const likeBtn = wrap.querySelector<HTMLElement>('[data-act="like-post"]');
+      if (likeBtn) {
+        likeBtn.classList.toggle('on', post.isLiked);
+        likeBtn.textContent = `👍 ${post.likeCount || '赞'}`;
+      }
+      const favBtn = wrap.querySelector<HTMLElement>('[data-act="fav-post"]');
+      if (favBtn) favBtn.textContent = post.isCollected ? '⭐ 已藏' : '☆ 收藏';
+    }
+
+    const searchPanelHtml = searchOpen
+      ? `<div class="nu-search-panel">${
+          searchHits.length === 0
+            ? `<span class="nu-sub">已加载的 ${flat.length} 层里没找到「${escapeHtml(searchQuery.trim())}」</span>`
+            : searchHits
+                .map(
+                  (c) => `<button class="nu-search-hit" data-act="search-hit" data-cid="${escapeHtml(c.cid)}">
+                    <span class="nu-search-floor">#${c.floor}</span>
+                    <span class="nu-search-text">${escapeHtml(c.authorName)}：${escapeHtml(
+                      commentTextOf(c).slice(0, 50),
+                    )}</span>
+                  </button>`,
+                )
                 .join('')
-        }
-      </div>
+        }</div>`
+      : '';
+    if (searchPanelHtml !== lastSearchPanelHtml) {
+      lastSearchPanelHtml = searchPanelHtml;
+      const searchSlot = wrap.querySelector<HTMLElement>('[data-role="search-panel-slot"]');
+      if (searchSlot) searchSlot.innerHTML = searchPanelHtml;
+    }
 
-      <div class="nu-refresh-row">
-        <button class="nu-act-btn nu-refresh-btn" data-act="refresh-latest" ${refreshingLatest ? 'disabled' : ''}>${
-          refreshingLatest ? '刷新中…' : '↻ 刷新最新'
-        }</button>
-        <span class="nu-sub" data-role="refreshed-at">${escapeHtml(formatSince(lastRefreshAt, Date.now()))}</span>
-      </div>
+    const topEdgeHtml = hasPrevPage()
+      ? `<button class="nu-page-edge" data-act="load-prev" ${loadingPrev ? 'disabled' : ''}>${
+          loadingPrev ? '正在加载上一页…' : `↑ 加载第 ${prevPageNo} 页（也可在页面顶部下拉）`
+        }</button>`
+      : '<div class="nu-page-edge done">已是第 1 页</div>';
+    if (topEdgeHtml !== lastTopEdgeHtml) {
+      lastTopEdgeHtml = topEdgeHtml;
+      const topSlot = wrap.querySelector<HTMLElement>('[data-role="top-edge-slot"]');
+      if (topSlot) topSlot.innerHTML = topEdgeHtml;
+    }
 
-      ${
-        fullyLoaded
-          ? `<div class="nu-page-edge done">已缓存全部 ${totalPages} 页（${flat.length} 层）· 可无缝上下滚动</div>`
-          : hasNextPage()
-            ? `<button class="nu-page-edge" data-act="load-more" ${loadingNext ? 'disabled' : ''}>${
-                loadingNext ? '正在加载下一页…' : `↓ 加载第 ${nextPageNo} 页（缓存 ${cachedStarts.length}/${totalPages} 页）`
-              }</button>`
-            : olderMissing.length > 0
-              ? `<div class="nu-page-edge done">已缓存 ${cachedStarts.length}/${totalPages} 页（${flat.length} 层）</div>
-                 <button class="nu-page-edge" data-act="load-gap" data-start="${olderMissing[olderMissing.length - 1]}">↑ 前面还有 ${
-                   olderMissing.length
-                 } 页没缓存 · 补第 ${Math.floor((olderMissing[olderMissing.length - 1] ?? 0) / pageSize) + 1} 页</button>`
-              : `<div class="nu-page-edge done">已缓存 ${cachedStarts.length}/${totalPages} 页（${flat.length} 层）</div>`
+    const bottomEdgeHtml = fullyLoaded
+      ? `<div class="nu-page-edge done">已缓存全部 ${totalPages} 页（${flat.length} 层）· 可无缝上下滚动</div>`
+      : hasNextPage()
+        ? `<button class="nu-page-edge" data-act="load-more" ${loadingNext ? 'disabled' : ''}>${
+            loadingNext ? '正在加载下一页…' : `↓ 加载第 ${nextPageNo} 页（缓存 ${cachedStarts.length}/${totalPages} 页）`
+          }</button>`
+        : olderMissing.length > 0
+          ? `<div class="nu-page-edge done">已缓存 ${cachedStarts.length}/${totalPages} 页（${flat.length} 层）</div>
+             <button class="nu-page-edge" data-act="load-gap" data-start="${olderMissing[olderMissing.length - 1]}">↑ 前面还有 ${
+               olderMissing.length
+             } 页没缓存 · 补第 ${Math.floor((olderMissing[olderMissing.length - 1] ?? 0) / pageSize) + 1} 页</button>`
+          : `<div class="nu-page-edge done">已缓存 ${cachedStarts.length}/${totalPages} 页（${flat.length} 层）</div>`;
+    if (bottomEdgeHtml !== lastBottomEdgeHtml) {
+      lastBottomEdgeHtml = bottomEdgeHtml;
+      const bottomSlot = wrap.querySelector<HTMLElement>('[data-role="bottom-edge-slot"]');
+      if (bottomSlot) bottomSlot.innerHTML = bottomEdgeHtml;
+    }
+
+    // 增量调和楼层 DOM：未变楼层 100% 原地保留（不丢图片解码与布局缓存），仅插入/更新变化节点
+    const commentsBox = wrap.querySelector<HTMLElement>('[data-role="comments-box"]');
+    if (commentsBox) {
+      const existingByKey = new Map<string, HTMLElement>();
+      for (const child of Array.from(commentsBox.children)) {
+        const el = child as HTMLElement;
+        const k = el.dataset['rowKey'];
+        if (k) existingByKey.set(k, el);
       }
 
-      <button class="nu-jump-latest" data-act="jump-latest" hidden>↓ 最新</button>
+      const desired: Array<{ key: string; sig: string; render: () => string }> =
+        rowList.length === 0
+          ? [
+              {
+                key: '__empty__',
+                sig: '1',
+                render: () =>
+                  '<div class="nu-card" style="text-align:center;color:var(--nu-muted)">当前筛选下没有楼层</div>',
+              },
+            ]
+          : rowList.map((row) => {
+              if (row.kind === 'gap') {
+                return {
+                  key: `gap:${row.start}`,
+                  sig: `${pageSize}`,
+                  render: () =>
+                    `<button class="nu-page-edge gap" data-act="load-gap" data-start="${row.start}">第 ${
+                      Math.floor(row.start / pageSize) + 1
+                    } 页还没缓存 · 点这里补上</button>`,
+                };
+              }
+              if (row.kind === 'unread') {
+                return {
+                  key: 'unread',
+                  sig: '1',
+                  render: () => '<div class="nu-unread-line">↑ 上次看到这里</div>',
+                };
+              }
+              if (row.kind === 'short') {
+                return {
+                  key: `short:${row.start}`,
+                  sig: `${row.missing}`,
+                  render: () =>
+                    `<div class="nu-page-short">本页少了 ${row.missing} 条 · 豆瓣那边已删除或隐藏（所以楼层号会跳）</div>`,
+                };
+              }
+              const c = row.comment;
+              return {
+                key: `c:${c.cid}`,
+                sig: computeCommentSig(c, byCid),
+                render: () => commentHtml(c),
+              };
+            });
 
-      <div class="nu-bottom-bar">
-        <button class="nu-fake-input" data-act="open-reply">${post.canReply ? '写点什么…' : '登录后可回帖'}</button>
-        <button class="nu-bar-btn ${post.isLiked ? 'on' : ''}" data-act="like-post">👍 ${post.likeCount || '赞'}</button>
-        <button class="nu-bar-btn ${post.isCollected ? 'on' : ''}" data-act="fav-post">${post.isCollected ? '⭐ 已藏' : '☆ 收藏'}</button>
-      </div>
-    `;
+      const kept = new Set<string>();
+      const tpl = ownerDoc.createElement('template');
+      let cursor: ChildNode | null = commentsBox.firstChild;
+
+      for (const item of desired) {
+        kept.add(item.key);
+        const existing = existingByKey.get(item.key);
+        if (existing && existing.dataset['rowSig'] === item.sig && existing.parentElement === commentsBox) {
+          if (existing === cursor) {
+            cursor = existing.nextSibling;
+          } else {
+            commentsBox.insertBefore(existing, cursor);
+          }
+          continue;
+        }
+        tpl.innerHTML = item.render().trim();
+        const freshEl = tpl.content.firstElementChild as HTMLElement;
+        freshEl.dataset['rowKey'] = item.key;
+        freshEl.dataset['rowSig'] = item.sig;
+        if (existing && existing.parentElement === commentsBox) {
+          if (existing === cursor) {
+            commentsBox.replaceChild(freshEl, existing);
+            cursor = freshEl.nextSibling;
+          } else {
+            existing.remove();
+            commentsBox.insertBefore(freshEl, cursor);
+          }
+        } else {
+          commentsBox.insertBefore(freshEl, cursor);
+        }
+      }
+
+      for (const [k, el] of existingByKey) {
+        if (!kept.has(k) && el.parentElement === commentsBox) {
+          el.remove();
+        }
+      }
+
+      commentFloorEls = Array.from(commentsBox.querySelectorAll<HTMLElement>('.nu-comment[data-floor]'));
+    }
+
+    const pageChipSlot = wrap.querySelector<HTMLElement>('[data-role="page-chip-slot"]');
+    if (pageChipSlot) {
+      if (totalPages > 1) {
+        const existingChip = pageChipSlot.querySelector<HTMLElement>('[data-act="page-pick"]');
+        const label = `第 ${visiblePageNo()}/${totalPages} 页`;
+        if (existingChip) {
+          if (existingChip.textContent !== label) existingChip.textContent = label;
+        } else {
+          pageChipSlot.innerHTML = `<button class="nu-chip nu-page-chip" data-act="page-pick">${label}</button>`;
+        }
+      } else if (pageChipSlot.innerHTML !== '') {
+        pageChipSlot.innerHTML = '';
+      }
+    }
+
     syncJumpLatest();
   };
 
@@ -3184,13 +3398,25 @@ function renderTopicShell(
     }
     // 往上加载：先记住用户当前看到的那一层，插入后原样停在那里
     const anchor = dir === 'prev' ? captureAnchor() : null;
-    if (dir === 'prev') syncPullHint(0, false);
-    paint();
+    if (dir === 'prev') {
+      syncPullHint(0, false);
+      const prevBtn = wrap.querySelector<HTMLButtonElement>('[data-act="load-prev"]');
+      if (prevBtn) {
+        prevBtn.disabled = true;
+        prevBtn.textContent = '正在加载上一页…';
+      }
+    } else {
+      const moreBtn = wrap.querySelector<HTMLButtonElement>('[data-act="load-more"]');
+      if (moreBtn) {
+        moreBtn.disabled = true;
+        moreBtn.textContent = '正在加载下一页…';
+      }
+    }
     let ok = false;
     try {
       const list = await fetchPage(start);
       if (list.length > 0) {
-        pages.set(start, list);
+        setPage(start, list);
         syncTopicRead();
         ok = true;
       } else {
@@ -3442,7 +3668,7 @@ function renderTopicShell(
     try {
       const list = await fetchPage(target);
       if (list.length > 0) {
-        pages.set(target, list);
+        setPage(target, list);
         syncTopicRead();
         paint();
       }
@@ -3919,7 +4145,7 @@ function renderTopicShell(
     });
   };
 
-  /** 离底部还远时露出「↓ 最新」 */
+  /** 离底部还远时露出「↓ 最新」（由下方统一滚动帧回调驱动） */
   const syncJumpLatest = (): void => {
     const btn = wrap.querySelector<HTMLElement>('[data-act="jump-latest"]');
     if (!btn) return;
@@ -3927,7 +4153,6 @@ function renderTopicShell(
     const nearBottom = (window.scrollY || 0) + (window.innerHeight || 0) >= sh - 600;
     btn.hidden = nearBottom;
   };
-  window.addEventListener('scroll', syncJumpLatest, { passive: true });
 
   // 投票选项：单选/多选都由我们自己管（重绘后仍保留选择）
   wrap.addEventListener('input', (ev) => {
@@ -3982,9 +4207,16 @@ function renderTopicShell(
       case 'unfold': {
         const cid = actEl.dataset['cid'] ?? '';
         if (!cid) break;
-        if (foldedCollapsed.has(cid)) foldedCollapsed.delete(cid);
-        else foldedCollapsed.add(cid);
-        paint();
+        const collapsed = !foldedCollapsed.has(cid);
+        if (collapsed) foldedCollapsed.add(cid);
+        else foldedCollapsed.delete(cid);
+        actEl.textContent = collapsed
+          ? '豆瓣把这条折叠了 · 点击展开'
+          : '豆瓣折叠了这条（内容照常显示） · 点击收起';
+        const card = actEl.closest<HTMLElement>('.nu-comment');
+        const bodyEl = card?.querySelector<HTMLElement>('[data-role="comment-body"]');
+        if (bodyEl) bodyEl.style.display = collapsed ? 'none' : '';
+        syncCommentCardSig(cid);
         break;
       }
       case 'more':
@@ -4013,11 +4245,26 @@ function renderTopicShell(
       case 'expand-text': {
         const key = actEl.dataset['key'] ?? '';
         if (!key) break;
-        if (expandedTexts.has(key)) expandedTexts.delete(key);
+        const wasOpen = expandedTexts.has(key);
+        const anchor = wasOpen ? captureAnchor() : null;
+        if (wasOpen) expandedTexts.delete(key);
         else expandedTexts.add(key);
-        const anchor = captureAnchor();
-        paint();
-        restoreAnchor(anchor);
+        const openNow = !wasOpen;
+        if (key === 'post') {
+          lastOpBodySig = openNow ? '1' : '0';
+          const opBody = wrap.querySelector<HTMLElement>('[data-role="op-content"]');
+          if (opBody) opBody.classList.toggle('nu-clamp', !openNow);
+          actEl.textContent = openNow ? '收起' : `展开全文（约 ${opTextPlain.length} 字）`;
+        } else {
+          const card = actEl.closest<HTMLElement>('.nu-comment');
+          const cBody = card?.querySelector<HTMLElement>('[data-role="comment-body"]');
+          const item = commentByCid(key);
+          const len = item ? commentTextOf(item).length : 0;
+          if (cBody) cBody.classList.toggle('nu-clamp', !openNow);
+          actEl.textContent = openNow ? '收起' : `展开全文（约 ${len} 字）`;
+          syncCommentCardSig(key);
+        }
+        if (anchor) restoreAnchor(anchor);
         break;
       }
       case 'jump-latest': {
@@ -4073,17 +4320,17 @@ function renderTopicShell(
         else quoteExpanded.add(key);
         const box = actEl.closest<HTMLElement>('.nu-quote');
         const quotedText = box?.querySelector<HTMLElement>('.nu-quote-text');
-        // 要展开的是**被引用那一层**的原文，取 data-qcid（不是当前这层的 cid）
         const qcid = box?.dataset['qcid'] ?? '';
-        const target = qcid ? flatComments().find((x) => x.cid === qcid) : undefined;
+        const target = qcid ? commentByCid(qcid) : undefined;
         if (box && quotedText && target) {
-          const full = plainTextOf(target.contentHtml);
+          const full = commentTextOf(target);
           const open = quoteExpanded.has(key);
           const author = box.dataset['qauthor'] ?? '';
           quotedText.innerHTML = `${author && full ? `<strong>${escapeHtml(author)}：</strong>` : ''}${escapeHtml(
             open ? full : `${full.slice(0, 50)}…`,
           )}<button class="nu-quote-more" data-act="quote-more" data-qkey="${escapeHtml(key)}">${open ? '收起' : '展开'}</button>`;
         }
+        syncCommentCardSig(key);
         break;
       }
       case 'page-pick':
@@ -4107,19 +4354,28 @@ function renderTopicShell(
         break;
       case 'reply-comment': {
         const cid = actEl.dataset['cid'] ?? '';
-        replyTo = flatComments().find((c) => c.cid === cid) ?? null;
+        replyTo = commentByCid(cid) ?? null;
         openReplyDrawer();
         break;
       }
       case 'vote-comment': {
         const cid = actEl.dataset['cid'] ?? '';
-        const item = flatComments().find((c) => c.cid === cid);
+        const item = commentByCid(cid);
         if (!item) break;
         const nextLiked = !item.isLiked;
         const applyVote = (liked: boolean, count?: number | null): void => {
           item.isLiked = liked;
           item.likes = count ?? Math.max(0, item.likes + (liked ? 1 : -1));
-          paint();
+          const btn = Array.from(wrap.querySelectorAll<HTMLElement>('[data-act="vote-comment"]')).find(
+            (b) => b.dataset['cid'] === cid,
+          );
+          if (btn) {
+            btn.classList.toggle('on', item.isLiked);
+            btn.textContent = `👍${item.likes > 0 ? ` ${item.likes}` : ''}`;
+            syncCommentCardSig(cid);
+          } else {
+            paint();
+          }
         };
         const countOf = (el: HTMLElement | null): number | null => {
           if (!el) return null;
@@ -4179,7 +4435,13 @@ function renderTopicShell(
         const applyLike = (liked: boolean, count?: number): void => {
           post.isLiked = liked;
           post.likeCount = count ?? Math.max(0, post.likeCount + (liked ? 1 : -1));
-          paint();
+          const btn = wrap.querySelector<HTMLElement>('[data-act="like-post"]');
+          if (btn) {
+            btn.classList.toggle('on', post.isLiked);
+            btn.textContent = `👍 ${post.likeCount || '赞'}`;
+          } else {
+            paint();
+          }
         };
         void (async () => {
           // 1) 先点原页面：豆瓣的赞走它自己的接口，参数不用我们猜
@@ -4310,9 +4572,9 @@ function renderTopicShell(
       case 'jump-quote': {
         const qcid = actEl.dataset['qcid'] ?? '';
         const qtext = actEl.dataset['qtext'] ?? '';
-        // 先按 cid 找：只发图没打字的楼层没有文字可匹配，只能靠 cid
+        // 先按 cid O(1) 定位：只发图没打字的楼层没有文字可匹配，只能靠 cid
         const hit =
-          (qcid ? flatComments().find((c) => c.cid === qcid) : undefined) ??
+          (qcid ? commentByCid(qcid) : undefined) ??
           (qtext ? flatComments().find((c) => c.contentHtml.includes(qtext.slice(0, 12))) : undefined);
         if (hit) {
           const el = wrap.querySelector<HTMLElement>(`.nu-comment[data-cid="${hit.cid}"]`);
@@ -4383,7 +4645,7 @@ function renderTopicShell(
   };
 
   const openCommentMenu = (cid: string): void => {
-    const item = flatComments().find((c) => c.cid === cid);
+    const item = commentByCid(cid);
     if (!item) return;
     /*
      * 归属判定：只认两种硬证据。
@@ -4455,7 +4717,7 @@ function renderTopicShell(
             // 立刻从本地列表摘掉并重绘：不等服务端缓存，界面马上就有反馈
             for (const [start, list] of pages) {
               const kept = list.filter((c) => c.cid !== target);
-              if (kept.length !== list.length) pages.set(start, kept);
+              if (kept.length !== list.length) setPage(start, kept);
             }
             paint();
             showMiniToast(shadow, res.alreadyGone ? '这条回复已经不在了' : '已删除');
@@ -4509,8 +4771,6 @@ function renderTopicShell(
   );
   wrap.addEventListener('touchend', cancelPress, { passive: true });
   wrap.addEventListener('touchcancel', cancelPress, { passive: true });
-  // 页面一旦滚动（拖页面 / 下拉刷页 / 惯性），长按就作废
-  window.addEventListener('scroll', cancelPress, { passive: true });
   window.addEventListener('pagehide', cancelPress);
 
   // 点链接离开本楼前先把「读到第几层」落到缓存里，回来直接跳回这一层
@@ -4536,44 +4796,49 @@ function renderTopicShell(
   };
 
   const detectTopFloor = (): number => {
-    for (const el of Array.from(wrap.querySelectorAll<HTMLElement>('.nu-comment[data-floor]'))) {
-      if (el.getBoundingClientRect().bottom > 48) {
-        return Number.parseInt(el.dataset['floor'] ?? '0', 10) || 0;
-      }
-    }
-    return 0;
+    const el = findFirstVisibleFloorEl(48);
+    return el ? Number.parseInt(el.dataset['floor'] ?? '0', 10) || 0 : 0;
   };
 
-  // ---------- 滚动：自动续页 + 记忆楼层 ----------
+  // ---------- 滚动三合一：单帧 rAF 合流 + 二分楼层定位 + 自动续页 + 35B 微键记忆楼层 ----------
+  const scheduleFrame =
+    window.requestAnimationFrame?.bind(window) ??
+    ((cb: FrameRequestCallback) => window.setTimeout(() => cb(Date.now()), 16));
+  let scrollFramePending = false;
   let autoLoadTimer: number | null = null;
-  let pageChipTimer: number | null = null;
-  window.addEventListener(
-    'scroll',
-    () => {
-      if (pageChipTimer === null) {
-        pageChipTimer = window.setTimeout(() => {
-          pageChipTimer = null;
-          syncPageChip();
-        }, 120);
-      }
-      if (savedFloorTimer !== null) window.clearTimeout(savedFloorTimer);
-      savedFloorTimer = window.setTimeout(() => {
-        savedFloorTimer = null;
-        saveReadFloor();
-      }, 600);
 
-      if (autoLoadTimer !== null) window.clearTimeout(autoLoadTimer);
-      autoLoadTimer = window.setTimeout(() => {
-        autoLoadTimer = null;
-        if (loadingNext || loadingPrev || filter !== 'all') return;
-        if (!hasNextPage()) return;
-        const docEl = document.documentElement;
-        const nearBottom = (window.scrollY || 0) + window.innerHeight >= docEl.scrollHeight - 900;
-        if (nearBottom) void loadPageAt(maxStart() + pageSize, 'next');
-      }, 180);
-    },
-    { passive: true },
-  );
+  const onTopicScroll = (): void => {
+    if (!wrap.isConnected) {
+      window.removeEventListener('scroll', onTopicScroll);
+      return;
+    }
+    if (pressTimer !== null) cancelPress();
+    if (!scrollFramePending) {
+      scrollFramePending = true;
+      scheduleFrame(() => {
+        scrollFramePending = false;
+        if (!wrap.isConnected) return;
+        syncJumpLatest();
+        syncPageChip();
+      });
+    }
+    if (savedFloorTimer !== null) window.clearTimeout(savedFloorTimer);
+    savedFloorTimer = window.setTimeout(() => {
+      savedFloorTimer = null;
+      saveReadFloor();
+    }, 600);
+
+    if (autoLoadTimer !== null) window.clearTimeout(autoLoadTimer);
+    autoLoadTimer = window.setTimeout(() => {
+      autoLoadTimer = null;
+      if (loadingNext || loadingPrev || filter !== 'all') return;
+      if (!hasNextPage()) return;
+      const docEl = document.documentElement;
+      const nearBottom = (window.scrollY || 0) + window.innerHeight >= docEl.scrollHeight - 900;
+      if (nearBottom) void loadPageAt(maxStart() + pageSize, 'next');
+    }, 180);
+  };
+  window.addEventListener('scroll', onTopicScroll, { passive: true });
 
   const onTopicVisibilityChange = (): void => {
     if (!wrap.isConnected) {
@@ -4585,6 +4850,7 @@ function renderTopicShell(
   document.addEventListener('visibilitychange', onTopicVisibilityChange);
 
   window.addEventListener('pagehide', () => {
+    window.removeEventListener('scroll', onTopicScroll);
     document.removeEventListener('visibilitychange', onTopicVisibilityChange);
     saveReadFloor();
     puller.detach();
@@ -4621,7 +4887,7 @@ function renderTopicShell(
         const fresh = await fetchPage(lastStart);
         if (fresh.length === 0) return;
         const had = pages.get(lastStart)?.length ?? 0;
-        pages.set(lastStart, fresh);
+        setPage(lastStart, fresh);
         syncTopicRead();
         if (fresh.length !== had) {
           const anchor = captureAnchor();
@@ -4658,7 +4924,7 @@ function renderTopicShell(
           const sameShape =
             before.length === fresh.length && before[before.length - 1]?.cid === fresh[fresh.length - 1]?.cid;
           if (sameShape) continue;
-          pages.set(start, fresh);
+          setPage(start, fresh);
           writeCachedTopicPage({
             topicId: post.topicId,
             url: post.url,
@@ -4869,7 +5135,7 @@ function renderTopicShell(
       if (pages.has(start)) continue;
       const list = cached.pages[String(start)]?.comments;
       if (list && list.length > 0) {
-        pages.set(start, [...list]);
+        setPage(start, [...list]);
         added += 1;
       }
     }
@@ -5414,83 +5680,141 @@ function renderMyGroupsShell(
   };
 
   let themeName: ThemeName = readTheme();
+  let dirShellMounted = false;
+
+  const dirCardHtml = (
+    g: DirectoryGroup & { visitCount: number; pinned: boolean },
+    custom: boolean,
+    joined: boolean,
+  ): string => {
+    const removable = !joined;
+    const subParts = [
+      g.visitCount > 0 ? `常逛 ${g.visitCount} 次` : '',
+      g.membersText ? `${g.membersText} 成员` : '',
+    ].filter(Boolean);
+    return `
+      <div class="nu-dir-card" data-gid="${escapeHtml(g.groupId)}">
+        <a class="nu-dir-main" href="${escapeHtml(g.url)}">
+          ${
+            g.icon
+              ? `<img class="nu-dir-icon" src="${escapeHtml(g.icon)}" alt="" loading="lazy" decoding="async" />`
+              : `<div class="nu-dir-icon">💬</div>`
+          }
+          <div class="nu-dir-info">
+            <div class="nu-dir-name">${escapeHtml(g.name)}${custom ? '<i class="nu-custom-badge">自定义</i>' : ''}</div>
+            <div class="nu-dir-sub">${joined ? '<i class="nu-joined-badge">已加入</i>' : ''}${escapeHtml(
+              subParts.join(' · ') || '点击进入小组',
+            )}</div>
+          </div>
+        </a>
+        <div class="nu-dir-actions">
+          ${removable ? `<span class="nu-drag" data-drag="${escapeHtml(g.groupId)}" title="按住拖动排序">⣿ 拖</span>` : ''}
+          <button class="nu-dir-pin ${g.pinned ? 'on' : ''}" data-mact="pin" data-gid="${escapeHtml(g.groupId)}" title="${g.pinned ? '取消置顶' : '置顶该小组'}">
+            ${g.pinned ? '📌 已置顶' : '置顶'}
+          </button>
+          ${
+            removable
+              ? `<button class="nu-dir-del" data-mact="remove" data-gid="${escapeHtml(g.groupId)}" title="从列表移除（不影响豆瓣上的加入状态）">✕</button>`
+              : ''
+          }
+        </div>
+      </div>`;
+  };
 
   const paint = (): void => {
+    const ownerDoc = wrap.ownerDocument;
+    if (!ownerDoc) return;
     syncPageBackdrop(themeName);
     wrap.dataset['theme'] = themeName;
     wrap.classList.toggle('dark', themeIsDark(themeName));
-    // 已加入的组由 /joins 同步而来，自定义组来自本地列表；两者合并后再排序
     const joinedIds = new Set(groups.map((g) => g.groupId));
     const merged = mergedGroups();
     const sorted = loadingMine && groups.length === 0 ? [] : sortDirectoryGroups(merged, meta);
     const q = query.trim().toLowerCase();
     const visible = q ? sorted.filter((g) => g.name.toLowerCase().includes(q)) : sorted;
     const placeholder = sorted.length > 0 ? `筛选我的小组（共 ${sorted.length} 个）…` : '筛选我的小组…';
+    const syncingVisible = loadingMine && groups.length > 0;
 
-    wrap.innerHTML = `
-      <div class="nu-dir-bar">
-        <input class="nu-dir-search" data-role="dir-search" placeholder="${escapeHtml(placeholder)}" value="${escapeHtml(query)}" />
-        ${loadingMine && groups.length > 0 ? '<span class="nu-chip" style="opacity:.75;cursor:default">同步中…</span>' : ''}
-        <button class="nu-chip" data-mact="add">＋ 添加</button>
-        <button class="nu-chip" data-mact="history">🕘 最近</button>
-        <button class="nu-chip" data-mact="cache">🗄️ 缓存</button>
-        <button class="nu-chip" data-mact="theme" title="主题">🎨 ${themeById(themeName).label}</button>
-        <button class="nu-chip" data-mact="orig">原网页</button>
-      </div>
-      <div class="nu-thread-list">
-        ${
-          visible.length === 0
-            ? `<div class="nu-card" style="text-align:center;color:var(--nu-muted)">${
-                loadingMine ? '正在读取加入的全部小组…' : '没有匹配的小组'
-              }</div>`
-            : visible
-                .map((g) => {
-                  const custom = isCustomGroup(meta, g.groupId);
-                  const joined = joinedIds.has(g.groupId);
-                  // 只要不是「已加入」，都可以从列表里删掉（含以前逛过、没加入的组）
-                  const removable = !joined;
-                  const subParts = [
-                    g.visitCount > 0 ? `常逛 ${g.visitCount} 次` : '',
-                    g.membersText ? `${g.membersText} 成员` : '',
-                  ].filter(Boolean);
-                  return `
-            <div class="nu-dir-card" data-gid="${escapeHtml(g.groupId)}">
-              <a class="nu-dir-main" href="${escapeHtml(g.url)}">
-                ${
-                  g.icon
-                    ? `<img class="nu-dir-icon" src="${escapeHtml(g.icon)}" alt="" />`
-                    : `<div class="nu-dir-icon">💬</div>`
-                }
-                <div class="nu-dir-info">
-                  <div class="nu-dir-name">${escapeHtml(g.name)}${custom ? '<i class="nu-custom-badge">自定义</i>' : ''}</div>
-                  <div class="nu-dir-sub">${joined ? '<i class="nu-joined-badge">已加入</i>' : ''}${escapeHtml(
-                    subParts.join(' · ') || '点击进入小组',
-                  )}</div>
-                </div>
-              </a>
-              <div class="nu-dir-actions">
-                ${removable ? `<span class="nu-drag" data-drag="${escapeHtml(g.groupId)}" title="按住拖动排序">⣿ 拖</span>` : ''}
-                <button class="nu-dir-pin ${g.pinned ? 'on' : ''}" data-mact="pin" data-gid="${escapeHtml(g.groupId)}" title="${g.pinned ? '取消置顶' : '置顶该小组'}">
-                  ${g.pinned ? '📌 已置顶' : '置顶'}
-                </button>
-                ${
-                  removable
-                    ? `<button class="nu-dir-del" data-mact="remove" data-gid="${escapeHtml(g.groupId)}" title="从列表移除（不影响豆瓣上的加入状态）">✕</button>`
-                    : ''
-                }
-              </div>
-            </div>`;
-                })
-                .join('')
+    if (!dirShellMounted) {
+      dirShellMounted = true;
+      wrap.innerHTML = `
+        <div class="nu-dir-bar">
+          <input class="nu-dir-search" data-role="dir-search" placeholder="${escapeHtml(placeholder)}" value="${escapeHtml(query)}" />
+          <span class="nu-chip" data-role="dir-sync" style="opacity:.75;cursor:default" ${syncingVisible ? '' : 'hidden'}>同步中…</span>
+          <button class="nu-chip" data-mact="add">＋ 添加</button>
+          <button class="nu-chip" data-mact="history">🕘 最近</button>
+          <button class="nu-chip" data-mact="cache">🗄️ 缓存</button>
+          <button class="nu-chip" data-mact="theme" title="主题">🎨 ${themeById(themeName).label}</button>
+          <button class="nu-chip" data-mact="orig">原网页</button>
+        </div>
+        <div class="nu-thread-list" data-role="dir-list"></div>
+      `;
+    } else {
+      // 保留同一 <input data-role="dir-search"> 节点：绝不打断中文拼音输入法候选词组合态，也不丢失指针拖拽锁
+      const input = wrap.querySelector<HTMLInputElement>('[data-role="dir-search"]');
+      if (input) {
+        if (input.placeholder !== placeholder) input.placeholder = placeholder;
+        if (shadow.activeElement !== input && input.value !== query) input.value = query;
+      }
+      const syncPill = wrap.querySelector<HTMLElement>('[data-role="dir-sync"]');
+      if (syncPill) syncPill.hidden = !syncingVisible;
+      const themeBtn = wrap.querySelector<HTMLElement>('[data-mact="theme"]');
+      if (themeBtn) themeBtn.textContent = `🎨 ${themeById(themeName).label}`;
+    }
+
+    const listEl = wrap.querySelector<HTMLElement>('[data-role="dir-list"]');
+    if (!listEl) return;
+
+    if (visible.length === 0) {
+      const msg = loadingMine ? '正在读取加入的全部小组…' : '没有匹配的小组';
+      listEl.innerHTML = `<div class="nu-card" style="text-align:center;color:var(--nu-muted)">${msg}</div>`;
+      return;
+    }
+
+    const existingByGid = new Map<string, HTMLElement>();
+    for (const child of Array.from(listEl.children)) {
+      const el = child as HTMLElement;
+      const gid = el.dataset['gid'];
+      if (gid) existingByGid.set(gid, el);
+      else el.remove();
+    }
+
+    const kept = new Set<string>();
+    const tpl = ownerDoc.createElement('template');
+    let cursor: ChildNode | null = listEl.firstChild;
+
+    for (const g of visible) {
+      const custom = isCustomGroup(meta, g.groupId);
+      const joined = joinedIds.has(g.groupId);
+      const sig = `${g.name}|${g.url}|${g.icon}|${g.membersText}|${g.visitCount}|${g.pinned ? 1 : 0}|${custom ? 1 : 0}|${joined ? 1 : 0}`;
+      kept.add(g.groupId);
+      const existing = existingByGid.get(g.groupId);
+      if (existing && existing.dataset['dirSig'] === sig && existing.parentElement === listEl) {
+        if (existing === cursor) {
+          cursor = existing.nextSibling;
+        } else {
+          listEl.insertBefore(existing, cursor);
         }
-      </div>
-    `;
+        continue;
+      }
+      tpl.innerHTML = dirCardHtml(g, custom, joined).trim();
+      const freshCard = tpl.content.firstElementChild as HTMLElement;
+      freshCard.dataset['dirSig'] = sig;
+      if (existing && existing.parentElement === listEl) {
+        if (existing === cursor) {
+          listEl.replaceChild(freshCard, existing);
+          cursor = freshCard.nextSibling;
+        } else {
+          existing.remove();
+          listEl.insertBefore(freshCard, cursor);
+        }
+      } else {
+        listEl.insertBefore(freshCard, cursor);
+      }
+    }
 
-    // 保留搜索输入焦点
-    const input = wrap.querySelector<HTMLInputElement>('[data-role="dir-search"]');
-    if (input && query) {
-      input.focus();
-      input.setSelectionRange(query.length, query.length);
+    for (const [gid, el] of existingByGid) {
+      if (!kept.has(gid) && el.parentElement === listEl) el.remove();
     }
   };
 
@@ -5577,22 +5901,41 @@ function renderMyGroupsShell(
     handle.setPointerCapture?.(ev.pointerId);
   });
 
-  wrap.addEventListener('pointermove', (ev) => {
+  let dragMoveRaf: number | null = null;
+  let pendingDragY = 0;
+  const scheduleDragFrame =
+    window.requestAnimationFrame?.bind(window) ??
+    ((cb: FrameRequestCallback) => window.setTimeout(() => cb(Date.now()), 16));
+
+  const applyDragAt = (clientY: number): void => {
     if (!dragGid) return;
     const order = (meta.customOrder ?? []).filter((id) => isCustomGroup(meta, id));
     const from = order.indexOf(dragGid);
-    const to = dragIndexAt(ev.clientY);
+    const to = dragIndexAt(clientY);
     if (to < 0) return;
     const moving = mergedGroups().find((g) => g.groupId === dragGid);
     if (!moving) return;
-    // 不是自定义组也允许拖：moveGroup 会先把它收进自定义列表
     if (from === to && isCustomGroup(meta, dragGid)) return;
     meta = moveGroup(meta, moving, to);
     repaintKeepScroll();
+  };
+
+  wrap.addEventListener('pointermove', (ev) => {
+    if (!dragGid) return;
+    pendingDragY = ev.clientY;
+    if (dragMoveRaf !== null) return;
+    dragMoveRaf = scheduleDragFrame(() => {
+      dragMoveRaf = null;
+      applyDragAt(pendingDragY);
+    });
   });
 
   const endDrag = (): void => {
     if (!dragGid) return;
+    if (dragMoveRaf !== null) {
+      applyDragAt(pendingDragY);
+      dragMoveRaf = null;
+    }
     dragGid = '';
     void saveDirectoryMeta(meta);
     repaintKeepScroll();
@@ -7148,13 +7491,13 @@ export function installNativeViews(): NativeUiController {
     const accountForm = accountFormKind ? parseAccountFormPage(document, accountFormKind) : null;
 
     if (topicData) {
-      // 记一条「最近看过」：楼层用缓存里上次读到的位置，方便从历史一键回到那层
+      // 记一条「最近看过」：优先读 ~35B 轻量进度微键，避免首屏挂载前重复反序列化数 MB 整帖缓存
       recordTopicVisit({
         topicId: topicData.post.topicId,
         title: topicData.post.title,
         groupName: topicData.post.groupName,
         groupUrl: topicData.post.groupUrl,
-        lastFloor: readCachedTopic(topicData.post.topicId)?.readFloor ?? 0,
+        lastFloor: readCachedTopicFloor(topicData.post.topicId),
       });
     }
 
@@ -7203,10 +7546,17 @@ export function installNativeViews(): NativeUiController {
      * 重新进入这一页时会自动重新挂上。
      */
     const showOriginalLocal = (): void => {
+      const had = Boolean(document.getElementById(NATIVE_HOST_ID));
       document.getElementById(NATIVE_HOST_ID)?.remove();
       setHideOriginalPage(false);
       clearBootMask();
       setNativePullGesture('topic', false);
+      if (had) {
+        const Ctor =
+          (window as unknown as { CustomEvent?: typeof CustomEvent }).CustomEvent ??
+          (globalThis as unknown as { CustomEvent?: typeof CustomEvent }).CustomEvent;
+        if (Ctor) window.dispatchEvent(new Ctor('da:native-ui-changed'));
+      }
     };
 
     viewShell = topicData

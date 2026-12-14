@@ -35,6 +35,11 @@ const PREFIX = 'analysisLog_';
 const DEFAULT_PER_MONTH = 300;
 const DEFAULT_KEEP_MONTHS = 4;
 
+/** 每个存储实例在同一自然月只做一次跨月清理，避免每次写日志都触发 storage.get(null) 全库扫描 */
+const lastPrunedStamp = new WeakMap<StorageLike, string>();
+/** 同一存储实例的写队列串行化，防止高并发异步日志读-改-写互相覆盖 */
+const writeQueues = new WeakMap<StorageLike, Promise<void>>();
+
 function monthKey(ts: number): string {
   return `${PREFIX}${new Date(ts).toISOString().slice(0, 7)}`;
 }
@@ -59,17 +64,27 @@ export async function appendLog(
     detail: entry.detail,
   };
   const key = monthKey(time);
-  try {
-    const raw = await deps.storage.get([key]);
-    const list = Array.isArray(raw[key]) ? (raw[key] as LogEntry[]) : [];
-    list.push(item);
-    const cap = deps.perMonth ?? DEFAULT_PER_MONTH;
-    while (list.length > cap) list.shift();
-    await deps.storage.set({ [key]: list });
-    await pruneOldMonths(deps, time);
-  } catch (err) {
-    console.warn('[logs] 写入失败', err);
-  }
+  const keep = deps.keepMonths ?? DEFAULT_KEEP_MONTHS;
+  const pruneStamp = `${key}:${keep}`;
+  const prev = writeQueues.get(deps.storage) ?? Promise.resolve();
+  const task = prev.then(async () => {
+    try {
+      const raw = await deps.storage.get([key]);
+      const list = Array.isArray(raw[key]) ? [...(raw[key] as LogEntry[])] : [];
+      list.push(item);
+      const cap = deps.perMonth ?? DEFAULT_PER_MONTH;
+      while (list.length > cap) list.shift();
+      await deps.storage.set({ [key]: list });
+      if (lastPrunedStamp.get(deps.storage) !== pruneStamp) {
+        await pruneOldMonths(deps, time);
+        lastPrunedStamp.set(deps.storage, pruneStamp);
+      }
+    } catch (err) {
+      console.warn('[logs] 写入失败', err);
+    }
+  });
+  writeQueues.set(deps.storage, task);
+  await task;
   return item;
 }
 

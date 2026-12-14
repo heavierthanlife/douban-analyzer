@@ -12,6 +12,7 @@ const common = {
   target: ['chrome116'],
   outdir: 'dist',
   sourcemap: false,
+  minify: !watchMode,
   legalComments: 'none',
   logLevel: 'info',
 };
@@ -71,6 +72,7 @@ async function buildApp() {
     ...common,
     entryPoints: [
       { in: 'src/app/client.ts', out: 'content-app' },
+      { in: 'src/content.ts', out: 'content-panel' },
       { in: 'src/app/engine.ts', out: 'app-engine' },
       { in: 'src/app/options.ts', out: 'options-app' },
     ],

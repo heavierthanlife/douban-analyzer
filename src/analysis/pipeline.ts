@@ -214,6 +214,8 @@ export async function runAnalysis(opts: RunAnalysisOptions): Promise<RunAnalysis
   ): Promise<string> => {
     ensureNotAborted();
     let streamed = 0;
+    let lastEmitAt = 0;
+    let emittedOnce = false;
     guardSpend(messages, maxTokens);
     const resp = await chat({
       messages,
@@ -223,12 +225,19 @@ export async function runAnalysis(opts: RunAnalysisOptions): Promise<RunAnalysis
       thinking,
       signal: opts.signal,
       onDelta: (text: string) => {
+        if (!text) return;
         streamed += text.length;
-        emit({
-          stage: 'reduce',
-          message: `合并中…已生成 ${streamed} 字`,
-          percent: 90,
-        });
+        const now = Date.now();
+        // 首包立即上报，后续流式 token 按 250ms 节流，避免每 token 跨进程广播风暴
+        if (!emittedOnce || now - lastEmitAt >= 250) {
+          emittedOnce = true;
+          lastEmitAt = now;
+          emit({
+            stage: 'reduce',
+            message: `合并中…已生成 ${streamed} 字`,
+            percent: 90,
+          });
+        }
       },
     });
     calls += 1;

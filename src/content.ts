@@ -82,19 +82,33 @@ if (typeof (window as unknown as { __DA_ANDROID__?: unknown }).__DA_ANDROID__ ==
   handle?.trigger();
 };
 
-// 移动端 / SPA 场景下页面可能后加载，观察 DOM 变化补挂
+// 移动端 / SPA 场景下页面可能替换 body 或移除宿主：只观察顶层子节点（不加 subtree:true，避免整页任何小改动都触发）
+let observedBody: HTMLElement | null = null;
 const observer = new MutationObserver(() => {
+  if (document.body && document.body !== observedBody) {
+    observedBody = document.body;
+    observer.observe(observedBody, { childList: true });
+  }
   if (!document.getElementById('douban-ai-analyzer-host')) ensureMounted();
 });
-observer.observe(document.documentElement, { childList: true, subtree: true });
+observer.observe(document.documentElement, { childList: true });
+if (document.body) {
+  observedBody = document.body;
+  observer.observe(observedBody, { childList: true });
+}
 
-// 豆瓣小组列表页是异步渲染的：URL 变了也要重新挂
+// 豆瓣小组列表页 URL 变更检测：Android WebView 走整页导航与 history 事件，无需 1.5s 定时轮询
 let lastHref = window.location.href;
-window.setInterval(() => {
+const checkHrefChange = (): void => {
   if (window.location.href === lastHref) return;
   lastHref = window.location.href;
   ensureMounted();
-}, 1500);
+};
+window.addEventListener('popstate', checkHrefChange);
+window.addEventListener('hashchange', checkHrefChange);
+if (typeof (window as unknown as { __DA_ANDROID__?: unknown }).__DA_ANDROID__ === 'undefined') {
+  window.setInterval(checkHrefChange, 1500);
+}
 
 /** 右键「加入本组代号词典」用：话题页要问后台这个帖属于哪个组 */
 async function resolveSelectionGroup(): Promise<{ groupId: string; groupName: string } | null> {

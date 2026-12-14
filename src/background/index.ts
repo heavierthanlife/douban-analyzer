@@ -773,7 +773,8 @@ async function analyzeTopic(input: AnalyzeTopicInput): Promise<RunnerResult> {
         beforeCall: input.checkpoint,
         onProgress: (e) => {
           input.onProgress?.(e);
-          if (e.stage === 'map' || e.stage === 'reduce' || e.stage === 'fetch-comments') {
+          const isStreamHeartbeat = e.stage === 'reduce' && e.message.startsWith('合并中…已生成');
+          if (!isStreamHeartbeat && (e.stage === 'map' || e.stage === 'reduce' || e.stage === 'fetch-comments')) {
             void appendLog(logDeps, {
               level: 'info',
               step: e.stage,
@@ -953,34 +954,39 @@ async function startTask(input: {
 function doubanFetchVia(preferredTabId: number | undefined) {
   let goodTab: number | undefined;
   return async (url: string, init?: RequestInit): Promise<Response> => {
-    const tried = new Set<number>();
-    const candidates: number[] = [];
-    if (goodTab !== undefined) candidates.push(goodTab);
-    if (preferredTabId !== undefined) candidates.push(preferredTabId);
-    try {
-      const tabs = await chrome.tabs.query({
-        url: ['https://www.douban.com/*', 'https://m.douban.com/*'],
-      });
-      for (const t of tabs) if (t.id !== undefined) candidates.push(t.id);
-    } catch {
-      /* 没有 tabs 权限时忽略，退到直连 */
-    }
-    for (const tabId of candidates) {
-      if (tried.has(tabId)) continue;
-      tried.add(tabId);
+    const isAndroidEngine =
+      typeof window !== 'undefined' &&
+      Boolean((window as unknown as { __DA_ANDROID__?: unknown }).__DA_ANDROID__);
+    if (!isAndroidEngine) {
+      const tried = new Set<number>();
+      const candidates: number[] = [];
+      if (goodTab !== undefined) candidates.push(goodTab);
+      if (preferredTabId !== undefined) candidates.push(preferredTabId);
       try {
-        const res = (await chrome.tabs.sendMessage(tabId, { type: 'douban:fetch', url })) as
-          | { ok?: boolean; status?: number; body?: string }
-          | undefined;
-        if (res?.ok && typeof res.status === 'number' && typeof res.body === 'string') {
-          goodTab = tabId;
-          return new Response(res.body, { status: res.status });
-        }
+        const tabs = await chrome.tabs.query({
+          url: ['https://www.douban.com/*', 'https://m.douban.com/*'],
+        });
+        for (const t of tabs) if (t.id !== undefined) candidates.push(t.id);
       } catch {
-        /* 页面没响应（标签页关了/还没注入），换下一个 */
+        /* 没有 tabs 权限时忽略，退到直连 */
+      }
+      for (const tabId of candidates) {
+        if (tried.has(tabId)) continue;
+        tried.add(tabId);
+        try {
+          const res = (await chrome.tabs.sendMessage(tabId, { type: 'douban:fetch', url })) as
+            | { ok?: boolean; status?: number; body?: string }
+            | undefined;
+          if (res?.ok && typeof res.status === 'number' && typeof res.body === 'string') {
+            goodTab = tabId;
+            return new Response(res.body, { status: res.status });
+          }
+        } catch {
+          /* 页面没响应（标签页关了/还没注入），换下一个 */
+        }
       }
     }
-    // 直连兜底：限时，但**不能覆盖**调用方已有的 signal（比如模型请求的死线）
+    // Android Engine（原生 OkHttp 自带 CookieManager 登录态）或扩展直连兜底：限时，且不覆盖调用方已有的 signal
     const timeout = AbortSignal.timeout(30_000);
     const outer = init?.signal;
     const signal =

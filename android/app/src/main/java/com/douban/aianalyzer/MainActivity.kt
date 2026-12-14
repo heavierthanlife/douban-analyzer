@@ -71,13 +71,18 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var bridgeHost: BridgeHost
     private lateinit var assetLoader: WebViewAssetLoader
-    private var contentAppJs: String = ""
+    private var hasContentAppAsset: Boolean = false
+    private var assetVersionTag: String = "1"
+    private var optionsLoaded: Boolean = false
+    private var activityResumed: Boolean = true
+    private val pausedWebViews = mutableSetOf<WebView>()
 
     /** 默认开启准原生界面（1B），点顶栏可热切换回原网页兜底 */
     private var isNativeUiMode = true
     private var isDarkMode = false
     /** 当前原生壳配色对应的主题名（light/dark/mint/sepia/ocean/night），切层时据此重套 */
     private var currentTheme: String = "light"
+    private var appliedShellTheme: String = ""
     private var lastWebTabId: Int = R.id.nav_group
 
     /** 帖子详情层的入口页与它下面原来那一层：返回时精确回到原来那一页，而不是一律回小组 */
@@ -206,7 +211,19 @@ class MainActivity : AppCompatActivity() {
         val uiPrefs = getSharedPreferences("da_ui_prefs", MODE_PRIVATE)
         isNativeUiMode = uiPrefs.getBoolean("native_ui_mode", true)
 
-        contentAppJs = assets.open("web/content-app.js").bufferedReader().use { it.readText() }
+        val assetBytes = try {
+            assets.open("web/content-app.js").use { it.available() }
+        } catch (_: Exception) {
+            0
+        }
+        hasContentAppAsset = assetBytes > 0
+        val verCode = try {
+            val info = packageManager.getPackageInfo(packageName, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+        } catch (_: Exception) {
+            0L
+        }
+        assetVersionTag = "${verCode}_$assetBytes"
         assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
@@ -222,7 +239,6 @@ class MainActivity : AppCompatActivity() {
         applyStoredChromeTheme()
 
         engineWebView.loadUrl(DoubanRouter.ENGINE_URL)
-        optionsWebView.loadUrl(DoubanRouter.OPTIONS_URL)
 
         val sharedUrl = extractIntentUrl(intent)
         if (sharedUrl != null && DoubanRouter.isTopicUrl(sharedUrl)) {
@@ -231,6 +247,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             loadDoubanUrl(mainWebView, sharedUrl ?: DoubanRouter.GROUP_HOME)
         }
+        syncWebViewLifecycle()
     }
 
     private fun readStoredDarkMode(): Boolean {
@@ -273,21 +290,59 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        activityResumed = false
+        syncWebViewLifecycle()
         CookieManager.getInstance().flush()
     }
 
     override fun onResume() {
         super.onResume()
-        // 从后台回来 / 系统重绘后，窗口底色可能被主题带回默认浅色：重套一次当前配色
-        applyShellTheme(currentTheme)
+        activityResumed = true
+        syncWebViewLifecycle()
+        // 从后台回来 / 系统重绘后，窗口底色可能被主题带回默认浅色：强制重套一次当前配色
+        applyShellTheme(currentTheme, force = true)
     }
 
     override fun onDestroy() {
+        uiHandler.removeCallbacksAndMessages(null)
         mainWebView.destroy()
         detailWebView.destroy()
+        mineWebView.destroy()
         optionsWebView.destroy()
         engineWebView.destroy()
         super.onDestroy()
+    }
+
+    /** 设置页按需加载：不与冷启动首屏抢 CPU，首次切入或首页稳定 2.5s 后再预热 */
+    private fun ensureOptionsLoaded(initialHash: String = "") {
+        if (optionsLoaded) return
+        optionsLoaded = true
+        val targetUrl = if (initialHash.isNotBlank()) "${DoubanRouter.OPTIONS_URL}#$initialHash" else DoubanRouter.OPTIONS_URL
+        optionsWebView.loadUrl(targetUrl)
+    }
+
+    private fun setWebViewActive(wv: WebView, active: Boolean) {
+        if (active) {
+            if (pausedWebViews.remove(wv)) {
+                wv.onResume()
+            }
+        } else {
+            if (pausedWebViews.add(wv)) {
+                wv.onPause()
+            }
+        }
+    }
+
+    /** 仅让当前可见的展示 WebView 保持渲染帧合成，其余隐藏层暂停合成器；engineWebView 永不暂停 */
+    private fun syncWebViewLifecycle() {
+        val optionsVisible = activityResumed && optionsWebView.visibility == View.VISIBLE
+        val detailVisible = activityResumed && !optionsVisible && swipeDetail.visibility == View.VISIBLE
+        val mineVisible = activityResumed && !optionsVisible && !detailVisible && swipeMine.visibility == View.VISIBLE
+        val mainVisible = activityResumed && !optionsVisible && !detailVisible && !mineVisible
+        setWebViewActive(mainWebView, mainVisible)
+        setWebViewActive(detailWebView, detailVisible)
+        setWebViewActive(mineWebView, mineVisible)
+        setWebViewActive(optionsWebView, optionsVisible)
     }
 
     private fun extractIntentUrl(intent: Intent?): String? {
@@ -434,17 +489,28 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         /** 六套主题 id，和网页 theme.ts 的 THEMES 一一对应 */
         val THEME_IDS = setOf("light", "dark", "mint", "sepia", "ocean", "night")
+        val BLOCKED_TRACKER_HOSTS = setOf(
+            "erebor.douban.com",
+            "hm.baidu.com",
+            "pos.baidu.com",
+            "www.google-analytics.com",
+            "ssl.google-analytics.com",
+            "www.googletagmanager.com",
+            "stats.g.doubleclick.net"
+        )
     }
 
     private fun applyStoredChromeTheme() {
         val theme = readStoredTheme()
         isDarkMode = paletteOf(theme).dark
         bridgeHost.isDarkMode = isDarkMode
-        applyShellTheme(theme)
+        applyShellTheme(theme, force = true)
     }
 
-    private fun applyShellTheme(theme: String) {
+    private fun applyShellTheme(theme: String, force: Boolean = false) {
         currentTheme = theme
+        if (!force && appliedShellTheme == theme) return
+        appliedShellTheme = theme
         val p = paletteOf(theme)
         val bgSurface = Color.parseColor(p.surface)
         val bgBar = Color.parseColor(p.bar)
@@ -627,7 +693,49 @@ class MainActivity : AppCompatActivity() {
              * 只记方法与 URL，不碰请求体和响应体。
              */
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                // 不再记录子请求（原先每次 POST 都往内存队列写一条，只为调试用；已移除）
+                val uri = request.url
+                val path = uri.path.orEmpty()
+                if (path.startsWith("/__da_assets__/web/")) {
+                    val rel = path.removePrefix("/__da_assets__/")
+                    if (!rel.contains("..") && rel.startsWith("web/")) {
+                        return try {
+                            val stream = assets.open(rel)
+                            val mime = when {
+                                rel.endsWith(".js") -> "application/javascript"
+                                rel.endsWith(".css") -> "text/css"
+                                rel.endsWith(".html") -> "text/html"
+                                rel.endsWith(".json") -> "application/json"
+                                rel.endsWith(".png") -> "image/png"
+                                rel.endsWith(".svg") -> "image/svg+xml"
+                                else -> "application/octet-stream"
+                            }
+                            WebResourceResponse(
+                                mime,
+                                "utf-8",
+                                200,
+                                "OK",
+                                mapOf(
+                                    "Cache-Control" to "public, max-age=86400",
+                                    "Access-Control-Allow-Origin" to "*"
+                                ),
+                                stream
+                            )
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                }
+                val host = uri.host?.lowercase().orEmpty()
+                if (host in BLOCKED_TRACKER_HOSTS || path.startsWith("/dale-online/")) {
+                    return WebResourceResponse(
+                        "text/plain",
+                        "utf-8",
+                        204,
+                        "No Content",
+                        emptyMap(),
+                        java.io.ByteArrayInputStream(ByteArray(0))
+                    )
+                }
                 return super.shouldInterceptRequest(view, request)
             }
 
@@ -676,7 +784,6 @@ class MainActivity : AppCompatActivity() {
                 super.onPageFinished(view, url)
                 swipe.isRefreshing = false
                 if (url == "about:blank") return
-                CookieManager.getInstance().flush()
 
                 // 详情层的入口页清一次历史：返回键于是在入口页上直接整层退出，
                 // 而不是先回退到一个 blank 页、再按一次才关掉（原来那份「回退两次」就是这里漏的）
@@ -690,7 +797,7 @@ class MainActivity : AppCompatActivity() {
                 if (isActiveLayer(layer)) {
                     updateTopBarForUrl(url, view.title)
                 }
-                if (DoubanRouter.isDoubanHost(url) && contentAppJs.isNotEmpty()) {
+                if (DoubanRouter.isDoubanHost(url) && hasContentAppAsset) {
                     injectContentAppIfNeeded(layer, view, url, "finish")
                 } else if (url.startsWith("http://") || url.startsWith("https://")) {
                     // 第三方页面没有准原生界面：强制移动版视口 + 宽度自适应，然后放出来
@@ -861,7 +968,7 @@ class MainActivity : AppCompatActivity() {
             repeat(3) { addView(skeletonBlock(86, 1f)) }
             parent.addView(this)
             skeleton = this
-            applyShellTheme(currentTheme)
+            applyShellTheme(currentTheme, force = true)
         }
         box.visibility = if (on) View.VISIBLE else View.GONE
     }
@@ -872,7 +979,7 @@ class MainActivity : AppCompatActivity() {
         detailEntryUrl = url
         detailEntryCleared = false
         detailUserNavigated = false
-        optionsWebView.visibility = View.INVISIBLE
+        optionsWebView.visibility = View.GONE
         swipeDetail.visibility = View.VISIBLE
         // 「我的」层显示时被 bringToFront 过，详情层必须重新提到最上面才盖得住
         swipeDetail.bringToFront()
@@ -884,6 +991,7 @@ class MainActivity : AppCompatActivity() {
         loadDoubanUrl(detailWebView, url)
         updateTopBarForUrl(url, "加载中…")
         applyShellTheme(currentTheme)
+        syncWebViewLifecycle()
     }
 
     /** 详情页是不是「还在入口那一页上」（是的话返回键应该整层退出，而不是回退到一个空白页） */
@@ -907,16 +1015,22 @@ class MainActivity : AppCompatActivity() {
         else -> mainWebView
     }
 
-    /** 注入准原生脚本（DOMContentLoaded 优先，onPageFinished 兜底，同一页只注一次） */
+    /** 注入准原生引导脚本（同源 <script src> 命中 V8 CodeCache 字节码缓存，极端 CSP 回退 evalAsset） */
     private fun injectContentAppIfNeeded(layer: String, view: WebView, url: String, source: String) {
-        if (!DoubanRouter.isDoubanHost(url) || contentAppJs.isEmpty()) return
+        if (!DoubanRouter.isDoubanHost(url) || !hasContentAppAsset) return
         if (DoubanRouter.isDoubanFeedHome(url)) return
         val token = loadTokens[layer] ?: 0
         if (token <= 0 || injectedTokens[layer] == token) return
         injectedTokens[layer] = token
         loadTriggerSource[layer] = source
-        val prefix = "window.__DA_ROLE__='$layer';"
-        view.evaluateJavascript(prefix + contentAppJs, null)
+        val bootJs =
+            "(function(){window.__DA_ROLE__='$layer';window.__DA_ASSET_VER__='$assetVersionTag';" +
+                "if(window.__DA_CLIENT_BOOTED__||document.getElementById('da-app-entry'))return;" +
+                "var s=document.createElement('script');s.id='da-app-entry';" +
+                "s.src='/__da_assets__/web/content-app.js?v=$assetVersionTag';" +
+                "s.onerror=function(){s.remove();try{window.__DA_ANDROID__&&window.__DA_ANDROID__.evalAsset&&window.__DA_ANDROID__.evalAsset('content-app.js');}catch(e){}};" +
+                "(document.head||document.documentElement).appendChild(s);})();"
+        view.evaluateJavascript(bootJs, null)
     }
 
     /** 开始加载一层：先透明，等准原生界面就绪再淡入 */
@@ -945,6 +1059,11 @@ class MainActivity : AppCompatActivity() {
             layerView(layer).evaluateJavascript("window.__daRecordTiming?.('$layer', $ms, '$src');", null)
         }
         revealLayer(layer, loadTokens[layer] ?: 0)
+        if (layer == "main" && !optionsLoaded) {
+            uiHandler.postDelayed({
+                if (!isFinishing && !isDestroyed) ensureOptionsLoaded()
+            }, 2500)
+        }
     }
 
     private fun revealLayer(layer: String, token: Int) {
@@ -975,6 +1094,7 @@ class MainActivity : AppCompatActivity() {
         val activeView = mainWebView
         updateTopBarForUrl(activeView.url ?: "", activeView.title)
         applyShellTheme(currentTheme)
+        syncWebViewLifecycle()
     }
 
     private fun launchFileChooser(
@@ -1096,15 +1216,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showGroupTab() {
-        optionsWebView.visibility = View.INVISIBLE
+        optionsWebView.visibility = View.GONE
         swipeMine.visibility = View.GONE
         swipeRefresh.visibility = View.VISIBLE
         btnSearch.visibility = View.VISIBLE
         btnUaMode.visibility = View.VISIBLE
         val activeView = if (swipeDetail.visibility == View.VISIBLE) detailWebView else mainWebView
         updateTopBarForUrl(activeView.url ?: "", activeView.title)
-        // 切层的瞬间把原生壳配色重套一次：WebView 换页面时窗口底色会被系统/主题带回默认浅色
         applyShellTheme(currentTheme)
+        syncWebViewLifecycle()
         if (swipeDetail.visibility != View.VISIBLE) {
             mainWebView.evaluateJavascript("window.__daGroupResume?.();", null)
         }
@@ -1113,7 +1233,7 @@ class MainActivity : AppCompatActivity() {
 
     /** 「我的」Tab：豆列 / 获赞 / 收到回复，一个独立 WebView 一层，切走再回来不重载 */
     private fun showMineTab() {
-        optionsWebView.visibility = View.INVISIBLE
+        optionsWebView.visibility = View.GONE
         swipeDetail.visibility = View.GONE
         swipeRefresh.visibility = View.GONE
         swipeMine.visibility = View.VISIBLE
@@ -1121,6 +1241,7 @@ class MainActivity : AppCompatActivity() {
         btnSearch.visibility = View.VISIBLE
         btnUaMode.visibility = View.VISIBLE
         btnBackGroup.visibility = View.GONE
+        syncWebViewLifecycle()
         // 只在从没加载过时才铺首页；切走再切回来保持离开时的页面与滚动位置
         val cur = mineWebView.url ?: ""
         if (cur.isBlank() || cur == "about:blank") {
@@ -1135,6 +1256,7 @@ class MainActivity : AppCompatActivity() {
 
 
     private fun showOptionsTab(hash: String) {
+        val wasLoaded = optionsLoaded
         swipeMine.visibility = View.GONE
         optionsWebView.visibility = View.VISIBLE
         optionsWebView.bringToFront()
@@ -1144,6 +1266,9 @@ class MainActivity : AppCompatActivity() {
         btnBack.alpha = 1f
         tvTitle.text = getString(R.string.tab_ai)
         applyShellTheme(currentTheme)
+        syncWebViewLifecycle()
+        ensureOptionsLoaded(hash)
+        if (!wasLoaded) return
         if (hash.isNotBlank()) {
             optionsWebView.evaluateJavascript("window.location.hash='#$hash';", null)
         }
