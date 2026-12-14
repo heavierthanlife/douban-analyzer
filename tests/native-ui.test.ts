@@ -3,6 +3,7 @@ import { JSDOM } from 'jsdom';
 import { parseTopicFromDoc } from '../src/app/native-ui/topic-parser.js';
 import { parseGroupFromDoc } from '../src/app/native-ui/group-parser.js';
 import { installNativeViews } from '../src/app/native-ui/native-views.js';
+import { readActionLog } from '../src/app/native-ui/douban-actions.js';
 import { openLightbox } from '../src/app/native-ui/lightbox.js';
 import { createBatchPanel } from '../src/ui/panel/batch-panel.js';
 import {
@@ -1580,6 +1581,25 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     // 分界线要落在第 3 层之前
     const firstAfter = line!.nextElementSibling;
     expect(firstAfter?.getAttribute('data-floor')).toBe('3');
+  });
+
+  it('启动耗时打点会写进动作日志（「复制动作日志」能看到真实毫秒数）', async () => {
+    const page = talksPage(0, 1, 1, ['c1'], replyForm(true));
+    globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
+    const { dom } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
+
+    const win = dom.window as unknown as {
+      __daRecordTiming?: (name: string, ms: number) => void;
+      __daBootTiming?: (text: string) => void;
+    };
+    expect(typeof win.__daRecordTiming).toBe('function');
+    expect(typeof win.__daBootTiming).toBe('function');
+
+    win.__daRecordTiming!('detail', 1234);
+    win.__daBootTiming!('shim=10 native=210 ready=230');
+    const log = readActionLog();
+    expect(log.some((e) => e.detail.includes('detail=1234ms'))).toBe(true);
+    expect(log.some((e) => e.detail.includes('native=210'))).toBe(true);
   });
 
   it('全屏看图的宿主不能被「隐藏原页面」的兜底规则一起藏掉', async () => {
