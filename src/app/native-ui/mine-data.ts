@@ -165,10 +165,6 @@ export function writeMineCache<T>(key: string, items: T[], at = Date.now()): Min
   return payload;
 }
 
-export function isMineCacheStale(cache: MineCache<unknown> | null, now = Date.now()): boolean {
-  if (!cache || cache.updatedAt <= 0) return true;
-  return now - cache.updatedAt > MINE_CACHE_TTL_MS;
-}
 
 /* ───────────────────────── 导出 ───────────────────────── */
 

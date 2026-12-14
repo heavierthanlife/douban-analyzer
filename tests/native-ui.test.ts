@@ -1468,6 +1468,11 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     await new Promise((r) => setTimeout(r, 1600));
     expect(shadow.querySelector('.nu-sheet-backdrop')).toBeTruthy();
     touch('touchend', 0, 0);
+
+    // 这是别人的楼层（认不出「我」是谁）：只给复制，绝不能给删除
+    const menu = shadow.querySelector('.nu-sheet')!;
+    expect(menu.textContent).toContain('复制楼层正文');
+    expect(menu.textContent).not.toContain('删除这条回复');
   }, 12_000);
 
   it('「⋯」抽屉里有水王前三和「只看我」筛选，搜索不再藏在这里', async () => {
