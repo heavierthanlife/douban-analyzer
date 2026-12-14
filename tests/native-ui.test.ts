@@ -1412,16 +1412,72 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     expect(dom.window.localStorage.getItem('da_topic_history_v1') ?? '').toContain('12345');
   });
 
-  it('正文字号三档：点一次 Aa 就切下一档并记住（只影响阅读区）', async () => {
+  it('正文字号三档：点 Aa 打开抽屉直接选，选完记住（只影响阅读区）', async () => {
     const page = talksPage(0, 1, 1, ['c1'], replyForm(true));
     globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
     const { dom, shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
 
     const chip = shadow.querySelector<HTMLElement>('[data-act="font-size"]')!;
     expect(chip.textContent).toContain('Aa 中');
+
     chip.click();
-    expect(dom.window.document.getElementById('da-native-root')!.shadowRoot!.querySelector('.nu-wrap')!.getAttribute('data-font-size')).toBe('l');
+    const sheet = shadow.querySelector<HTMLElement>('.nu-sheet')!;
+    expect(sheet).toBeTruthy();
+    // 抽屉里三档都在，并且标出当前档
+    const opts = Array.from(sheet.querySelectorAll<HTMLElement>('[data-font]'));
+    expect(opts.map((el) => el.dataset['font'])).toEqual(['s', 'm', 'l']);
+    expect(opts[1]?.textContent).toContain('当前');
+
+    // 选「大」
+    opts[2]!.click();
+    expect(
+      dom.window.document.getElementById('da-native-root')!.shadowRoot!.querySelector('.nu-wrap')!.getAttribute('data-font-size'),
+    ).toBe('l');
     expect(dom.window.localStorage.getItem('da_reading_font_v1')).toBe('l');
+    // 抽屉关掉
+    expect(shadow.querySelector('.nu-sheet')).toBeNull();
+  });
+
+  it('搜索本楼：在已加载楼层里找关键词，点结果滚到那一层', async () => {
+    const page = talksPage(0, 1, 1, ['c1', 'c2', 'c3'], replyForm(true)).replace(
+      '第 2 层内容',
+      '这条里提到了关键词音综',
+    );
+    globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
+    const { shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
+
+    // 从「⋯ 更多」进搜索
+    shadow.querySelector<HTMLElement>('[data-act="more"]')!.click();
+    shadow.querySelector<HTMLElement>('[data-more="search"]')!.click();
+
+    const input = shadow.querySelector<HTMLInputElement>('[data-role="topic-search"]')!;
+    expect(input).toBeTruthy();
+    input.value = '音综';
+    const win = shadow.ownerDocument.defaultView!;
+    input.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+    const hits = Array.from(shadow.querySelectorAll<HTMLElement>('[data-search-cid]'));
+    expect(hits).toHaveLength(1);
+    expect(hits[0]!.textContent).toContain('#2');
+
+    hits[0]!.click();
+    // 抽屉关掉、目标楼层高亮
+    expect(shadow.querySelector('.nu-sheet')).toBeNull();
+    expect(shadow.querySelector('.nu-comment.nu-cid-focus')?.getAttribute('data-cid')).toBe('c2');
+  });
+
+  it('搜不到时给明确说明，不是空白', async () => {
+    const page = talksPage(0, 1, 1, ['c1'], replyForm(true));
+    globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
+    const { shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
+    shadow.querySelector<HTMLElement>('[data-act="more"]')!.click();
+    shadow.querySelector<HTMLElement>('[data-more="search"]')!.click();
+
+    const input = shadow.querySelector<HTMLInputElement>('[data-role="topic-search"]')!;
+    input.value = '一定搜不到的词';
+    const win = shadow.ownerDocument.defaultView!;
+    input.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(shadow.textContent).toContain('没找到');
   });
 
   it('超过 300 字的正文默认折叠，点「展开全文」就地展开', async () => {
