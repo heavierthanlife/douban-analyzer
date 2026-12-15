@@ -78,6 +78,30 @@ const LB_CSS = `
 }
 `;
 
+export function buildDoubanImageFallbacks(rawUrl: string): string[] {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return [];
+  const candidates: string[] = [trimmed];
+  try {
+    const u = new URL(trimmed);
+    const host = u.hostname.toLowerCase();
+    if (host === 'doubanio.com' || host.endsWith('.doubanio.com')) {
+      const clean = new URL(u.toString());
+      clean.searchParams.delete('sa_cv');
+      clean.searchParams.delete('sa_ct');
+      for (const fallbackHost of ['img9.doubanio.com', 'img1.doubanio.com']) {
+        const alt = new URL(clean.toString());
+        alt.hostname = fallbackHost;
+        const s = alt.toString();
+        if (!candidates.includes(s)) candidates.push(s);
+      }
+    }
+  } catch {
+    /* 非标准 URL 保持原样 */
+  }
+  return candidates;
+}
+
 export function openLightbox(images: string[], startIndex = 0): void {
   const list = images.filter(Boolean);
   if (list.length === 0) return;
@@ -119,9 +143,21 @@ export function openLightbox(images: string[], startIndex = 0): void {
   const nextBtn = backdrop.querySelector<HTMLButtonElement>('[data-act="next"]')!;
   const saveBtn = backdrop.querySelector<HTMLButtonElement>('[data-act="save"]')!;
 
+  let fallbackCandidates: string[] = [];
+  let fallbackCursor = 0;
+
+  imgEl.addEventListener('error', () => {
+    if (fallbackCursor + 1 < fallbackCandidates.length) {
+      fallbackCursor += 1;
+      imgEl.src = fallbackCandidates[fallbackCursor]!;
+    }
+  });
+
   const sync = (): void => {
     resetTransform();
-    imgEl.src = list[index]!;
+    fallbackCandidates = buildDoubanImageFallbacks(list[index]!);
+    fallbackCursor = 0;
+    imgEl.src = fallbackCandidates[0] ?? list[index]!;
     countEl.textContent = `${index + 1} / ${list.length}`;
     prevBtn.disabled = index <= 0;
     nextBtn.disabled = index >= list.length - 1;
@@ -294,31 +330,121 @@ export function openLightbox(images: string[], startIndex = 0): void {
   sync();
 }
 
-async function saveCurrentImage(url: string, btn: HTMLButtonElement): Promise<void> {
+function resolveImageExt(mime: string, url: string): string {
+  const sub = (mime.split('/')[1] ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+  if (sub === 'jpeg' || sub === 'jpg') return 'jpg';
+  if (sub === 'png' || sub === 'webp' || sub === 'gif' || sub === 'avif' || sub === 'bmp') return sub;
+  const pathMatch = url.split(/[?#]/)[0]?.match(/\.([a-z0-9]{2,5})$/i);
+  if (pathMatch?.[1]) {
+    const ext = pathMatch[1].toLowerCase();
+    return ext === 'jpeg' ? 'jpg' : ext;
+  }
+  return 'jpg';
+}
+
+function downloadViaNativeBridge(
+  bridge: { downloadImage: (reqId: string, url: string) => void },
+  url: string,
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const reqId = `dl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const cb = (window.__daAppCallbacks ??= {});
+    const prevHandler = cb.onDownloadDone;
+    const cbHolder = cb as unknown as {
+      __dlMap?: Map<string, { resolve: () => void; reject: (e: Error) => void }>;
+      __dlInstalled?: boolean;
+    };
+    const pendingMap = (cbHolder.__dlMap ??= new Map<string, { resolve: () => void; reject: (e: Error) => void }>());
+
+    if (!cb.onDownloadDone || !cbHolder.__dlInstalled) {
+      cbHolder.__dlInstalled = true;
+      cb.onDownloadDone = (id, ok, error) => {
+        const entry = pendingMap.get(id);
+        if (entry) {
+          pendingMap.delete(id);
+          if (ok) entry.resolve();
+          else entry.reject(new Error(error || '保存失败'));
+          return;
+        }
+        prevHandler?.(id, ok, error);
+      };
+    }
+
+    const timer = window.setTimeout(() => {
+      if (pendingMap.delete(reqId)) {
+        reject(new Error('下载超时'));
+      }
+    }, 45_000);
+
+    pendingMap.set(reqId, {
+      resolve: () => {
+        window.clearTimeout(timer);
+        resolve();
+      },
+      reject: (err: Error) => {
+        window.clearTimeout(timer);
+        reject(err);
+      },
+    });
+
+    try {
+      bridge.downloadImage(reqId, url);
+    } catch (err) {
+      window.clearTimeout(timer);
+      pendingMap.delete(reqId);
+      reject(err instanceof Error ? err : new Error(String(err)));
+    }
+  });
+}
+
+export async function saveCurrentImage(url: string, btn: HTMLButtonElement): Promise<void> {
   const orig = btn.textContent;
   btn.textContent = '保存中…';
   btn.disabled = true;
   try {
-    const resp = await fetch(url);
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const blob = await resp.blob();
-    const ext = (blob.type.split('/')[1] || 'jpg').replace(/[^a-z0-9]/gi, '').slice(0, 5) || 'jpg';
-    const filename = `douban-img-${Date.now()}.${ext}`;
     const bridge = (window as unknown as {
-      __DA_ANDROID__?: { saveDownload?: (f: string, m: string, b64: string) => void };
+      __DA_ANDROID__?: {
+        saveDownload?: (f: string, m: string, b64: string) => void;
+        downloadImage?: (reqId: string, u: string) => void;
+      };
     }).__DA_ANDROID__;
-    if (bridge?.saveDownload) {
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      let bin = '';
-      for (let i = 0; i < bytes.length; i += 0x8000) {
-        bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      }
-      bridge.saveDownload(filename, blob.type || 'image/jpeg', btoa(bin));
+
+    if (bridge?.downloadImage) {
+      await downloadViaNativeBridge({ downloadImage: bridge.downloadImage.bind(bridge) }, url);
     } else {
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = filename;
-      a.click();
+      const candidates = buildDoubanImageFallbacks(url);
+      let resp: Response | null = null;
+      let usedUrl = url;
+      let lastStatus = 0;
+      for (const candidate of candidates) {
+        const r = await fetch(candidate);
+        if (r.ok) {
+          resp = r;
+          usedUrl = candidate;
+          break;
+        }
+        lastStatus = r.status;
+      }
+      if (!resp) throw new Error(`HTTP ${lastStatus || 'ERR'}`);
+      const blob = await resp.blob();
+      const mime = blob.type && blob.type.startsWith('image/') ? blob.type : resp.headers.get('content-type') || 'image/jpeg';
+      const ext = resolveImageExt(mime, usedUrl);
+      const filename = `douban-img-${Date.now()}.${ext}`;
+      if (bridge?.saveDownload) {
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+          bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        }
+        bridge.saveDownload(filename, mime, btoa(bin));
+      } else {
+        const objUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = objUrl;
+        a.download = filename;
+        a.click();
+        window.setTimeout(() => URL.revokeObjectURL?.(objUrl), 5000);
+      }
     }
     btn.textContent = '已保存';
   } catch {

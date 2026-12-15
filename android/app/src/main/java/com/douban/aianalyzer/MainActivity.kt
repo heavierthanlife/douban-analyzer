@@ -204,6 +204,14 @@ class MainActivity : AppCompatActivity() {
     private val notifPermLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
 
+    private var pendingStoragePermCallback: ((Boolean) -> Unit)? = null
+    private val storagePermLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val cb = pendingStoragePermCallback
+            pendingStoragePermCallback = null
+            cb?.invoke(granted)
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -432,6 +440,10 @@ class MainActivity : AppCompatActivity() {
                 updateLayoutModeLabel()
                 mainWebView.evaluateJavascript("window.__daSetNativeUi?.($on);", null)
                 detailWebView.evaluateJavascript("window.__daSetNativeUi?.($on);", null)
+            },
+            onRequestStoragePermission = { onResult ->
+                pendingStoragePermCallback = onResult
+                storagePermLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             }
         )
         bridgeHost.isResponsiveMode = true
@@ -608,6 +620,9 @@ class MainActivity : AppCompatActivity() {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(wv, true)
         }
+        wv.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            bridgeHost.downloadFromWebView(url, userAgent, contentDisposition, mimetype)
+        }
     }
 
     private fun buildDoubanWebClient(layer: String, swipe: SwipeRefreshLayout): WebViewClient {
@@ -675,6 +690,18 @@ class MainActivity : AppCompatActivity() {
                     return false
                 }
                 if (url.startsWith("http://") || url.startsWith("https://")) {
+                    // 原网页模式下点击豆瓣图床原图链接（*.doubanio.com）：直接在应用内灯箱预览（支持一键保存原图）或直连下载进相册，避免外跳浏览器因缺 Referer 触发 418 防盗链
+                    if (DoubanRouter.isDoubanCdnImage(url)) {
+                        val qUrl = org.json.JSONObject.quote(url)
+                        view.evaluateJavascript(
+                            "(function(){if(window.__daOpenLightbox){window.__daOpenLightbox($qUrl);return 'lb';}return '';})();"
+                        ) { res ->
+                            if (res == null || !res.contains("lb")) {
+                                bridgeHost.downloadFromWebView(url, view.settings.userAgentString, null, "image/*")
+                            }
+                        }
+                        return true
+                    }
                     // 第三方链接：**不在 App 内跳转，也不另开页面**。
                     // 停下来问一句「打开吗」，确认后才用系统默认浏览器打开。
                     promptThirdPartyLink(view, url)

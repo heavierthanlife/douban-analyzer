@@ -17,6 +17,8 @@ import { installNativeViews } from '../src/app/native-ui/native-views.js';
 import { createNativeFetch, type AndroidBridgeApi } from '../src/app/shim.js';
 import { fetchHtmlViaIframe } from '../src/app/native-ui/page-fetch.js';
 import { ensurePanelLoaded } from '../src/app/client.js';
+import { buildDoubanImageFallbacks, saveCurrentImage } from '../src/app/native-ui/lightbox.js';
+import { installThirdPartyLinkInterceptor } from '../src/app/native-ui/third-party-links.js';
 import type { StorageLike } from '../src/background/storage.js';
 
 const origWindow = globalThis.window;
@@ -536,5 +538,99 @@ describe('APK 丝滑度专项回归：阅读进度拆键、日志去抖、增量
     expect(await p2).toBe(true);
     expect((dom.window as unknown as { __DA_PANEL_READY__?: boolean }).__DA_PANEL_READY__).toBe(true);
     expect(evalCalls).toBe(2);
+  });
+});
+
+describe('原图查看与下载防盗链修复回归', () => {
+  it('createNativeFetch 对 *.doubanio.com 图床自动标记豆瓣上下文（携带 Referer/UA 避免 418 防盗链）', async () => {
+    const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://www.douban.com/' });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    const calls: { url: string; douban: boolean }[] = [];
+    const bridge = {
+      httpStart: (reqId: string, url: string, _method: string, _headers: string, _body: string, isDouban: boolean) => {
+        calls.push({ url, douban: isDouban });
+        dom.window.__daAppCallbacks?.onHttpComplete?.(reqId, 200, '{"content-type":"image/jpeg"}', 'AA==');
+      },
+      httpAbort: () => {},
+    } as unknown as AndroidBridgeApi;
+
+    const nfetch = createNativeFetch(bridge, () => true);
+    await nfetch('https://img9.doubanio.com/view/group_topic/l/public/p756805546.jpg');
+    await nfetch('https://nenya.doubanio.com/view/group_topic/l/public/p756805546.jpg?sa_cv=1&sa_ct=2');
+    await nfetch('https://api.deepseek.com/v1/chat/completions');
+
+    expect(calls).toEqual([
+      { url: 'https://img9.doubanio.com/view/group_topic/l/public/p756805546.jpg', douban: true },
+      { url: 'https://nenya.doubanio.com/view/group_topic/l/public/p756805546.jpg?sa_cv=1&sa_ct=2', douban: true },
+      { url: 'https://api.deepseek.com/v1/chat/completions', douban: false },
+    ]);
+  });
+
+  it('buildDoubanImageFallbacks 自动剥离过期签名参数并生成 img9/img1 备选域名', () => {
+    const list = buildDoubanImageFallbacks(
+      'https://nenya.doubanio.com/view/group_topic/l/public/p756805546.jpg?sa_cv=abc&sa_ct=6b1cc23d',
+    );
+    expect(list).toEqual([
+      'https://nenya.doubanio.com/view/group_topic/l/public/p756805546.jpg?sa_cv=abc&sa_ct=6b1cc23d',
+      'https://img9.doubanio.com/view/group_topic/l/public/p756805546.jpg',
+      'https://img1.doubanio.com/view/group_topic/l/public/p756805546.jpg',
+    ]);
+  });
+
+  it('saveCurrentImage 优先走原生 downloadImage 直连相册通道；无该接口时支持 nenya 403 自动降级 img9', async () => {
+    const dom = new JSDOM('<!doctype html><html><body><button id="b1">保存原图</button><button id="b2">保存原图</button></body></html>', {
+      url: 'https://www.douban.com/group/topic/1/',
+    });
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+
+    let nativeDownloadedUrl = '';
+    (dom.window as unknown as { __DA_ANDROID__?: unknown }).__DA_ANDROID__ = {
+      downloadImage: (reqId: string, u: string) => {
+        nativeDownloadedUrl = u;
+        dom.window.__daAppCallbacks?.onDownloadDone?.(reqId, true, '');
+      },
+    };
+    const btn1 = dom.window.document.getElementById('b1') as HTMLButtonElement;
+    await saveCurrentImage('https://img9.doubanio.com/view/group_topic/l/public/p1.jpg', btn1);
+    expect(nativeDownloadedUrl).toBe('https://img9.doubanio.com/view/group_topic/l/public/p1.jpg');
+    expect(btn1.textContent).toBe('已保存');
+
+    const saved: { name: string; mime: string }[] = [];
+    (dom.window as unknown as { __DA_ANDROID__?: unknown }).__DA_ANDROID__ = {
+      saveDownload: (name: string, mime: string) => saved.push({ name, mime }),
+    };
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const u = String(input);
+      if (u.includes('nenya.doubanio.com')) {
+        return new Response('', { status: 403 });
+      }
+      return new Response(new Uint8Array([0xff, 0xd8, 0xff]), {
+        status: 200,
+        headers: { 'content-type': 'image/jpeg' },
+      });
+    }) as typeof fetch;
+
+    const btn2 = dom.window.document.getElementById('b2') as HTMLButtonElement;
+    await saveCurrentImage('https://nenya.doubanio.com/view/group_topic/l/public/p756805546.jpg?sa_cv=1&sa_ct=2', btn2);
+    expect(btn2.textContent).toBe('已保存');
+    expect(saved).toHaveLength(1);
+    expect(saved[0]?.mime).toBe('image/jpeg');
+    expect(saved[0]?.name).toMatch(/^douban-img-\d+\.jpg$/);
+  });
+
+  it('原网页外链拦截器不把 *.doubanio.com 原图链接误判为站外第三方链接', () => {
+    const dom = new JSDOM(
+      `<!doctype html><html><body><a id="raw-img" href="https://img9.doubanio.com/view/group_topic/l/public/p756805546.jpg">查看原图</a></body></html>`,
+      { url: 'https://www.douban.com/group/topic/9/' },
+    );
+    (globalThis as unknown as { window: unknown }).window = dom.window;
+    (globalThis as unknown as { document: unknown }).document = dom.window.document;
+    installThirdPartyLinkInterceptor();
+
+    const ev = new dom.window.MouseEvent('click', { bubbles: true, cancelable: true });
+    dom.window.document.getElementById('raw-img')!.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false);
+    expect(dom.window.document.querySelector('[data-da="third-party-link"]')).toBeNull();
   });
 });

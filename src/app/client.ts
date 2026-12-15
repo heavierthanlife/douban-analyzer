@@ -1,6 +1,7 @@
 import { installAppShim } from './shim.js';
 import { installDoubanCleaner } from './douban-clean.js';
 import { installNativeViews } from './native-ui/native-views.js';
+import { openLightbox } from './native-ui/lightbox.js';
 import { installOriginalPullPager } from './original-pull-pager.js';
 import { installThirdPartyLinkPrompt } from './native-ui/third-party-links.js';
 import { installBackHandler } from './overlay-lock.js';
@@ -17,6 +18,7 @@ type ClientPanelWindow = Window & {
   __daOpenPanel?: (tab?: PanelTab) => void;
   __daTriggerAnalysis?: () => void;
   __daSyncNativeHideAi?: () => void;
+  __daOpenLightbox?: (url: string) => void;
   __daBootTiming?: (t: string) => void;
   __DA_ASSET_VER__?: string;
   __DA_PANEL_READY__?: boolean;
@@ -193,6 +195,9 @@ async function bootClient(): Promise<void> {
   installBackHandler();
   // 第三方链接：不在 App 内跳转/另开，先问一句再交给系统浏览器
   installThirdPartyLinkPrompt();
+  (window as ClientPanelWindow).__daOpenLightbox = (url: string) => {
+    if (url) openLightbox([url], 0);
+  };
   installPanelLazyStubs();
 
   // 先挂载准原生视图，再运行原网页净化器：

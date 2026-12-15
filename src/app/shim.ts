@@ -46,6 +46,8 @@ export interface AndroidBridgeApi {
   markEngineReady?(): void;
   /** 极端 CSP 阻断 <script src> 时回退注入白名单内的本地构建脚本 */
   evalAsset?(assetName: string): void;
+  /** 原生工作线程直连下载原图并写入系统相册（免除多层 Base64 往返与图床防盗链问题） */
+  downloadImage?(reqId: string, url: string): void;
 }
 
 declare global {
@@ -68,6 +70,7 @@ declare global {
         finalUrl?: string,
         redirected?: boolean,
       ) => void;
+      onDownloadDone?: (reqId: string, ok: boolean, error: string) => void;
     };
   }
 }
@@ -268,7 +271,7 @@ export function createNativeFetch(
       headerObj['x-da-stream'] = '1';
     }
 
-    const isDouban = /^https?:\/\/([^/]+\.)?douban\.com(\/|$)/i.test(url);
+    const isDouban = /^https?:\/\/([^/]+\.)?(?:douban|doubanio)\.com(\/|$)/i.test(url);
 
     return new Promise<Response>((resolve, reject) => {
       if (init?.signal?.aborted) {
