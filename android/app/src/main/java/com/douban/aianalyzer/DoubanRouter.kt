@@ -195,6 +195,24 @@ object DoubanRouter {
         return host == "douban.com" || host.endsWith(".douban.com")
     }
 
+    fun isDoubanCdnHost(url: String): Boolean {
+        val host = Uri.parse(url).host?.lowercase() ?: return false
+        return host == "doubanio.com" || host.endsWith(".doubanio.com")
+    }
+
+    /** 豆瓣图床原图/大图直链（原网页模式下点「查看原图」不应按站外第三方外链拦截） */
+    fun isDoubanCdnImage(url: String): Boolean {
+        if (!isDoubanCdnHost(url)) return false
+        val path = Uri.parse(url).path?.lowercase() ?: return false
+        return path.contains("/view/") ||
+            path.contains("/icon/") ||
+            path.endsWith(".jpg") ||
+            path.endsWith(".jpeg") ||
+            path.endsWith(".png") ||
+            path.endsWith(".webp") ||
+            path.endsWith(".gif")
+    }
+
     /** 从系统分享文本中提取豆瓣帖子或小组链接 */
     fun extractSharedDoubanUrl(text: String?): String? {
         if (text.isNullOrBlank()) return null

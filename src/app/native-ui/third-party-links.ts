@@ -31,7 +31,12 @@ export function openInDefaultBrowser(url: string): void {
 }
 
 function isDoubanHost(host: string): boolean {
-  return host === 'douban.com' || host.endsWith('.douban.com');
+  return (
+    host === 'douban.com' ||
+    host.endsWith('.douban.com') ||
+    host === 'doubanio.com' ||
+    host.endsWith('.doubanio.com')
+  );
 }
 
 /**

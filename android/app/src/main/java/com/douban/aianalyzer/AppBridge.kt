@@ -1,5 +1,6 @@
 package com.douban.aianalyzer
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ClipData
@@ -8,6 +9,9 @@ import android.content.ContentValues
 import android.content.Intent
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
@@ -17,9 +21,11 @@ import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.URLUtil
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -34,6 +40,7 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
@@ -48,9 +55,11 @@ class BridgeHost(
     private val onContentReady: (layer: String) -> Unit,
     private val onOpenInApp: (url: String) -> Unit,
     private val onOpenExternal: (url: String) -> Unit,
-    private val onThemeChanged: (String) -> Unit
+    private val onThemeChanged: (String) -> Unit,
+    private val onRequestStoragePermission: ((onResult: (Boolean) -> Unit) -> Unit)? = null
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioExecutor = Executors.newCachedThreadPool()
     private val prefs: SharedPreferences =
         context.getSharedPreferences("da_app_storage", Context.MODE_PRIVATE)
 
@@ -332,6 +341,9 @@ class BridgeHost(
         val builder = Request.Builder().url(url)
         var contentType = "application/json; charset=utf-8"
         var requestWantsStream = false
+        var hasUserAgent = false
+        var hasReferer = false
+        var hasCookie = false
 
         try {
             val hdrs = JSONObject(headersJson)
@@ -349,24 +361,35 @@ class BridgeHost(
                 if (k.equals("content-type", ignoreCase = true) && v.isNotBlank()) {
                     contentType = v
                 } else if (!k.equals("content-length", ignoreCase = true)) {
+                    if (k.equals("user-agent", ignoreCase = true)) hasUserAgent = true
+                    if (k.equals("referer", ignoreCase = true)) hasReferer = true
+                    if (k.equals("cookie", ignoreCase = true)) hasCookie = true
                     builder.header(k, v)
                 }
             }
         } catch (_: Exception) {
         }
 
-        if (includeDoubanCookies) {
-            val cookie = CookieManager.getInstance().getCookie(url)
-            if (!cookie.isNullOrBlank()) {
-                builder.header("Cookie", cookie)
+        val isDoubanMain = DoubanRouter.isDoubanHost(url)
+        val isDoubanCdn = DoubanRouter.isDoubanCdnHost(url)
+        if (includeDoubanCookies || isDoubanMain || isDoubanCdn) {
+            if (includeDoubanCookies && isDoubanMain && !hasCookie) {
+                val cookie = CookieManager.getInstance().getCookie(url)
+                if (!cookie.isNullOrBlank()) {
+                    builder.header("Cookie", cookie)
+                }
             }
             val ua = currentUserAgent
-            if (ua.isNotBlank()) {
+            if (!hasUserAgent && ua.isNotBlank()) {
                 builder.header("User-Agent", ua)
             }
-            if (url.contains("douban.com")) {
-                // rexxar 接口（m.douban.com）优先用对应站点 Referer，其他用 www.douban.com/group/
-                val referer = if (url.contains("m.douban.com")) "https://m.douban.com/" else "https://www.douban.com/group/"
+            if (!hasReferer && (isDoubanMain || isDoubanCdn)) {
+                // rexxar 接口（m.douban.com）优先用对应站点 Referer；主站与 *.doubanio.com 图床统一带豆瓣小组 Referer 防盗链（避免 418/403）
+                val referer = if (url.contains("m.douban.com", ignoreCase = true)) {
+                    "https://m.douban.com/"
+                } else {
+                    "https://www.douban.com/group/"
+                }
                 builder.header("Referer", referer)
             }
         }
@@ -479,36 +502,337 @@ class BridgeHost(
         activeCalls.remove(reqId)?.cancel()
     }
 
+    private fun buildDoubanImageCandidates(rawUrl: String): List<String> {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val out = mutableListOf(trimmed)
+        if (DoubanRouter.isDoubanCdnHost(trimmed)) {
+            try {
+                val uri = Uri.parse(trimmed)
+                val cleanBuilder = uri.buildUpon().clearQuery()
+                for (name in uri.queryParameterNames) {
+                    if (name != "sa_cv" && name != "sa_ct") {
+                        for (v in uri.getQueryParameters(name)) {
+                            cleanBuilder.appendQueryParameter(name, v)
+                        }
+                    }
+                }
+                for (fallbackHost in listOf("img9.doubanio.com", "img1.doubanio.com")) {
+                    val alt = cleanBuilder.authority(fallbackHost).build().toString()
+                    if (alt !in out) out.add(alt)
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return out
+    }
+
+    private fun resolveImageExtension(mime: String, url: String): String {
+        val sub = mime.substringAfter('/', "").substringBefore(';').trim().lowercase()
+        when (sub) {
+            "jpeg", "jpg" -> return "jpg"
+            "png", "webp", "gif", "bmp", "avif" -> return sub
+        }
+        val cleanPath = url.substringBefore('?').substringBefore('#')
+        val ext = cleanPath.substringAfterLast('.', "").lowercase()
+        return when (ext) {
+            "jpeg", "jpg" -> "jpg"
+            "png", "webp", "gif", "bmp", "avif" -> ext
+            else -> "jpg"
+        }
+    }
+
+    /**
+     * 将字节写入手机公共存储：
+     *  - 图片类型（MIME 以 image/ 开头）写入系统相册 Pictures/DoubanAI（MediaStore.Images），保存后手机相册与微信发图立即可见；
+     *  - 其它导出文件（JSON 备份 / 诊断包等）写入 Download/DoubanAI（MediaStore.Downloads）。
+     *  - Android 10+（API 29+）走分区存储零权限直写；Android 7~9 自动检查/申请 WRITE_EXTERNAL_STORAGE。
+     */
+    private fun persistToPublicStorage(
+        bytes: ByteArray,
+        filename: String,
+        mime: String,
+        onComplete: ((ok: Boolean, error: String) -> Unit)? = null
+    ) {
+        val cleanName = filename.replace(Regex("""[\\/:*?"<>|]"""), "_").ifBlank { "douban-ai-export.dat" }
+        val cleanMime = mime.substringBefore(';').trim().ifBlank { "application/octet-stream" }
+        val isImage = cleanMime.startsWith("image/", ignoreCase = true)
+
+        fun doWrite() {
+            ioExecutor.execute {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val resolver = context.contentResolver
+                        val collection = if (isImage) {
+                            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                        } else {
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                        }
+                        val relDir = if (isImage) {
+                            "${Environment.DIRECTORY_PICTURES}/DoubanAI"
+                        } else {
+                            "${Environment.DIRECTORY_DOWNLOADS}/DoubanAI"
+                        }
+                        val values = ContentValues().apply {
+                            put(MediaStore.MediaColumns.DISPLAY_NAME, cleanName)
+                            put(MediaStore.MediaColumns.MIME_TYPE, cleanMime)
+                            put(MediaStore.MediaColumns.RELATIVE_PATH, relDir)
+                            put(MediaStore.MediaColumns.IS_PENDING, 1)
+                        }
+                        val uri = resolver.insert(collection, values)
+                            ?: throw IOException("无法创建系统媒体文件")
+                        try {
+                            val os = resolver.openOutputStream(uri)
+                                ?: throw IOException("无法打开输出流")
+                            os.use { it.write(bytes) }
+                            val doneValues = ContentValues().apply {
+                                put(MediaStore.MediaColumns.IS_PENDING, 0)
+                            }
+                            resolver.update(uri, doneValues, null, null)
+                        } catch (e: Exception) {
+                            try {
+                                resolver.delete(uri, null, null)
+                            } catch (_: Exception) {
+                            }
+                            throw e
+                        }
+                        val label = if (isImage) "已保存到相册 Pictures/DoubanAI/$cleanName" else "已保存到 Download/DoubanAI/$cleanName"
+                        showToast(label)
+                        onComplete?.invoke(true, "")
+                    } else {
+                        @Suppress("DEPRECATION")
+                        val baseDir = Environment.getExternalStoragePublicDirectory(
+                            if (isImage) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_DOWNLOADS
+                        )
+                        val dir = File(baseDir, "DoubanAI")
+                        if (!dir.exists() && !dir.mkdirs()) {
+                            throw IOException("无法创建目录 ${dir.absolutePath}")
+                        }
+                        val file = File(dir, cleanName)
+                        file.writeBytes(bytes)
+                        if (isImage) {
+                            MediaScannerConnection.scanFile(
+                                context,
+                                arrayOf(file.absolutePath),
+                                arrayOf(cleanMime),
+                                null
+                            )
+                        }
+                        val label = if (isImage) "已保存到相册 ${file.absolutePath}" else "已保存到 ${file.absolutePath}"
+                        showToast(label)
+                        onComplete?.invoke(true, "")
+                    }
+                } catch (e: Exception) {
+                    val errMsg = e.message ?: "写入存储失败"
+                    showToast("保存失败：$errMsg")
+                    onComplete?.invoke(false, errMsg)
+                }
+            }
+        }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                val requester = onRequestStoragePermission
+                if (requester != null) {
+                    mainHandler.post {
+                        requester { ok ->
+                            if (ok) {
+                                doWrite()
+                            } else {
+                                showToast("保存失败：未授予存储权限")
+                                onComplete?.invoke(false, "未授予存储权限")
+                            }
+                        }
+                    }
+                    return
+                }
+            }
+        }
+        doWrite()
+    }
+
     fun saveDownload(filename: String, mime: String, base64Data: String) {
-        val bytes = try {
-            Base64.decode(base64Data, Base64.DEFAULT)
-        } catch (e: Exception) {
-            showToast("导出失败：数据解码出错")
+        ioExecutor.execute {
+            val bytes = try {
+                Base64.decode(base64Data, Base64.DEFAULT)
+            } catch (_: Exception) {
+                showToast("导出失败：数据解码出错")
+                return@execute
+            }
+            persistToPublicStorage(bytes, filename, mime)
+        }
+    }
+
+    /** 原生直连下载原图并存入系统相册（自带豆瓣 Referer/UA 与过期的 nenya 签名域名自动降级重试） */
+    fun downloadImage(callerRole: String, reqId: String, url: String) {
+        val target = webViewFor(callerRole)
+        val qId = JSONObject.quote(reqId)
+        val candidates = buildDoubanImageCandidates(url)
+        if (candidates.isEmpty()) {
+            evalJs(target, "window.__daAppCallbacks?.onDownloadDone?.($qId, false, \"无效图片地址\");")
             return
         }
-        val cleanName = filename.replace(Regex("""[\\/:*?"<>|]"""), "_").ifBlank { "douban-ai-export.dat" }
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
-                    put(MediaStore.Downloads.MIME_TYPE, mime.ifBlank { "application/octet-stream" })
-                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/DoubanAI")
+
+        ioExecutor.execute {
+            var fetchedBytes: ByteArray? = null
+            var fetchedMime = ""
+            var usedUrl = candidates.first()
+            var lastError = "下载失败"
+
+            for (candidate in candidates) {
+                try {
+                    val reqBuilder = Request.Builder().url(candidate).get()
+                    val ua = currentUserAgent
+                    if (ua.isNotBlank()) reqBuilder.header("User-Agent", ua)
+                    if (DoubanRouter.isDoubanHost(candidate) || DoubanRouter.isDoubanCdnHost(candidate)) {
+                        reqBuilder.header("Referer", "https://www.douban.com/group/")
+                    }
+                    if (DoubanRouter.isDoubanHost(candidate)) {
+                        val cookie = CookieManager.getInstance().getCookie(candidate)
+                        if (!cookie.isNullOrBlank()) reqBuilder.header("Cookie", cookie)
+                    }
+                    httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val body = resp.body?.bytes()
+                            if (body != null && body.isNotEmpty()) {
+                                fetchedBytes = body
+                                fetchedMime = resp.header("Content-Type").orEmpty()
+                                usedUrl = candidate
+                            } else {
+                                lastError = "图片内容为空"
+                            }
+                        } else {
+                            lastError = "HTTP ${resp.code}"
+                        }
+                    }
+                    if (fetchedBytes != null) break
+                } catch (e: Exception) {
+                    lastError = e.message ?: "网络请求异常"
                 }
-                val resolver = context.contentResolver
-                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: throw IOException("无法创建下载文件")
-                resolver.openOutputStream(uri)?.use { it.write(bytes) }
-                showToast("已保存到 Download/DoubanAI/$cleanName")
-            } else {
-                @Suppress("DEPRECATION")
-                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "DoubanAI")
-                if (!dir.exists()) dir.mkdirs()
-                val file = File(dir, cleanName)
-                file.writeBytes(bytes)
-                showToast("已保存到 ${file.absolutePath}")
             }
-        } catch (e: Exception) {
-            showToast("保存失败：${e.message}")
+
+            val bytes = fetchedBytes
+            if (bytes == null) {
+                showToast("保存原图失败：$lastError")
+                val qErr = JSONObject.quote(lastError)
+                evalJs(target, "window.__daAppCallbacks?.onDownloadDone?.($qId, false, $qErr);")
+                return@execute
+            }
+
+            val ext = resolveImageExtension(fetchedMime, usedUrl)
+            val finalMime = if (fetchedMime.startsWith("image/", ignoreCase = true)) {
+                fetchedMime.substringBefore(';').trim()
+            } else {
+                when (ext) {
+                    "png" -> "image/png"
+                    "webp" -> "image/webp"
+                    "gif" -> "image/gif"
+                    else -> "image/jpeg"
+                }
+            }
+            val filename = "douban-img-${System.currentTimeMillis()}.$ext"
+            persistToPublicStorage(bytes, filename, finalMime) { ok, err ->
+                val qErr = JSONObject.quote(err)
+                evalJs(target, "window.__daAppCallbacks?.onDownloadDone?.($qId, $ok, $qErr);")
+            }
+        }
+    }
+
+    /** 兜底接管 WebView 原生下载事件（原网页模式下点击下载链接 / data: 导出） */
+    fun downloadFromWebView(
+        url: String,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?
+    ) {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return
+        if (trimmed.startsWith("data:", ignoreCase = true)) {
+            val comma = trimmed.indexOf(',')
+            if (comma > 5) {
+                val meta = trimmed.substring(5, comma)
+                val dataPart = trimmed.substring(comma + 1)
+                val mime = meta.substringBefore(';').ifBlank { mimeType.orEmpty().ifBlank { "application/octet-stream" } }
+                val ext = if (mime.startsWith("image/", true)) resolveImageExtension(mime, "") else "dat"
+                val name = "douban-download-${System.currentTimeMillis()}.$ext"
+                if (meta.contains(";base64", ignoreCase = true)) {
+                    saveDownload(name, mime, dataPart)
+                } else {
+                    val rawBytes = Uri.decode(dataPart).toByteArray(Charsets.UTF_8)
+                    persistToPublicStorage(rawBytes, name, mime)
+                }
+            }
+            return
+        }
+        if (!trimmed.startsWith("http://", ignoreCase = true) && !trimmed.startsWith("https://", ignoreCase = true)) {
+            return
+        }
+        showToast("正在下载…")
+        ioExecutor.execute {
+            val candidates = buildDoubanImageCandidates(trimmed)
+            var fetchedBytes: ByteArray? = null
+            var respMime = mimeType.orEmpty()
+            var usedUrl = trimmed
+            var lastError = "下载失败"
+
+            for (candidate in candidates) {
+                try {
+                    val reqBuilder = Request.Builder().url(candidate).get()
+                    val ua = userAgent?.takeIf { it.isNotBlank() } ?: currentUserAgent
+                    if (ua.isNotBlank()) reqBuilder.header("User-Agent", ua)
+                    if (DoubanRouter.isDoubanHost(candidate) || DoubanRouter.isDoubanCdnHost(candidate)) {
+                        reqBuilder.header("Referer", "https://www.douban.com/group/")
+                    }
+                    if (DoubanRouter.isDoubanHost(candidate)) {
+                        val cookie = CookieManager.getInstance().getCookie(candidate)
+                        if (!cookie.isNullOrBlank()) reqBuilder.header("Cookie", cookie)
+                    }
+                    httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val body = resp.body?.bytes()
+                            if (body != null && body.isNotEmpty()) {
+                                fetchedBytes = body
+                                val ct = resp.header("Content-Type").orEmpty()
+                                if (ct.isNotBlank()) respMime = ct
+                                usedUrl = candidate
+                            }
+                        } else {
+                            lastError = "HTTP ${resp.code}"
+                        }
+                    }
+                    if (fetchedBytes != null) break
+                } catch (e: Exception) {
+                    lastError = e.message ?: "网络请求异常"
+                }
+            }
+
+            val bytes = fetchedBytes
+            if (bytes == null) {
+                showToast("下载失败：$lastError")
+                return@execute
+            }
+            val cleanMime = respMime.substringBefore(';').trim().let {
+                if (it.isBlank() || it == "image/*") {
+                    when (resolveImageExtension("", usedUrl)) {
+                        "png" -> "image/png"
+                        "webp" -> "image/webp"
+                        "gif" -> "image/gif"
+                        else -> if (DoubanRouter.isDoubanCdnImage(usedUrl)) "image/jpeg" else "application/octet-stream"
+                    }
+                } else {
+                    it
+                }
+            }
+            val guessedName = if (cleanMime.startsWith("image/", ignoreCase = true)) {
+                "douban-img-${System.currentTimeMillis()}.${resolveImageExtension(cleanMime, usedUrl)}"
+            } else {
+                URLUtil.guessFileName(usedUrl, contentDisposition, cleanMime)
+            }
+            persistToPublicStorage(bytes, guessedName, cleanMime)
         }
     }
 
@@ -719,4 +1043,8 @@ class JsBridgeEndpoint(
     /** 极端 CSP 页面脚本加载失败时的本地白名单回退执行 */
     @JavascriptInterface
     fun evalAsset(assetName: String) = host.evalAsset(role, assetName)
+
+    /** 原生工作线程直连下载原图并写入系统相册 */
+    @JavascriptInterface
+    fun downloadImage(reqId: String, url: String) = host.downloadImage(role, reqId, url)
 }
