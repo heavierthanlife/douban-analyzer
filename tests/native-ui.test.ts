@@ -1934,4 +1934,83 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     const floors = Array.from(again.querySelectorAll('.nu-floor-num')).map((el) => el.textContent);
     expect(floors).toEqual(['#1', '#2', '#101']);
   });
+
+  it('旧末页残页（如第 6 页仅缓存 13 条、楼涨到第 7 页）进楼立即自动补全；失败时不甩锅豆瓣且可点击重试补全', async () => {
+    const makeComments = (start: number, count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        cid: `c${start + i + 1}`,
+        floor: start + i + 1,
+        authorName: `用户${start + i + 1}`,
+        authorId: `u${start + i + 1}`,
+        authorAvatar: '',
+        isOp: false,
+        createdAt: '2026-12-15 10:00',
+        ipLocation: '北京',
+        contentHtml: `<p>第 ${start + i + 1} 层</p>`,
+        images: [],
+        likes: 0,
+        isLiked: false,
+        quoteAuthor: '',
+        quoteText: '',
+      }));
+
+    // 先预埋一个 7 页楼的缓存：第 1~5 页各满 100 条，第 6 页（start=500）是旧末页只缓存了 13 条（501~513）
+    const p1Html = talksPage(0, 1, 7, Array.from({ length: 100 }, (_, i) => `c${i + 1}`), replyForm(true));
+    const p6FullHtml = talksPage(500, 6, 7, Array.from({ length: 100 }, (_, i) => `c${501 + i}`), replyForm(true));
+
+    const { dom } = bootTopic(p1Html, 'https://www.douban.com/group/topic/777/');
+    dom.window.document.getElementById('da-native-root')!.remove();
+
+    const { writeCachedTopicPage } = await import('../src/app/native-ui/topic-cache.js');
+    for (const s of [0, 100, 200, 300, 400]) {
+      writeCachedTopicPage({
+        topicId: '777',
+        url: 'https://www.douban.com/group/topic/777/',
+        title: '分页测试楼',
+        pageSize: 100,
+        totalPages: 7,
+        start: s,
+        comments: makeComments(s, 100),
+      });
+    }
+    writeCachedTopicPage({
+      topicId: '777',
+      url: 'https://www.douban.com/group/topic/777/',
+      title: '分页测试楼',
+      pageSize: 100,
+      totalPages: 7,
+      start: 500,
+      comments: makeComments(500, 13),
+    });
+
+    // 1) 首次重进网络失败：残页条不得甩锅「豆瓣那边已删除或隐藏」，而是提示旧缓存并可点击补全
+    let allowFetch = false;
+    const fetchedUrls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      fetchedUrls.push(url);
+      if (!allowFetch) throw new Error('offline');
+      if (url.includes('start=500')) return new Response(p6FullHtml, { status: 200 });
+      return new Response(p1Html, { status: 200 });
+    }) as typeof fetch;
+
+    installNativeViews();
+    const shadow = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
+    await new Promise((r) => setTimeout(r, 40));
+
+    // 自动补抓立刻瞄准了 start=500（没有被距第 1 页更近的 100/200 挤掉）
+    expect(fetchedUrls.some((u) => u.includes('start=500'))).toBe(true);
+    const shortBtn = shadow.querySelector<HTMLButtonElement>('.nu-page-short[data-act="reload-page"][data-start="500"]')!;
+    expect(shortBtn).toBeTruthy();
+    expect(shortBtn.textContent).toContain('旧缓存仅 13/100 条');
+    expect(shortBtn.textContent).not.toContain('豆瓣那边已删除或隐藏');
+
+    // 2) 网络恢复后点击该残页按钮 → 立刻补齐第 6 页为 100 条（501~600），残页条消失
+    allowFetch = true;
+    shortBtn.click();
+    await new Promise((r) => setTimeout(r, 60));
+
+    expect(shadow.querySelector('.nu-page-short[data-start="500"]')).toBeNull();
+    expect(shadow.querySelector('.nu-comment[data-cid="c600"]')).toBeTruthy();
+  });
 });

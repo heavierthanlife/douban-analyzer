@@ -1443,6 +1443,8 @@ const NATIVE_UI_CSS = `
 }
 .nu-refresh-btn[disabled] { opacity: 0.6; }
 .nu-page-short {
+  display: block;
+  width: calc(100% - 24px);
   margin: 6px 12px;
   padding: 7px 10px;
   border-radius: 9px;
@@ -1451,7 +1453,9 @@ const NATIVE_UI_CSS = `
   color: var(--nu-muted);
   font: 500 11.5px/1.45 system-ui, sans-serif;
   text-align: center;
+  cursor: pointer;
 }
+.nu-page-short[disabled] { opacity: 0.6; cursor: default; }
 .nu-page-edge.done {
   border-style: solid;
   border-color: transparent;
@@ -2353,6 +2357,10 @@ function renderTopicShell(
   };
   const entryStart = initial.pageStart || 0;
   setPage(entryStart, [...initial.comments]);
+  /** 本次会话里已经向豆瓣实拉核实过的页（区分「旧缓存残页」和「豆瓣真少了楼层」） */
+  const verifiedPages = new Set<number>([entryStart]);
+  /** 正在补拉的残页 start（防并发重复请求） */
+  const reloadingPages = new Set<number>();
 
   let filter: 'all' | 'op' | 'mine' = 'all';
   let replyTo: ParsedTopicComment | null = null;
@@ -2804,14 +2812,14 @@ function renderTopicShell(
     let lastStart = Math.max(0, (totalPages - 1) * pageSize);
     let added = 0;
     try {
-      /** 把某一页的最新内容并进来，返回新增条数 */
+      /** 把某一页的最新内容拉回来并替换，返回新增条数 */
       const mergePage = async (start: number): Promise<number> => {
         const fresh = await fetchPage(start);
         const before = pages.get(start) ?? [];
+        if (fresh.length === 0) return 0;
         const seen = new Set(before.map((c) => c.cid));
-        const merged = [...before, ...fresh.filter((c) => !seen.has(c.cid))];
-        const gains = merged.length - before.length;
-        setPage(start, merged);
+        const gains = fresh.filter((c) => !seen.has(c.cid)).length;
+        setPage(start, fresh);
         writeCachedTopicPage({
           topicId: post.topicId,
           url: post.url,
@@ -2819,15 +2827,27 @@ function renderTopicShell(
           pageSize,
           totalPages,
           start,
-          comments: merged,
+          comments: fresh,
         });
         return gains;
       };
+
+      // 先补齐缓存里「已经不再是末页、却还停留在旧末页条数（< pageSize）」的残页
+      const staleShortStarts = sortedStarts().filter(
+        (s) => s < lastStart && (pages.get(s)?.length ?? 0) < pageSize,
+      );
+      for (const s of staleShortStarts) {
+        added += await mergePage(s);
+      }
 
       added += await mergePage(lastStart);
       // 回复把最后一页撑满时会多出新的一页：那才是最新的，再抓一次
       const newLastStart = Math.max(0, (totalPages - 1) * pageSize);
       if (newLastStart !== lastStart) {
+        // 如果刚才的 lastStart 还没满 pageSize，也再补一次，避免跨页瞬间漏掉中间楼层
+        if ((pages.get(lastStart)?.length ?? 0) < pageSize) {
+          added += await mergePage(lastStart);
+        }
         added += await mergePage(newLastStart);
         lastStart = newLastStart;
       }
@@ -2966,7 +2986,7 @@ function renderTopicShell(
     const rowList: Array<
       | { kind: 'comment'; comment: ParsedTopicComment }
       | { kind: 'gap'; start: number }
-      | { kind: 'short'; start: number; missing: number }
+      | { kind: 'short'; start: number; loaded: number; missing: number }
       | { kind: 'unread' }
     > = [];
     let unreadMarked = false;
@@ -2988,7 +3008,7 @@ function renderTopicShell(
         }
         const isLastLoadedPage = start + pageSize >= totalPages * pageSize;
         if (!isLastLoadedPage && list.length > 0 && list.length < pageSize) {
-          rowList.push({ kind: 'short', start, missing: pageSize - list.length });
+          rowList.push({ kind: 'short', start, loaded: list.length, missing: pageSize - list.length });
         }
         prevStart = start;
       }
@@ -3282,11 +3302,22 @@ function renderTopicShell(
                 };
               }
               if (row.kind === 'short') {
+                const pageNo = Math.floor(row.start / pageSize) + 1;
+                const verified = verifiedPages.has(row.start);
+                const reloading = reloadingPages.has(row.start);
                 return {
                   key: `short:${row.start}`,
-                  sig: `${row.missing}`,
-                  render: () =>
-                    `<div class="nu-page-short">本页少了 ${row.missing} 条 · 豆瓣那边已删除或隐藏（所以楼层号会跳）</div>`,
+                  sig: `${row.loaded}|${row.missing}|${verified ? 1 : 0}|${reloading ? 1 : 0}`,
+                  render: () => {
+                    const text = reloading
+                      ? `正在补全第 ${pageNo} 页（当前 ${row.loaded}/${pageSize} 条）…`
+                      : verified
+                        ? `本页少了 ${row.missing} 条 · 豆瓣那边已删除或隐藏（所以楼层号会跳）· 点击重试`
+                        : `第 ${pageNo} 页旧缓存仅 ${row.loaded}/${pageSize} 条（可能还有新楼未拉取）· 点击补全本页`;
+                    return `<button class="nu-page-short" data-act="reload-page" data-start="${row.start}" ${
+                      reloading ? 'disabled' : ''
+                    }>${text}</button>`;
+                  },
                 };
               }
               const c = row.comment;
@@ -3374,6 +3405,7 @@ function renderTopicShell(
     const pag = readTopicPagination(doc, url);
     if (pag.totalPages > totalPages) totalPages = pag.totalPages;
     if (list.length > 0) {
+      verifiedPages.add(start);
       writeCachedTopicPage({
         topicId: post.topicId,
         url: post.url,
@@ -3385,6 +3417,58 @@ function renderTopicShell(
       });
     }
     return list;
+  };
+
+  /** 找出缓存中「已不再是末页、条数不足一整页、且本轮尚未向豆瓣核实过」的残页 */
+  const shortUnverifiedStarts = (): number[] =>
+    sortedStarts().filter(
+      (s) =>
+        s + pageSize < totalPages * pageSize &&
+        (pages.get(s)?.length ?? 0) > 0 &&
+        (pages.get(s)?.length ?? 0) < pageSize &&
+        !verifiedPages.has(s),
+    );
+
+  /** 重新拉取某一页并落盘（用于自动补全旧缓存残页，或用户点击残页条手动重试） */
+  const reloadShortPage = async (start: number, manual = false): Promise<boolean> => {
+    if (start < 0 || reloadingPages.has(start)) return false;
+    reloadingPages.add(start);
+    const pageNo = Math.floor(start / pageSize) + 1;
+    if (manual) paint();
+    let changed = false;
+    try {
+      const before = pages.get(start) ?? [];
+      const fresh = await fetchPage(start);
+      if (fresh.length > 0) {
+        const sameShape =
+          before.length === fresh.length &&
+          before[before.length - 1]?.cid === fresh[fresh.length - 1]?.cid &&
+          before[0]?.floor === fresh[0]?.floor;
+        if (!sameShape) {
+          setPage(start, fresh);
+          syncTopicRead();
+          changed = true;
+        }
+        if (manual) {
+          showMiniToast(
+            shadow,
+            fresh.length > before.length
+              ? `第 ${pageNo} 页已补全（${before.length} → ${fresh.length} 条）`
+              : `第 ${pageNo} 页共 ${fresh.length} 条（已与豆瓣同步）`,
+          );
+        }
+      } else if (manual) {
+        showMiniToast(shadow, `第 ${pageNo} 页暂未拉到新数据，请稍后再试`);
+      }
+    } catch {
+      if (manual) showMiniToast(shadow, `重新拉取第 ${pageNo} 页失败，请稍后再试`);
+    } finally {
+      reloadingPages.delete(start);
+      const anchor = captureAnchor();
+      paint();
+      restoreAnchor(anchor);
+    }
+    return changed;
   };
 
   const loadPageAt = async (start: number, dir: 'next' | 'prev'): Promise<boolean> => {
@@ -3433,6 +3517,12 @@ function renderTopicShell(
       paint();
       if (anchor) restoreAnchor(anchor);
       syncPullGestureMode();
+      // 加载到新页（或 totalPages 涨了）后，顺手把前面已缓存但不足一整页的旧末页残页补全
+      if (ok) {
+        for (const s of shortUnverifiedStarts()) {
+          void reloadShortPage(s, false);
+        }
+      }
     }
     return ok;
   };
@@ -4616,6 +4706,12 @@ function renderTopicShell(
         void loadPageAt(start, 'prev');
         break;
       }
+      case 'reload-page': {
+        const start = Number.parseInt(actEl.dataset['start'] ?? '', 10);
+        if (!Number.isFinite(start) || start < 0) break;
+        void reloadShortPage(start, true);
+        break;
+      }
     }
   });
 
@@ -4904,14 +5000,25 @@ function renderTopicShell(
   }
 
   /**
-   * 缓存里的页可能「短一截」：豆瓣删楼后，后面所有回复整体前移，
-   * 我们存下来的那一页就少了几条 —— 楼层号于是出现跳跃（比如 785 直接跳到 801），
-   * 看起来像 App 漏读。进楼后在后台把缓存过的页重新抓一遍，条数或末条 cid 变了就换掉。
+   * 缓存残页自动补全：
+   *  1. **高优（不截断）**：所有已不再是末页、但缓存条数 < pageSize 的页（典型场景：上次看到 513 层时
+   *     第 6 页还是末页只缓存了 13 条，后来楼涨到 600+ 层有了第 7 页，如果按距第 1 页距离 `.slice(0, 2)`
+   *     只补第 2、3 页，第 6 页就会一直卡在 13 条、从 513 直接跳 600 并误报「豆瓣删了 87 条」）。
+   *     这类残页进楼立刻全部后台补抓。
+   *  2. **低优（延后 1.2s，最多 2 页）**：离当前页最近的满页，用来捕捉豆瓣删楼引起的中间页前移。
    */
-  // 进楼时只补最近 2 页、而且延后 1.2s —— 以前一进来就并发抓 6 页（每页 200~300KB），
-  // 首屏还没稳就开始抢带宽，既卡又费电。
+  const shortStarts = shortUnverifiedStarts();
+  if (shortStarts.length > 0) {
+    void (async () => {
+      for (const start of shortStarts) {
+        await reloadShortPage(start, false);
+      }
+    })();
+  }
+
+  const shortStartSet = new Set(shortStarts);
   const staleTargets = sortedStarts()
-    .filter((s) => s !== entryStart)
+    .filter((s) => s !== entryStart && !shortStartSet.has(s) && !verifiedPages.has(s))
     .sort((a, b) => Math.abs(a - entryStart) - Math.abs(b - entryStart))
     .slice(0, 2);
   if (staleTargets.length > 0) {
@@ -4928,15 +5035,6 @@ function renderTopicShell(
             before.length === fresh.length && before[before.length - 1]?.cid === fresh[fresh.length - 1]?.cid;
           if (sameShape) continue;
           setPage(start, fresh);
-          writeCachedTopicPage({
-            topicId: post.topicId,
-            url: post.url,
-            title: post.title,
-            pageSize,
-            totalPages,
-            start,
-            comments: fresh,
-          });
           changed = true;
         } catch {
           /* 单页失败不影响其它页，用户下拉即可重试 */
