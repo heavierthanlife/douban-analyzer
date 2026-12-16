@@ -112,23 +112,23 @@ jobs:
           cp android/app/build/outputs/apk/reader/release/app-reader-release.apk "$OUT_READER"
           if [[ "$TAG" == *-reader ]]; then
             SHA_READER=$(sha256sum "$OUT_READER" | awk '{print $1}')
-            NOTES=$(cat <<EOF
-纯豆瓣小组浏览器独立版（零 AI 代码、零后台 AI 引擎、零通知/前台服务权限），包名 \`com.douban.reader\`，可与含 AI 版 \`com.douban.aianalyzer\` 同机共存。
-
-### 主要特性
-- **彻底去 AI 减负**：仅保留 \`[小组][我的]\` 双底栏与 3 个 WebView，不打包任何 AI 面板、引擎与设置页资源。
-- **本楼统计仪表盘（\`📊 统计\`）**：零 AI 瞬出概览指标、完整水王榜 Top 20（点任意作者直接「只看 TA」）、热度时间线柱状图、IP 属地分布。
-- **增强查看与筛选**：支持「只看 TA」「只看含图」「只看高赞」、本楼图墙（点图开灯箱 / 点楼层号直达）、指定楼层跳转、空格多词高亮搜索。
-- **离线导出存档**：一键导出整楼为 Markdown（\`.md\`）、单文件离线可读网页（\`.html\`）或复制 Markdown 到剪贴板。
-
-- **Build**: \`versionCode ${VER}\` · Commit \`${GITHUB_SHA:0:7}\`
-- **SHA-256**: \`${SHA_READER}\`
-EOF
-)
+            NOTES_FILE=$(mktemp)
+            {
+              echo "纯豆瓣小组浏览器独立版（零 AI 代码、零后台 AI 引擎、零通知/前台服务权限），包名 \`com.douban.reader\`，可与含 AI 版 \`com.douban.aianalyzer\` 同机共存。"
+              echo ""
+              echo "### 主要特性"
+              echo "- **彻底去 AI 减负**：仅保留 \`[小组][我的]\` 双底栏与 3 个 WebView，不打包任何 AI 面板、引擎与设置页资源。"
+              echo "- **本楼统计仪表盘（\`📊 统计\`）**：零 AI 瞬出概览指标、完整水王榜 Top 20（点任意作者直接「只看 TA」）、热度时间线柱状图、IP 属地分布。"
+              echo "- **增强查看与筛选**：支持「只看 TA」「只看含图」「只看高赞」、本楼图墙（点图开灯箱 / 点楼层号直达）、指定楼层跳转、空格多词高亮搜索。"
+              echo "- **离线导出存档**：一键导出整楼为 Markdown（\`.md\`）、单文件离线可读网页（\`.html\`）或复制 Markdown 到剪贴板。"
+              echo ""
+              echo "- **Build**: \`versionCode ${VER}\` · Commit \`${GITHUB_SHA:0:7}\`"
+              echo "- **SHA-256**: \`${SHA_READER}\`"
+            } > "$NOTES_FILE"
             if gh release view "$TAG" >/dev/null 2>&1; then
               gh release upload "$TAG" "$OUT_READER" --clobber
             else
-              gh release create "$TAG" "$OUT_READER" --title "豆瓣小组阅读器 ${TAG}（纯浏览无 AI 版 · build ${VER}）" --notes "$NOTES"
+              gh release create "$TAG" "$OUT_READER" --title "豆瓣小组阅读器 ${TAG}（纯浏览无 AI 版 · build ${VER}）" --notes-file "$NOTES_FILE"
             fi
           else
             OUT_FULL="douban-group-ai-${TAG}.apk"
