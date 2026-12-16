@@ -5,6 +5,8 @@ dist/
 
 # 本地临时文件
 .tmp/
+.tmp.*
+.tmp-*
 
 # SVN 元数据
 .svn/
