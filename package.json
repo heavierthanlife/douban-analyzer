@@ -6,6 +6,7 @@
   "scripts": {
     "build": "node esbuild.mjs",
     "build:app": "node esbuild.mjs --app",
+    "build:reader": "node esbuild.mjs --reader",
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

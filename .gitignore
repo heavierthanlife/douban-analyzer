@@ -18,6 +18,8 @@ android/.gradle/
 android/build/
 android/app/build/
 android/app/src/main/assets/web/
+android/app/src/full/assets/web/
+android/app/src/reader/assets/web/
 android/local.properties
 
 # 软链接形式的依赖目录（本仓库里它指向外部真 node_modules）

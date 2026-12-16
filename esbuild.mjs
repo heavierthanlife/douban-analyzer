@@ -4,8 +4,11 @@ import { watch as fsWatch } from 'node:fs';
 
 const watchMode = process.argv.includes('--watch');
 const appMode = process.argv.includes('--app');
+const readerOnlyFlag = process.argv.includes('--reader');
 const outdirs = ['dist', '.'];
-const appOutdir = 'android/app/src/main/assets/web';
+const legacyMainAppOutdir = 'android/app/src/main/assets/web';
+const fullAppOutdir = 'android/app/src/full/assets/web';
+const readerAppOutdir = 'android/app/src/reader/assets/web';
 
 const common = {
   bundle: true,
@@ -65,9 +68,9 @@ async function buildTarget(outdir) {
   copyStatic(outdir);
 }
 
-async function buildApp() {
-  rmSync(appOutdir, { recursive: true, force: true });
-  mkdirSync(appOutdir, { recursive: true });
+async function buildFullApp() {
+  rmSync(fullAppOutdir, { recursive: true, force: true });
+  mkdirSync(fullAppOutdir, { recursive: true });
   await build({
     ...common,
     entryPoints: [
@@ -76,29 +79,57 @@ async function buildApp() {
       { in: 'src/app/engine.ts', out: 'app-engine' },
       { in: 'src/app/options.ts', out: 'options-app' },
     ],
-    outdir: appOutdir,
+    outdir: fullAppOutdir,
     format: 'iife',
     splitting: false,
+    define: { __DA_READER_ONLY__: 'false' },
     loader: { '.css': 'text' },
   });
   const optionsHtml = readFileSync('src/pages/options.html', 'utf8').replace(
     '<script type="module" src="options.js"></script>',
     '<script src="options-app.js"></script>',
   );
-  writeFileSync(`${appOutdir}/options.html`, optionsHtml);
+  writeFileSync(`${fullAppOutdir}/options.html`, optionsHtml);
   writeFileSync(
-    `${appOutdir}/app-engine.html`,
+    `${fullAppOutdir}/app-engine.html`,
     '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Engine</title></head><body><script src="app-engine.js"></script></body></html>\n',
   );
   try {
-    cpSync('icons', `${appOutdir}/icons`, { recursive: true });
+    cpSync('icons', `${fullAppOutdir}/icons`, { recursive: true });
   } catch {
     /* icons 可选 */
   }
-  console.log(`[build:app] Android WebView 资源就绪 -> ${appOutdir}`);
+  console.log(`[build:app:full] Android 含 AI 完整版资源就绪 -> ${fullAppOutdir}`);
+}
+
+async function buildReaderApp() {
+  rmSync(readerAppOutdir, { recursive: true, force: true });
+  mkdirSync(readerAppOutdir, { recursive: true });
+  await build({
+    ...common,
+    entryPoints: [{ in: 'src/app/client-reader.ts', out: 'content-app' }],
+    outdir: readerAppOutdir,
+    format: 'iife',
+    splitting: false,
+    define: { __DA_READER_ONLY__: 'true' },
+    loader: { '.css': 'text' },
+  });
+  console.log(`[build:app:reader] Android 纯豆瓣浏览器资源就绪（零 AI 代码） -> ${readerAppOutdir}`);
+}
+
+async function buildApp() {
+  // 清掉旧版共用 main/assets/web，确保 reader 变体绝不会把任何 AI 资源打包进去
+  rmSync(legacyMainAppOutdir, { recursive: true, force: true });
+  await buildFullApp();
+  await buildReaderApp();
 }
 
 async function run() {
+  if (readerOnlyFlag) {
+    rmSync(legacyMainAppOutdir, { recursive: true, force: true });
+    await buildReaderApp();
+    return;
+  }
   if (appMode) {
     await buildApp();
     return;

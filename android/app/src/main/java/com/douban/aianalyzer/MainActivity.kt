@@ -53,8 +53,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var mainWebView: WebView
     private lateinit var detailWebView: WebView
-    private lateinit var optionsWebView: WebView
-    private lateinit var engineWebView: WebView
+    private var optionsWebView: WebView? = null
+    private var engineWebView: WebView? = null
     private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var swipeDetail: SwipeRefreshLayout
     private lateinit var swipeMine: SwipeRefreshLayout
@@ -241,12 +241,16 @@ class MainActivity : AppCompatActivity() {
         setupWebViews()
         setupNavigation(uiPrefs)
         setupBackHandler()
-        maybeAskNotificationPermission()
+        if (BuildConfig.ENABLE_AI) {
+            maybeAskNotificationPermission()
+        }
 
         // 从共享存储同步初始主题（六套；旧版只有 darkMode 也能回落）
         applyStoredChromeTheme()
 
-        engineWebView.loadUrl(DoubanRouter.ENGINE_URL)
+        if (BuildConfig.ENABLE_AI) {
+            engineWebView?.loadUrl(DoubanRouter.ENGINE_URL)
+        }
 
         val sharedUrl = extractIntentUrl(intent)
         if (sharedUrl != null && DoubanRouter.isTopicUrl(sharedUrl)) {
@@ -316,17 +320,20 @@ class MainActivity : AppCompatActivity() {
         mainWebView.destroy()
         detailWebView.destroy()
         mineWebView.destroy()
-        optionsWebView.destroy()
-        engineWebView.destroy()
+        optionsWebView?.destroy()
+        engineWebView?.destroy()
         super.onDestroy()
     }
 
+    private fun isOptionsVisible(): Boolean = optionsWebView?.visibility == View.VISIBLE
+
     /** 设置页按需加载：首次切入「AI 设置」Tab（已可见且 onResume 后）再加载，避免在 paused 态预加载超时并省冷启动资源 */
     private fun ensureOptionsLoaded(initialHash: String = "") {
-        if (optionsLoaded) return
+        val opt = optionsWebView ?: return
+        if (!BuildConfig.ENABLE_AI || optionsLoaded) return
         optionsLoaded = true
         val targetUrl = if (initialHash.isNotBlank()) "${DoubanRouter.OPTIONS_URL}#$initialHash" else DoubanRouter.OPTIONS_URL
-        optionsWebView.loadUrl(targetUrl)
+        opt.loadUrl(targetUrl)
     }
 
     private fun setWebViewActive(wv: WebView, active: Boolean) {
@@ -343,14 +350,14 @@ class MainActivity : AppCompatActivity() {
 
     /** 仅让当前可见的展示 WebView 保持渲染帧合成，其余隐藏层暂停合成器；engineWebView 永不暂停 */
     private fun syncWebViewLifecycle() {
-        val optionsVisible = activityResumed && optionsWebView.visibility == View.VISIBLE
+        val optionsVisible = activityResumed && isOptionsVisible()
         val detailVisible = activityResumed && !optionsVisible && swipeDetail.visibility == View.VISIBLE
         val mineVisible = activityResumed && !optionsVisible && !detailVisible && swipeMine.visibility == View.VISIBLE
         val mainVisible = activityResumed && !optionsVisible && !detailVisible && !mineVisible
         setWebViewActive(mainWebView, mainVisible)
         setWebViewActive(detailWebView, detailVisible)
         setWebViewActive(mineWebView, mineVisible)
-        setWebViewActive(optionsWebView, optionsVisible)
+        optionsWebView?.let { setWebViewActive(it, optionsVisible) }
     }
 
     private fun extractIntentUrl(intent: Intent?): String? {
@@ -375,14 +382,31 @@ class MainActivity : AppCompatActivity() {
 
         mainWebView = findViewById(R.id.web_main)
         detailWebView = findViewById(R.id.web_detail)
-        optionsWebView = findViewById(R.id.web_options)
-        engineWebView = WebView(this)
         swipeRefresh = findViewById(R.id.swipe_refresh)
         swipeDetail = findViewById(R.id.swipe_detail)
         swipeMine = findViewById(R.id.swipe_mine)
         mineWebView = findViewById(R.id.web_mine)
         progressBar = findViewById(R.id.progress_bar)
         bottomNav = findViewById(R.id.bottom_nav)
+
+        if (BuildConfig.ENABLE_AI) {
+            val container = swipeRefresh.parent as? android.view.ViewGroup
+            val opt = WebView(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                visibility = View.GONE
+            }
+            if (container != null) {
+                val progressIdx = container.indexOfChild(progressBar)
+                if (progressIdx >= 0) container.addView(opt, progressIdx) else container.addView(opt)
+            }
+            optionsWebView = opt
+            engineWebView = WebView(this)
+        } else {
+            bottomNav.menu.findItem(R.id.nav_ai)?.isVisible = false
+        }
 
         btnBack = findViewById(R.id.btn_back)
         tvTitle = findViewById(R.id.tv_title)
@@ -396,8 +420,10 @@ class MainActivity : AppCompatActivity() {
         bridgeHost = BridgeHost(
             this,
             onOpenOptions = { hash ->
-                bottomNav.selectedItemId = R.id.nav_ai
-                showOptionsTab(hash)
+                if (BuildConfig.ENABLE_AI) {
+                    bottomNav.selectedItemId = R.id.nav_ai
+                    showOptionsTab(hash)
+                }
             },
             onDarkModeChanged = { dark ->
                 isDarkMode = dark
@@ -420,7 +446,7 @@ class MainActivity : AppCompatActivity() {
                 bridgeHost.isDarkMode = isDarkMode
                 applyShellTheme(theme)
                 // 「我的」「豆瓣设置」这些常驻 WebView 不会重新加载，得叫它们一声才会换色
-                for (wv in listOf(mainWebView, detailWebView, mineWebView, optionsWebView)) {
+                for (wv in listOfNotNull(mainWebView, detailWebView, mineWebView, optionsWebView)) {
                     wv.evaluateJavascript(
                         "window.__daApplyTheme&&window.__daApplyTheme();" +
                             "window.__DA_APPLY_THEME__&&window.__DA_APPLY_THEME__();",
@@ -549,8 +575,8 @@ class MainActivity : AppCompatActivity() {
         mainWebView.setBackgroundColor(bgSurface)
         detailWebView.setBackgroundColor(bgSurface)
         mineWebView.setBackgroundColor(bgSurface)
-        optionsWebView.setBackgroundColor(bgSurface)
-        engineWebView.setBackgroundColor(bgSurface)
+        optionsWebView?.setBackgroundColor(bgSurface)
+        engineWebView?.setBackgroundColor(bgSurface)
 
         // 启动骨架：底色跟 surface，占位条跟 line
         skeleton?.setBackgroundColor(bgSurface)
@@ -845,7 +871,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onReceivedTitle(view: WebView, title: String?) {
                 super.onReceivedTitle(view, title)
-                if (optionsWebView.visibility != View.VISIBLE && isActiveLayer(layer)) {
+                if (!isOptionsVisible() && isActiveLayer(layer)) {
                     updateTopBarForUrl(view.url ?: "", title)
                 }
             }
@@ -862,7 +888,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun isActiveLayer(layer: String): Boolean {
-        if (optionsWebView.visibility == View.VISIBLE) return false
+        if (isOptionsVisible()) return false
         if (swipeDetail.visibility == View.VISIBLE) return layer == "detail"
         if (swipeMine.visibility == View.VISIBLE) return layer == "mine"
         return layer == "main"
@@ -870,46 +896,50 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupWebViews() {
-        // 1. Engine（隐藏后台，必须以 INVISIBLE 挂入视图树，否则部分国产系统会冻结 RenderProcess 导致消息永远无响应）
-        configureBaseSettings(engineWebView)
-        engineWebView.layoutParams = FrameLayout.LayoutParams(1, 1)
-        engineWebView.alpha = 0f
-        engineWebView.visibility = View.INVISIBLE
-        (swipeRefresh.parent as? android.view.ViewGroup)?.addView(engineWebView, 0)
-        engineWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "engine"), "__DA_ANDROID__")
-        engineWebView.webViewClient = object : WebViewClient() {
-            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                super.onPageStarted(view, url, favicon)
-                bridgeHost.engineReady = false
-            }
+        // 1. Engine（仅含 AI 完整版创建；纯豆瓣浏览器变体完全不初始化后台引擎 WebView）
+        engineWebView?.let { eng ->
+            configureBaseSettings(eng)
+            eng.layoutParams = FrameLayout.LayoutParams(1, 1)
+            eng.alpha = 0f
+            eng.visibility = View.INVISIBLE
+            (swipeRefresh.parent as? android.view.ViewGroup)?.addView(eng, 0)
+            eng.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "engine"), "__DA_ANDROID__")
+            eng.webViewClient = object : WebViewClient() {
+                override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                    super.onPageStarted(view, url, favicon)
+                    bridgeHost.engineReady = false
+                }
 
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                return assetLoader.shouldInterceptRequest(request.url)
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                    return assetLoader.shouldInterceptRequest(request.url)
+                }
             }
         }
 
-        // 2. Options（AI 设置 Tab）
-        configureBaseSettings(optionsWebView)
-        optionsWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "options"), "__DA_ANDROID__")
-        optionsWebView.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                return assetLoader.shouldInterceptRequest(request.url)
-            }
+        // 2. Options（AI 设置 Tab，仅含 AI 完整版创建）
+        optionsWebView?.let { opt ->
+            configureBaseSettings(opt)
+            opt.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "options"), "__DA_ANDROID__")
+            opt.webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                    return assetLoader.shouldInterceptRequest(request.url)
+                }
 
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                val url = request.url.toString()
-                if (url.startsWith("https://appassets.androidplatform.net/")) return false
-                openExternal(url)
-                return true
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    val url = request.url.toString()
+                    if (url.startsWith("https://appassets.androidplatform.net/")) return false
+                    openExternal(url)
+                    return true
+                }
             }
-        }
-        optionsWebView.webChromeClient = object : WebChromeClient() {
-            override fun onShowFileChooser(
-                webView: WebView,
-                filePathCallback: ValueCallback<Array<Uri>>,
-                fileChooserParams: FileChooserParams
-            ): Boolean {
-                return launchFileChooser(filePathCallback, fileChooserParams)
+            opt.webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(
+                    webView: WebView,
+                    filePathCallback: ValueCallback<Array<Uri>>,
+                    fileChooserParams: FileChooserParams
+                ): Boolean {
+                    return launchFileChooser(filePathCallback, fileChooserParams)
+                }
             }
         }
 
@@ -1006,7 +1036,7 @@ class MainActivity : AppCompatActivity() {
         detailEntryUrl = url
         detailEntryCleared = false
         detailUserNavigated = false
-        optionsWebView.visibility = View.GONE
+        optionsWebView?.visibility = View.GONE
         swipeDetail.visibility = View.VISIBLE
         // 「我的」层显示时被 bringToFront 过，详情层必须重新提到最上面才盖得住
         swipeDetail.bringToFront()
@@ -1050,8 +1080,9 @@ class MainActivity : AppCompatActivity() {
         if (token <= 0 || injectedTokens[layer] == token) return
         injectedTokens[layer] = token
         loadTriggerSource[layer] = source
+        val readerOnlyFlag = !BuildConfig.ENABLE_AI
         val bootJs =
-            "(function(){window.__DA_ROLE__='$layer';window.__DA_ASSET_VER__='$assetVersionTag';" +
+            "(function(){window.__DA_ROLE__='$layer';window.__DA_ASSET_VER__='$assetVersionTag';window.__DA_READER_ONLY__=$readerOnlyFlag;" +
                 "if(window.__DA_CLIENT_BOOTED__||document.getElementById('da-app-entry'))return;" +
                 "var s=document.createElement('script');s.id='da-app-entry';" +
                 "s.src='/__da_assets__/web/content-app.js?v=$assetVersionTag';" +
@@ -1170,7 +1201,7 @@ class MainActivity : AppCompatActivity() {
 
         btnRefresh.setOnClickListener {
             when {
-                optionsWebView.visibility == View.VISIBLE -> optionsWebView.reload()
+                isOptionsVisible() -> optionsWebView?.reload()
                 swipeMine.visibility == View.VISIBLE -> mineWebView.reload()
                 // 详情层如果是楼内页：刷新按钮 = 把缓存里的页全部载入（不发请求、不丢进度）；
                 // 不是楼内页（豆列 / 账号设置等）才整页重载。
@@ -1204,6 +1235,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 R.id.nav_ai -> {
+                    if (!BuildConfig.ENABLE_AI) return@setOnItemSelectedListener false
                     showOptionsTab("")
                     true
                 }
@@ -1214,7 +1246,7 @@ class MainActivity : AppCompatActivity() {
         bottomNav.setOnItemReselectedListener { item ->
             when (item.itemId) {
                 R.id.nav_group -> {
-                    if (optionsWebView.visibility == View.VISIBLE) {
+                    if (isOptionsVisible()) {
                         showGroupTab()
                         return@setOnItemReselectedListener
                     }
@@ -1236,7 +1268,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showGroupTab() {
-        optionsWebView.visibility = View.GONE
+        optionsWebView?.visibility = View.GONE
         swipeMine.visibility = View.GONE
         swipeRefresh.visibility = View.VISIBLE
         btnSearch.visibility = View.VISIBLE
@@ -1253,7 +1285,7 @@ class MainActivity : AppCompatActivity() {
 
     /** 「我的」Tab：豆列 / 获赞 / 收到回复，一个独立 WebView 一层，切走再回来不重载 */
     private fun showMineTab() {
-        optionsWebView.visibility = View.GONE
+        optionsWebView?.visibility = View.GONE
         swipeDetail.visibility = View.GONE
         swipeRefresh.visibility = View.GONE
         swipeMine.visibility = View.VISIBLE
@@ -1276,10 +1308,12 @@ class MainActivity : AppCompatActivity() {
 
 
     private fun showOptionsTab(hash: String) {
+        if (!BuildConfig.ENABLE_AI) return
+        val opt = optionsWebView ?: return
         val wasLoaded = optionsLoaded
         swipeMine.visibility = View.GONE
-        optionsWebView.visibility = View.VISIBLE
-        optionsWebView.bringToFront()
+        opt.visibility = View.VISIBLE
+        opt.bringToFront()
         btnSearch.visibility = View.GONE
         btnUaMode.visibility = View.GONE
         btnBackGroup.visibility = View.GONE
@@ -1290,14 +1324,14 @@ class MainActivity : AppCompatActivity() {
         ensureOptionsLoaded(hash)
         if (!wasLoaded) return
         if (hash.isNotBlank()) {
-            optionsWebView.evaluateJavascript("window.location.hash='#$hash';", null)
+            opt.evaluateJavascript("window.location.hash='#$hash';", null)
         }
         // 主题可能在爬楼界面里改过了：设置页是常驻 WebView，切回来时让它重新套一次
-        optionsWebView.evaluateJavascript("window.__DA_APPLY_THEME__&&window.__DA_APPLY_THEME__();", null)
+        opt.evaluateJavascript("window.__DA_APPLY_THEME__&&window.__DA_APPLY_THEME__();", null)
         // 思考档位等配置也可能在浮层面板里改过：切回设置页时同步一次最新配置，避免界面与实际存储脱节
-        optionsWebView.evaluateJavascript("window.__DA_SYNC_CONFIG__&&window.__DA_SYNC_CONFIG__();", null)
+        opt.evaluateJavascript("window.__DA_SYNC_CONFIG__&&window.__DA_SYNC_CONFIG__();", null)
         // 兜底：如果切进来发现还在“读取中…”，自动再触发一次加载
-        optionsWebView.evaluateJavascript(
+        opt.evaluateJavascript(
             "(function(){var el=document.getElementById('saved-list');if(el&&el.textContent.indexOf('读取中')>=0&&document.querySelectorAll('.pv-item').length===0){location.reload();}})();",
             null
         )
@@ -1361,7 +1395,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateTopBarForUrl(url: String, pageTitle: String?) {
-        if (optionsWebView.visibility == View.VISIBLE) return
+        if (isOptionsVisible()) return
         val cleanTitle = pageTitle
             ?.replace(Regex("""\s*\(豆瓣\)\s*$"""), "")
             ?.trim()
@@ -1424,7 +1458,7 @@ class MainActivity : AppCompatActivity() {
 
     /** 当前活跃层是否还有 JS 浮层等着被关（回复抽屉 / 灯箱 / AI 面板 / 翻页栅格） */
     private fun activeLayerHasJsOverlay(): Boolean {
-        if (optionsWebView.visibility == View.VISIBLE) return false
+        if (isOptionsVisible()) return false
         return when {
             swipeDetail.visibility == View.VISIBLE -> bridgeHost.detailOverlayOpen
             swipeMine.visibility == View.VISIBLE -> bridgeHost.mineOverlayOpen
@@ -1433,7 +1467,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun activeLayerView(): WebView = when {
-        optionsWebView.visibility == View.VISIBLE -> optionsWebView
+        isOptionsVisible() -> optionsWebView ?: mainWebView
         swipeDetail.visibility == View.VISIBLE -> detailWebView
         swipeMine.visibility == View.VISIBLE -> mineWebView
         else -> mainWebView
@@ -1457,7 +1491,7 @@ class MainActivity : AppCompatActivity() {
      *  6. 真正到底了 → 连按两次才退出（第一次给了「再按一次退出」提示）
      */
     private fun handleStepBack(): Boolean {
-        if (optionsWebView.visibility == View.VISIBLE) {
+        if (isOptionsVisible()) {
             bottomNav.selectedItemId = lastWebTabId
             return true
         }

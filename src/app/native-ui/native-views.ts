@@ -7,6 +7,19 @@
 
 import { escapeHtml } from '../../shared/text.js';
 import { openLightbox } from './lightbox.js';
+import {
+  collectTopicGallery,
+  computeTopicInsights,
+  highlightSearchText,
+  matchesTopicSearch,
+  speakerKeyOf,
+  splitSearchTerms,
+} from './topic-stats.js';
+import {
+  buildTopicExportFilename,
+  exportTopicHtml,
+  exportTopicMarkdown,
+} from './topic-export.js';
 import { setNativeOverlayLock, setNativePullGesture } from '../overlay-lock.js';
 import { attachPullToPrev } from '../pull-pager.js';
 import {
@@ -1898,6 +1911,172 @@ const NATIVE_UI_CSS = `
   font: inherit;
   cursor: pointer;
 }
+.nu-hl {
+  background: rgba(250, 204, 21, 0.36);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+.nu-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 12px 2px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: var(--nu-accent-soft);
+  border: 1px solid var(--nu-border);
+  color: var(--nu-fg);
+  font: 500 12.5px/1.4 system-ui, sans-serif;
+}
+.nu-stats-sec {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--nu-border);
+}
+.nu-stats-sec:first-child { margin-top: 0; padding-top: 0; border-top: none; }
+.nu-stats-sec-title {
+  font: 600 12.5px/1.4 system-ui, sans-serif;
+  color: var(--nu-muted);
+  margin-bottom: 6px;
+}
+.nu-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.nu-stat-card {
+  padding: 8px 6px;
+  border-radius: 9px;
+  background: var(--nu-quote-bg);
+  border: 1px solid var(--nu-border);
+  text-align: center;
+}
+.nu-stat-val {
+  font: 700 15px/1.25 system-ui, sans-serif;
+  color: var(--nu-fg);
+  font-variant-numeric: tabular-nums;
+}
+.nu-stat-lbl {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--nu-muted);
+}
+.nu-bar-list { display: flex; flex-direction: column; gap: 5px; }
+.nu-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--nu-border);
+  background: var(--nu-card);
+  color: var(--nu-fg);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.nu-bar-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.nu-bar-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--nu-quote-bg);
+  overflow: hidden;
+}
+.nu-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--nu-accent);
+}
+.nu-heat-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 76px;
+  padding: 6px 4px 2px;
+  border-radius: 9px;
+  background: var(--nu-quote-bg);
+  border: 1px solid var(--nu-border);
+}
+.nu-heat-col {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+}
+.nu-heat-bar {
+  width: 100%;
+  min-height: 2px;
+  border-radius: 3px 3px 0 0;
+  background: var(--nu-accent);
+  opacity: 0.85;
+}
+.nu-heat-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--nu-muted);
+}
+.nu-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.nu-gallery-tile {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--nu-border);
+  background: var(--nu-quote-bg);
+}
+.nu-gallery-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  cursor: pointer;
+}
+.nu-gallery-floor {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font: 600 10.5px/1.4 system-ui, sans-serif;
+  cursor: pointer;
+}
+.nu-jump-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+.nu-jump-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--nu-border);
+  background: var(--nu-card);
+  color: var(--nu-fg);
+  font: 13px/1.3 system-ui, sans-serif;
+}
 .nu-mine-head {
   display: flex;
   align-items: baseline;
@@ -2272,7 +2451,39 @@ function toggleDarkEverywhere(nextDark: boolean): void {
   activeController?.setDark(nextDark);
 }
 
+declare const __DA_READER_ONLY__: boolean | undefined;
+
+/** 是否为「纯豆瓣浏览器」变体（零 AI 入口、零 AI 面板加载，强化内置统计/查看/离线导出） */
+function isReaderOnlyMode(): boolean {
+  if (typeof __DA_READER_ONLY__ !== 'undefined' && __DA_READER_ONLY__) return true;
+  return Boolean((window as unknown as { __DA_READER_ONLY__?: boolean }).__DA_READER_ONLY__);
+}
+
+function saveTextDownload(shadow: ShadowRoot, filename: string, mime: string, text: string): void {
+  const bridge = (window as unknown as { __DA_ANDROID__?: { saveDownload?: (n: string, m: string, b: string) => void } })
+    .__DA_ANDROID__;
+  if (bridge?.saveDownload) {
+    bridge.saveDownload(filename, mime, toBase64Utf8(text));
+    showMiniToast(shadow, `已导出 ${filename}`);
+    return;
+  }
+  try {
+    const blob = new Blob([text], { type: mime });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    showMiniToast(shadow, `已导出 ${filename}`);
+  } catch {
+    showMiniToast(shadow, '导出失败');
+  }
+}
+
 function openAiPanel(tab: 'panel' | 'history' | 'batch' | 'lexicon' = 'panel'): void {
+  if (isReaderOnlyMode()) return;
   const pick = (): ((t?: 'panel' | 'history' | 'batch' | 'lexicon') => void) | undefined =>
     (window as unknown as { __daOpenPanel?: (t?: 'panel' | 'history' | 'batch' | 'lexicon') => void }).__daOpenPanel;
   const fn = pick();
@@ -2362,7 +2573,14 @@ function renderTopicShell(
   /** 正在补拉的残页 start（防并发重复请求） */
   const reloadingPages = new Set<number>();
 
-  let filter: 'all' | 'op' | 'mine' = 'all';
+  type TopicFilter =
+    | 'all'
+    | 'op'
+    | 'mine'
+    | 'images'
+    | 'hot'
+    | { kind: 'author'; authorKey: string; authorName: string };
+  let filter: TopicFilter = 'all';
   let replyTo: ParsedTopicComment | null = null;
   let loadingNext = false;
   let loadingPrev = false;
@@ -2896,16 +3114,16 @@ function renderTopicShell(
   let searchHits: ParsedTopicComment[] = [];
 
   const runSearch = (): void => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) {
+    const terms = splitSearchTerms(searchQuery);
+    if (terms.length === 0) {
       searchHits = [];
       searchOpen = false;
       paint();
       return;
     }
     searchHits = flatComments()
-      .filter((c) => commentTextOf(c).toLowerCase().includes(q))
-      .slice(0, 40);
+      .filter((c) => matchesTopicSearch(c, commentTextOf(c), terms))
+      .slice(0, 60);
     searchOpen = true;
     paint();
   };
@@ -2942,6 +3160,7 @@ function renderTopicShell(
   let lastTopEdgeHtml = '';
   let lastBottomEdgeHtml = '';
   let lastSearchPanelHtml = '';
+  let lastFilterBarHtml = '';
 
   const computeCommentSig = (c: ParsedTopicComment, byCid: Map<string, ParsedTopicComment>): string => {
     const mine = myUid && c.authorId === myUid ? 1 : 0;
@@ -2980,6 +3199,13 @@ function renderTopicShell(
       view = flat.filter((c) => c.isOp);
     } else if (filter === 'mine') {
       view = flat.filter((c) => Boolean(myUid) && c.authorId === myUid);
+    } else if (filter === 'images') {
+      view = flat.filter((c) => c.images.length > 0);
+    } else if (filter === 'hot') {
+      view = flat.filter((c) => c.likes > 0).sort((a, b) => b.likes - a.likes || a.floor - b.floor);
+    } else if (typeof filter === 'object' && filter.kind === 'author') {
+      const targetKey = filter.authorKey;
+      view = flat.filter((c) => speakerKeyOf(c) === targetKey);
     }
 
     // 「全部 + 正序」时按页铺开，中间缺页就明确标出缺口，绝不拿相邻页冒充
@@ -3101,11 +3327,16 @@ function renderTopicShell(
       lastTopEdgeHtml = '';
       lastBottomEdgeHtml = '';
       lastSearchPanelHtml = '';
+      lastFilterBarHtml = '';
       wrap.innerHTML = `
         <div class="nu-topic-sticky">
           ${jumpMode ? '<div class="nu-jump-hint">定位查看中 · 这次进楼不记阅读进度</div>' : ''}
           <div class="nu-sticky nu-topic-bar">
-            <button class="nu-chip ai" data-act="ai">AI 总结</button>
+            ${
+              isReaderOnlyMode()
+                ? '<button class="nu-chip ai" data-act="stats">📊 统计</button>'
+                : '<button class="nu-chip ai" data-act="ai">AI 总结</button>'
+            }
             <span data-role="page-chip-slot">${
               totalPages > 1
                 ? `<button class="nu-chip nu-page-chip" data-act="page-pick">第 1/${totalPages} 页</button>`
@@ -3114,14 +3345,14 @@ function renderTopicShell(
             <button class="nu-chip" data-act="share" title="分享这一楼">↗ 分享</button>
             <button class="nu-chip" data-act="font-size" title="正文字号：点开选小 / 中 / 大">Aa ${FONT_LABELS[fontScale]}</button>
             <button class="nu-chip" data-act="theme" title="主题：明暗与多种配色">🎨</button>
-            <button class="nu-chip" data-act="more" title="更多：高赞 / 全楼·楼主">⋯</button>
+            <button class="nu-chip" data-act="more" title="更多：统计 / 图墙 / 筛选 / 导出">⋯</button>
           </div>
         </div>
 
         <div class="nu-search-inline">
           <input class="nu-search-input" data-role="inline-search" value="${escapeHtml(
             searchQuery,
-          )}" placeholder="搜索本楼关键词（已加载 ${flat.length} 层）" />
+          )}" placeholder="搜索本楼（空格多词，搜作者/正文 · 已载 ${flat.length} 层）" />
           <button class="nu-chip" data-act="search-run">搜索</button>
           <button class="nu-chip" data-act="search-close" ${searchOpen ? '' : 'hidden'}>收起</button>
         </div>
@@ -3147,6 +3378,7 @@ function renderTopicShell(
         </article>
 
         <div data-role="top-edge-slot"></div>
+        <div data-role="filter-bar-slot"></div>
 
         <div class="nu-resume-bar" hidden>
           <span data-role="resume-text"></span>
@@ -3179,7 +3411,7 @@ function renderTopicShell(
 
       const searchInput = wrap.querySelector<HTMLInputElement>('[data-role="inline-search"]');
       if (searchInput) {
-        const nextPh = `搜索本楼关键词（已加载 ${flat.length} 层）`;
+        const nextPh = `搜索本楼（空格多词，搜作者/正文 · 已载 ${flat.length} 层）`;
         if (searchInput.placeholder !== nextPh) searchInput.placeholder = nextPh;
         if (shadow.activeElement !== searchInput && searchInput.value !== searchQuery) {
           searchInput.value = searchQuery;
@@ -3220,8 +3452,9 @@ function renderTopicShell(
                 .map(
                   (c) => `<button class="nu-search-hit" data-act="search-hit" data-cid="${escapeHtml(c.cid)}">
                     <span class="nu-search-floor">#${c.floor}</span>
-                    <span class="nu-search-text">${escapeHtml(c.authorName)}：${escapeHtml(
-                      commentTextOf(c).slice(0, 50),
+                    <span class="nu-search-text">${highlightSearchText(c.authorName, searchQuery)}：${highlightSearchText(
+                      commentTextOf(c).slice(0, 64),
+                      searchQuery,
                     )}</span>
                   </button>`,
                 )
@@ -3232,6 +3465,30 @@ function renderTopicShell(
       lastSearchPanelHtml = searchPanelHtml;
       const searchSlot = wrap.querySelector<HTMLElement>('[data-role="search-panel-slot"]');
       if (searchSlot) searchSlot.innerHTML = searchPanelHtml;
+    }
+
+    const filterLabel =
+      filter === 'all'
+        ? ''
+        : filter === 'op'
+          ? '只看楼主'
+          : filter === 'mine'
+            ? '只看我'
+            : filter === 'images'
+              ? '只看含图楼层'
+              : filter === 'hot'
+                ? '只看高赞（按赞数排序）'
+                : `只看 ${filter.authorName}`;
+    const filterBarHtml = filterLabel
+      ? `<div class="nu-filter-bar">
+          <span>正在筛选：<strong>${escapeHtml(filterLabel)}</strong>（共 ${view.length} 层）</span>
+          <button class="nu-act-btn" data-act="f-all">恢复全楼</button>
+        </div>`
+      : '';
+    if (filterBarHtml !== lastFilterBarHtml) {
+      lastFilterBarHtml = filterBarHtml;
+      const fSlot = wrap.querySelector<HTMLElement>('[data-role="filter-bar-slot"]');
+      if (fSlot) fSlot.innerHTML = filterBarHtml;
     }
 
     const topEdgeHtml = hasPrevPage()
@@ -3989,25 +4246,331 @@ function renderTopicShell(
         });
   };
 
-  /** 「更多」抽屉：高赞 + 筛选（全楼 / 只看楼主） */
+  /** 一键把本楼尚未缓存的页补全（用于统计仪表盘与离线导出前拉全楼） */
+  let cachingAll = false;
+  const cacheAllMissingPages = async (onProgress?: (done: number, total: number) => void): Promise<number> => {
+    if (cachingAll) return 0;
+    cachingAll = true;
+    let fetched = 0;
+    try {
+      const missing: number[] = [];
+      for (let s = 0; s < totalPages * pageSize; s += pageSize) {
+        if (!pages.has(s)) missing.push(s);
+      }
+      if (missing.length === 0) return 0;
+      for (let i = 0; i < missing.length; i += 1) {
+        const s = missing[i]!;
+        onProgress?.(i, missing.length);
+        try {
+          const list = await fetchPage(s);
+          if (list.length > 0) {
+            setPage(s, list);
+            fetched += 1;
+          }
+        } catch {
+          /* 单页失败跳过继续 */
+        }
+      }
+      onProgress?.(missing.length, missing.length);
+      if (fetched > 0) {
+        syncTopicRead();
+        paint();
+      }
+    } finally {
+      cachingAll = false;
+    }
+    return fetched;
+  };
+
+  /** 跳到指定楼层号（若该层所在页未加载则自动拉取） */
+  const jumpToFloorNumber = (targetFloor: number): void => {
+    const n = Math.floor(targetFloor);
+    if (!Number.isFinite(n) || n <= 0) {
+      showMiniToast(shadow, '请输入有效的楼层号');
+      return;
+    }
+    if (filter !== 'all') {
+      filter = 'all';
+      paint();
+    }
+    const focusFloor = (): boolean => {
+      const exact = wrap.querySelector<HTMLElement>(`.nu-comment[data-floor="${n}"]`);
+      if (exact) {
+        flashComment(exact);
+        return true;
+      }
+      const near = flatComments().find((c) => c.floor >= n);
+      if (near) {
+        const el = wrap.querySelector<HTMLElement>(`.nu-comment[data-cid="${near.cid}"]`);
+        if (el) {
+          flashComment(el);
+          return true;
+        }
+      }
+      return false;
+    };
+    if (focusFloor()) return;
+    const start = Math.max(0, Math.floor((n - 1) / pageSize) * pageSize);
+    if (start >= totalPages * pageSize) {
+      showMiniToast(shadow, `本楼目前共 ${totalPages} 页，没有 #${n} 楼`);
+      return;
+    }
+    showMiniToast(shadow, `正在加载第 ${Math.floor(start / pageSize) + 1} 页…`);
+    void loadPageAt(start, start < minStart() ? 'prev' : 'next').then((ok) => {
+      if (!ok || !focusFloor()) showMiniToast(shadow, `没找到 #${n} 楼`);
+    });
+  };
+
+  /** 📊 本楼统计仪表盘（纯本地零 AI：概览 + 完整水王榜 Top20 + 热度时间线 + IP 属地，点作者直筛「只看 TA」） */
+  const openStatsSheet = (): void => {
+    const flat = flatComments();
+    const loadedPages = sortedStarts().length;
+    const ins = computeTopicInsights(post, flat, {
+      loadedPages,
+      totalPages,
+      textOf: commentTextOf,
+    });
+    const missingCount = Math.max(0, totalPages - loadedPages);
+    const speakerRows =
+      ins.topSpeakers.length === 0
+        ? '<span class="nu-sub">暂无发言数据</span>'
+        : ins.topSpeakers
+            .map((s, idx) => {
+              const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}.`;
+              const barPct = ins.topSpeakers[0]?.count ? Math.max(6, Math.round((s.count / ins.topSpeakers[0].count) * 100)) : 0;
+              return `<button class="nu-bar-row" data-stat-author="${escapeHtml(s.authorKey)}" data-stat-name="${escapeHtml(
+                s.authorName,
+              )}">
+                <div class="nu-bar-row-top">
+                  <span>${medal} <strong>${escapeHtml(s.authorName)}</strong>${s.isOp ? ' <i class="nu-op-badge">楼主</i>' : ''}</span>
+                  <span class="nu-sub">${s.count} 层 · ${s.sharePct}%${s.totalLikes > 0 ? ` · 👍${s.totalLikes}` : ''}</span>
+                </div>
+                <div class="nu-bar-track"><div class="nu-bar-fill" style="width:${barPct}%"></div></div>
+              </button>`;
+            })
+            .join('');
+
+    const heatHtml =
+      ins.heatBuckets.length === 0
+        ? '<span class="nu-sub">暂无时间戳数据</span>'
+        : `<div class="nu-heat-bars">${ins.heatBuckets
+            .map(
+              (b) =>
+                `<div class="nu-heat-col" title="${escapeHtml(b.label)} · ${b.count} 层"><div class="nu-heat-bar" style="height:${b.pct}%"></div></div>`,
+            )
+            .join('')}</div>
+           <div class="nu-heat-axis">
+             <span>${escapeHtml(ins.heatBuckets[0]?.label ?? '')}</span>
+             <span>按${ins.heatGranularity === 'day' ? '天' : '小时'} · 峰值 ${Math.max(
+               ...ins.heatBuckets.map((b) => b.count),
+             )} 层</span>
+             <span>${escapeHtml(ins.heatBuckets[ins.heatBuckets.length - 1]?.label ?? '')}</span>
+           </div>`;
+
+    const ipHtml =
+      ins.ipLocations.length === 0
+        ? '<span class="nu-sub">本楼未记录 IP 属地</span>'
+        : ins.ipLocations
+            .map(
+              (ip) => `<div class="nu-bar-row" style="cursor:default">
+                <div class="nu-bar-row-top">
+                  <span>${escapeHtml(ip.location)}</span>
+                  <span class="nu-sub">${ip.count} 层 · ${ip.sharePct}%</span>
+                </div>
+                <div class="nu-bar-track"><div class="nu-bar-fill" style="width:${Math.max(4, Math.round(ip.sharePct))}%"></div></div>
+              </div>`,
+            )
+            .join('');
+
+    const body = openSheet(
+      `📊 本楼统计（${ins.loadedPages}/${ins.totalPages} 页 · ${ins.loadedFloors} 层）`,
+      `${
+        missingCount > 0
+          ? `<div style="margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:8px">
+               <span class="nu-sub">当前按已加载的 ${ins.loadedPages}/${ins.totalPages} 页统计</span>
+               <button class="nu-act-btn" data-stat-act="cache-all">⚡ 缓存全楼（余 ${missingCount} 页）</button>
+             </div>`
+          : `<div class="nu-sub" style="margin-bottom:8px">已覆盖全部 ${ins.totalPages} 页 · 讨论跨度 ${escapeHtml(ins.spanLabel)}</div>`
+      }
+      <div class="nu-stats-sec">
+        <div class="nu-stats-grid">
+          <div class="nu-stat-card"><div class="nu-stat-val">${ins.uniqueSpeakers}</div><div class="nu-stat-lbl">发言人数</div></div>
+          <div class="nu-stat-card"><div class="nu-stat-val">${ins.opFloors}</div><div class="nu-stat-lbl">楼主回复</div></div>
+          <div class="nu-stat-card"><div class="nu-stat-val">${ins.totalImages}</div><div class="nu-stat-lbl">全楼图片（${ins.imageFloors}层）</div></div>
+          <div class="nu-stat-card"><div class="nu-stat-val">${ins.totalLikes}</div><div class="nu-stat-lbl">累计获赞（最高${ins.maxLikes}）</div></div>
+          <div class="nu-stat-card"><div class="nu-stat-val">${ins.longFloors}</div><div class="nu-stat-lbl">长评（≥200字）</div></div>
+          <div class="nu-stat-card"><div class="nu-stat-val">${escapeHtml(ins.spanLabel)}</div><div class="nu-stat-lbl">讨论跨度</div></div>
+        </div>
+      </div>
+      <div class="nu-stats-sec">
+        <div class="nu-stats-sec-title">🏆 水王榜 Top 20（点任意作者 → 只看 TA）</div>
+        <div class="nu-bar-list">${speakerRows}</div>
+      </div>
+      <div class="nu-stats-sec">
+        <div class="nu-stats-sec-title">📈 讨论热度时间线</div>
+        ${heatHtml}
+      </div>
+      <div class="nu-stats-sec">
+        <div class="nu-stats-sec-title">📍 IP 属地分布</div>
+        <div class="nu-bar-list">${ipHtml}</div>
+      </div>`,
+    );
+
+    body.addEventListener('click', (ev) => {
+      const target = ev.target as HTMLElement;
+      const cacheBtn = target.closest<HTMLButtonElement>('[data-stat-act="cache-all"]');
+      if (cacheBtn) {
+        cacheBtn.disabled = true;
+        void cacheAllMissingPages((done, total) => {
+          cacheBtn.textContent = `缓存中 ${done}/${total}…`;
+        }).then(() => {
+          openStatsSheet();
+        });
+        return;
+      }
+      const authorRow = target.closest<HTMLElement>('[data-stat-author]');
+      if (authorRow?.dataset['statAuthor']) {
+        filter = {
+          kind: 'author',
+          authorKey: authorRow.dataset['statAuthor'],
+          authorName: authorRow.dataset['statName'] || 'TA',
+        };
+        closeSheets();
+        paint();
+        showMiniToast(shadow, `已筛选：只看 ${filter.authorName}`);
+      }
+    });
+  };
+
+  /** 🖼️ 本楼图墙：按楼层顺序平铺全楼图片，点图开灯箱、点楼层角标跳回该层 */
+  const openGallerySheet = (): void => {
+    const items = collectTopicGallery(post, flatComments(), commentTextOf);
+    if (items.length === 0) {
+      showMiniToast(shadow, '已加载楼层里还没有图片');
+      return;
+    }
+    const srcs = items.map((i) => i.src);
+    const grid = items
+      .map(
+        (it, idx) => `<div class="nu-gallery-tile">
+          <img src="${escapeHtml(it.src)}" data-gal-idx="${idx}" alt="" loading="lazy" decoding="async" />
+          <button class="nu-gallery-floor" data-gal-floor="${it.floor}" data-gal-cid="${escapeHtml(it.cid)}">${
+            it.floor === 0 ? '主楼' : `#${it.floor}`
+          }</button>
+        </div>`,
+      )
+      .join('');
+    const body = openSheet(
+      `🖼️ 本楼图墙（共 ${items.length} 张）`,
+      `<div class="nu-gallery-grid">${grid}</div>`,
+    );
+    body.addEventListener('click', (ev) => {
+      const target = ev.target as HTMLElement;
+      const floorBtn = target.closest<HTMLElement>('[data-gal-floor]');
+      if (floorBtn) {
+        const floor = Number.parseInt(floorBtn.dataset['galFloor'] ?? '0', 10) || 0;
+        const cid = floorBtn.dataset['galCid'] ?? '';
+        closeSheets();
+        if (floor === 0) {
+          window.scrollTo?.({ top: 0, behavior: 'smooth' });
+        } else if (!jumpToComment(cid)) {
+          jumpToFloorNumber(floor);
+        }
+        return;
+      }
+      const img = target.closest<HTMLElement>('[data-gal-idx]');
+      if (img) {
+        const idx = Number.parseInt(img.dataset['galIdx'] ?? '0', 10) || 0;
+        openLightbox(srcs, idx);
+      }
+    });
+  };
+
+  /** 📥 离线导出抽屉：Markdown / 单文件 HTML / 复制 Markdown（方便留档或发外部 AI） */
+  const openExportSheet = (): void => {
+    const loadedPages = sortedStarts().length;
+    const loadedCount = flatComments().length;
+    const missingCount = Math.max(0, totalPages - loadedPages);
+    const body = openSheet(
+      '📥 离线导出整楼',
+      `<div class="nu-sub" style="margin-bottom:8px">当前已加载 ${loadedPages}/${totalPages} 页（共 ${loadedCount} 层，不含 AI 依赖）</div>
+       ${
+         missingCount > 0
+           ? `<div style="margin-bottom:10px"><button class="nu-doulist-row" data-exp="cache-all">⚡ 先缓存全楼再导出（补齐剩余 ${missingCount} 页）</button></div>`
+           : ''
+       }
+       <div class="nu-doulist">
+         <button class="nu-doulist-row" data-exp="md">📄 导出 Markdown（.md，适合笔记 / 发外部 AI）</button>
+         <button class="nu-doulist-row" data-exp="html">🌐 导出单文件离线网页（.html，自带筛选离线可读）</button>
+         <button class="nu-doulist-row" data-exp="copy-md">📋 复制 Markdown 到剪贴板</button>
+       </div>`,
+    );
+    body.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-exp]');
+      if (!btn) return;
+      const kind = btn.dataset['exp'];
+      if (kind === 'cache-all') {
+        btn.disabled = true;
+        void cacheAllMissingPages((done, total) => {
+          btn.textContent = `⚡ 正在缓存全楼 ${done}/${total}…`;
+        }).then(() => {
+          openExportSheet();
+        });
+        return;
+      }
+      const flat = flatComments();
+      const opts = { loadedPages: sortedStarts().length, totalPages };
+      if (kind === 'md') {
+        const md = exportTopicMarkdown(post, flat, opts);
+        saveTextDownload(shadow, buildTopicExportFilename(post, 'md'), 'text/markdown;charset=utf-8', md);
+        closeSheets();
+      } else if (kind === 'html') {
+        const html = exportTopicHtml(post, flat, opts);
+        saveTextDownload(shadow, buildTopicExportFilename(post, 'html'), 'text/html;charset=utf-8', html);
+        closeSheets();
+      } else if (kind === 'copy-md') {
+        const md = exportTopicMarkdown(post, flat, opts);
+        void copyText(md).then((ok) => {
+          closeSheets();
+          showMiniToast(shadow, ok ? `已复制整楼 Markdown（${flat.length} 层）` : '复制失败，可改用导出 .md 文件');
+        });
+      }
+    });
+  };
+
+  /** 「更多」抽屉：本楼统计 / 图墙 / 高赞 / 导出 / 跳楼 / 增强筛选 */
   const openMoreSheet = (): void => {
+    const imgCount = collectTopicGallery(post, flatComments(), commentTextOf).length;
+    const activeAuthorName = typeof filter === 'object' && filter.kind === 'author' ? filter.authorName : '';
     const body = openSheet(
       '更多',
       `<div class="nu-doulist">
+         <button class="nu-doulist-row" data-more="stats">📊 本楼统计仪表盘（水王榜 Top20 / 热度 / IP）</button>
+         <button class="nu-doulist-row" data-more="gallery">🖼️ 本楼图墙（已载 ${imgCount} 张图）</button>
          <button class="nu-doulist-row" data-more="hot">🔥 高赞 Top5（只在抽屉里看排名）</button>
+         <button class="nu-doulist-row" data-more="export">📥 离线导出（Markdown / 单文件 HTML / 复制）</button>
        </div>
        <div class="nu-more-font">
-         <span class="nu-sheet-hint">本楼水王前三（按已加载楼层算）</span>
+         <span class="nu-sheet-hint">跳转指定楼层</span>
+         <div class="nu-jump-row">
+           <input class="nu-jump-input" type="number" min="1" inputmode="numeric" data-role="jump-floor-input" placeholder="输入楼层号，如 350" />
+           <button class="nu-chip" data-more="jump-floor">跳楼</button>
+         </div>
+       </div>
+       <div class="nu-more-font">
+         <span class="nu-sheet-hint">本楼水王前三（点名字只看 TA）</span>
          <div class="nu-rank-list">${
            waterRank.size === 0
              ? '<span class="nu-sub">还不够统计（每人至少 2 条）</span>'
-             : [...waterRank.values()]
-                 .sort((a, b) => a.rank - b.rank)
+             : [...waterRank.entries()]
+                 .sort((a, b) => a[1].rank - b[1].rank)
                  .map(
-                   (e) =>
-                     `<div class="nu-rank-row">${WATER_MEDALS[e.rank]} ${escapeHtml(e.name)}<span class="nu-sub"> · ${
+                   ([key, e]) =>
+                     `<button class="nu-rank-row" style="border:none;background:none;padding:2px 0;text-align:left;cursor:pointer;color:inherit;font:inherit" data-more="only-author" data-akey="${escapeHtml(
+                       key,
+                     )}" data-aname="${escapeHtml(e.name)}">${WATER_MEDALS[e.rank]} ${escapeHtml(e.name)}<span class="nu-sub"> · ${
                        e.count
-                     } 条</span></div>`,
+                     } 条</span></button>`,
                  )
                  .join('')
          }</div>
@@ -4018,6 +4581,13 @@ function renderTopicShell(
            <button class="nu-chip ${filter === 'all' ? 'on' : ''}" data-more="filter" data-filter="all">全楼</button>
            <button class="nu-chip ${filter === 'op' ? 'on' : ''}" data-more="filter" data-filter="op">只看楼主</button>
            <button class="nu-chip ${filter === 'mine' ? 'on' : ''}" data-more="filter" data-filter="mine">只看我</button>
+           <button class="nu-chip ${filter === 'images' ? 'on' : ''}" data-more="filter" data-filter="images">只看含图</button>
+           <button class="nu-chip ${filter === 'hot' ? 'on' : ''}" data-more="filter" data-filter="hot">只看高赞</button>
+           ${
+             activeAuthorName
+               ? `<button class="nu-chip on" data-more="filter" data-filter="all">只看 ${escapeHtml(activeAuthorName)} ✕</button>`
+               : ''
+           }
          </span>
        </div>`,
     );
@@ -4025,12 +4595,39 @@ function renderTopicShell(
       const btn = (sheetEv.target as HTMLElement).closest<HTMLElement>('[data-more]');
       if (!btn) return;
       const kind = btn.dataset['more'];
-      if (kind === 'hot') {
+      if (kind === 'stats') {
+        closeSheets();
+        openStatsSheet();
+      } else if (kind === 'gallery') {
+        closeSheets();
+        openGallerySheet();
+      } else if (kind === 'hot') {
         closeSheets();
         openHotSheet();
+      } else if (kind === 'export') {
+        closeSheets();
+        openExportSheet();
+      } else if (kind === 'jump-floor') {
+        const input = body.querySelector<HTMLInputElement>('[data-role="jump-floor-input"]');
+        const num = Number.parseInt(input?.value ?? '', 10);
+        closeSheets();
+        jumpToFloorNumber(num);
+      } else if (kind === 'only-author') {
+        const rawKey = btn.dataset['akey'] ?? '';
+        const name = btn.dataset['aname'] ?? 'TA';
+        const hit = flatComments().find((c) => ((c.authorId ?? '').trim() || (c.authorName ?? '').trim()) === rawKey);
+        const authorKey = hit
+          ? speakerKeyOf(hit)
+          : rawKey.startsWith('id:') || rawKey.startsWith('name:')
+            ? rawKey
+            : `name:${name}`;
+        filter = { kind: 'author', authorKey, authorName: name };
+        closeSheets();
+        paint();
       } else if (kind === 'filter') {
         const want = btn.dataset['filter'];
-        filter = want === 'op' ? 'op' : want === 'mine' ? 'mine' : 'all';
+        filter =
+          want === 'op' || want === 'mine' || want === 'images' || want === 'hot' ? want : 'all';
         closeSheets();
         paint();
       }
@@ -4432,6 +5029,9 @@ function renderTopicShell(
       case 'dark':
         toggleDarkEverywhere(!wrap.classList.contains('dark'));
         break;
+      case 'stats':
+        openStatsSheet();
+        break;
       case 'ai':
         openAiPanel('panel');
         break;
@@ -4783,6 +5383,7 @@ function renderTopicShell(
         </div>
         <div class="nu-sheet-body">
           <div class="nu-cmenu-actions">
+            <button class="nu-doulist-row" data-cmenu="only-author">👤 只看 TA 的发言</button>
             <button class="nu-doulist-row" data-cmenu="copy">复制楼层正文</button>
             ${
               mine
@@ -4801,7 +5402,16 @@ function renderTopicShell(
       }
       const act = el.closest<HTMLElement>('[data-cmenu]')?.dataset['cmenu'];
       if (act === 'close') close();
-      else if (act === 'copy') {
+      else if (act === 'only-author') {
+        filter = {
+          kind: 'author',
+          authorKey: speakerKeyOf(item),
+          authorName: item.authorName || 'TA',
+        };
+        close();
+        paint();
+        showMiniToast(shadow, `已筛选：只看 ${filter.authorName}`);
+      } else if (act === 'copy') {
         const text = item.contentHtml.replace(/<[^>]+>/g, '').trim();
         void navigator.clipboard
           ?.writeText(text)
@@ -5445,8 +6055,8 @@ function renderGroupShell(
               : ''
           }
           <button class="nu-chip ${eliteOnly ? 'on' : ''}" data-gact="elite" title="只看加精的帖子">✨ 精华</button>
-          ${initial.isSpecificGroup ? '<button class="nu-chip" data-gact="lexicon">📖 词典</button>' : ''}
-          ${initial.isSpecificGroup ? '<button class="nu-chip ai" data-gact="batch">批量分析</button>' : ''}
+          ${initial.isSpecificGroup && !isReaderOnlyMode() ? '<button class="nu-chip" data-gact="lexicon">📖 词典</button>' : ''}
+          ${initial.isSpecificGroup && !isReaderOnlyMode() ? '<button class="nu-chip ai" data-gact="batch">批量分析</button>' : ''}
           <button class="nu-chip" data-gact="theme" title="主题">🎨 ${themeById(themeName).label}</button>
         </div>
       </div>

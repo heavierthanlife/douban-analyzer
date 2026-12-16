@@ -52,39 +52,52 @@ jobs:
         with:
           gradle-version: 8.7
 
-      - name: Assemble Release APK
-        run: gradle --project-dir android assembleRelease --no-daemon
+      - name: Assemble Release APKs (full + reader)
+        run: gradle --project-dir android assembleFullRelease assembleReaderRelease --no-daemon
 
-      - name: Upload APK
+      - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
-          name: douban-group-ai-debug
-          path: android/app/build/outputs/apk/release/app-release.apk
+          name: douban-group-ai-release-apks
+          path: |
+            android/app/build/outputs/apk/full/release/app-full-release.apk
+            android/app/build/outputs/apk/reader/release/app-reader-release.apk
           retention-days: 30
 
       # artifact 下载需要仓库 token，而 git 分支用现成的 SSH 就能拉。
-      # 每次构建都把最新的 APK 强制推到单提交分支 build-apk，取件不再依赖任何密钥。
-      - name: Publish APK to build-apk branch
+      # 每次构建都把最新的双变体 APK 强制推到单提交分支 build-apk，取件不再依赖任何密钥。
+      - name: Publish APKs to build-apk branch
         if: success()
         run: |
           set -euo pipefail
-          APK=android/app/build/outputs/apk/release/app-release.apk
+          FULL_APK=android/app/build/outputs/apk/full/release/app-full-release.apk
+          READER_APK=android/app/build/outputs/apk/reader/release/app-reader-release.apk
           VER=$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' android/app/build.gradle.kts | head -1)
+          NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           OUT=$(mktemp -d)
-          cp "$APK" "$OUT/douban-group-ai-debug.apk"
+          cp "$FULL_APK" "$OUT/douban-group-ai-debug.apk"
+          cp "$READER_APK" "$OUT/douban-reader-release.apk"
           {
-            echo "sha256=$(sha256sum "$APK" | awk '{print $1}')"
+            echo "sha256=$(sha256sum "$FULL_APK" | awk '{print $1}')"
             echo "versionCode=$VER"
+            echo "flavor=full"
             echo "commit=$GITHUB_SHA"
-            echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "built=$NOW"
           } > "$OUT/APK-INFO.txt"
+          {
+            echo "sha256=$(sha256sum "$READER_APK" | awk '{print $1}')"
+            echo "versionCode=$VER"
+            echo "flavor=reader"
+            echo "commit=$GITHUB_SHA"
+            echo "built=$NOW"
+          } > "$OUT/READER-INFO.txt"
           cd "$OUT"
           git init -q
           git checkout -q -b build-apk
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add douban-group-ai-debug.apk APK-INFO.txt
-          git commit -q -m "apk v$VER ($GITHUB_SHA)"
+          git add douban-group-ai-debug.apk APK-INFO.txt douban-reader-release.apk READER-INFO.txt
+          git commit -q -m "apk v$VER full+reader ($GITHUB_SHA)"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" HEAD:build-apk
 
       - name: Attach APK to GitHub Release on version tag
@@ -95,12 +108,12 @@ jobs:
           set -euo pipefail
           VER=$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' android/app/build.gradle.kts | head -1)
           TAG="${GITHUB_REF#refs/tags/}"
-          OUT_APK="douban-group-ai-${TAG}.apk"
-          cp android/app/build/outputs/apk/release/app-release.apk "$OUT_APK"
-          if gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null | grep -Fxq "$OUT_APK"; then
-            echo "Release $TAG already has $OUT_APK, skipping upload."
-          elif gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$OUT_APK"
+          OUT_FULL="douban-group-ai-${TAG}.apk"
+          OUT_READER="douban-reader-${TAG}.apk"
+          cp android/app/build/outputs/apk/full/release/app-full-release.apk "$OUT_FULL"
+          cp android/app/build/outputs/apk/reader/release/app-reader-release.apk "$OUT_READER"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$OUT_FULL" "$OUT_READER" --clobber
           else
-            gh release create "$TAG" "$OUT_APK" --title "Douban Group AI ${TAG} (build ${VER})" --generate-notes
+            gh release create "$TAG" "$OUT_FULL" "$OUT_READER" --title "Douban Group AI + Reader ${TAG} (build ${VER})" --generate-notes
           fi
