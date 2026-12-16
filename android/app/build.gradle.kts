@@ -11,8 +11,26 @@ android {
         applicationId = "com.douban.aianalyzer"
         minSdk = 24
         targetSdk = 35
-        versionCode = 192
+        versionCode = 193
         versionName = "0.1-beta"
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    flavorDimensions += "edition"
+    productFlavors {
+        create("full") {
+            dimension = "edition"
+            applicationId = "com.douban.aianalyzer"
+            buildConfigField("boolean", "ENABLE_AI", "true")
+        }
+        create("reader") {
+            dimension = "edition"
+            applicationId = "com.douban.reader"
+            buildConfigField("boolean", "ENABLE_AI", "false")
+        }
     }
 
     signingConfigs {

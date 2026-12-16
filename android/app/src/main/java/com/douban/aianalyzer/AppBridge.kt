@@ -262,17 +262,23 @@ class BridgeHost(
     fun evalAsset(role: String, assetName: String) {
         val clean = assetName.trim()
         if (clean !in ALLOWED_EVAL_ASSETS) return
+        if (!BuildConfig.ENABLE_AI && clean != "content-app.js") return
         val target = webViewFor(role) ?: return
         val code = try {
             context.assets.open("web/$clean").bufferedReader().use { it.readText() }
         } catch (_: Exception) {
             return
         }
-        val prefix = if (clean == "content-app.js") "window.__DA_ROLE__='$role';" else ""
+        val prefix = if (clean == "content-app.js") {
+            "window.__DA_ROLE__='$role';window.__DA_READER_ONLY__=${!BuildConfig.ENABLE_AI};"
+        } else {
+            ""
+        }
         evalJs(target, prefix + code)
     }
 
     private fun dispatchToEngine(jsCall: String) {
+        if (!BuildConfig.ENABLE_AI) return
         if (engineReady && engineWebView != null) {
             evalJs(engineWebView, jsCall)
         } else {
@@ -854,6 +860,7 @@ class BridgeHost(
     }
 
     fun setKeepAlive(active: Boolean, text: String) {
+        if (!BuildConfig.ENABLE_AI) return
         mainHandler.post {
             try {
                 KeepAliveService.update(context, active, text)
