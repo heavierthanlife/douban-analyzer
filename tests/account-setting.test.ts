@@ -17,18 +17,18 @@ afterEach(() => {
   (globalThis as unknown as { document: unknown }).document = origDocument;
 });
 
-const ACCOUNT_HTML = `<!doctype html><html><head><title>收废废旧核潜艇的账号</title></head><body><div id="content">
+const ACCOUNT_HTML = `<!doctype html><html><head><title>测试用户的账号</title></head><body><div id="content">
   <div class="tabcon account-form">
     <div class="account-form-raw">
       <label class="account-form-label">头像：</label>
       <div class="account-form-avatar">
-        <div class="account-form-avatar-img"><div class="thumb"><img src="https://img3.doubanio.com/icon/u40093889-7.webp"></div></div>
+        <div class="account-form-avatar-img"><div class="thumb"><img src="https://img3.doubanio.com/icon/u10000001-7.webp"></div></div>
         <a href="javascript:;" class="account-form-avatar-button">更换头像</a>
       </div>
     </div>
     <div class="account-form-raw">
       <label class="account-form-label">昵称：</label>
-      <input type="text" name="nickname" value="收废废旧核潜艇">
+      <input type="text" name="nickname" value="测试用户">
       <span>昵称30天内只能修改一次</span>
     </div>
     <div class="account-form-raw">
@@ -37,13 +37,13 @@ const ACCOUNT_HTML = `<!doctype html><html><head><title>收废废旧核潜艇的
     </div>
     <div class="account-form-raw">
       <label class="account-form-label">邮箱：</label>
-      <span>yyisgodoh@aol.com</span>
+      <span>demo@example.com</span>
       <a href="https://accounts.douban.com/passport/unbind_email">解绑</a>
     </div>
     <div class="account-form-raw">
       <label class="account-form-label">手机号：</label>
-      <span>156****8909</span>
-      <a href="https://accounts.douban.com/passport/unbind_phone?ck=8UiV">换绑</a>
+      <span>138****0000</span>
+      <a href="https://accounts.douban.com/passport/unbind_phone?ck=ck12">换绑</a>
     </div>
   </div>
 </div></body></html>`;
@@ -89,8 +89,8 @@ describe('账号设置解析', () => {
   const page = parseAccountFromDoc(dom.window.document, 'https://accounts.douban.com/passport/setting')!;
 
   it('昵称与头像', () => {
-    expect(page.nickname).toBe('收废废旧核潜艇');
-    expect(page.avatar).toContain('u40093889');
+    expect(page.nickname).toBe('测试用户');
+    expect(page.avatar).toContain('u10000001');
   });
 
   it('每行 label + 值 + 操作', () => {
@@ -98,8 +98,8 @@ describe('账号设置解析', () => {
     expect(byLabel.get('头像')?.actions[0]?.text).toBe('更换头像');
     expect(byLabel.get('头像')?.actions[0]?.external).toBe(true); // javascript: 也要能触发原网页
     expect(byLabel.get('密码')?.actions[0]?.href).toContain('update_password');
-    expect(byLabel.get('邮箱')?.value).toContain('yyisgodoh@aol.com');
-    expect(byLabel.get('手机号')?.value).toContain('156****8909');
+    expect(byLabel.get('邮箱')?.value).toContain('demo@example.com');
+    expect(byLabel.get('手机号')?.value).toContain('138****0000');
     expect(byLabel.get('手机号')?.actions[0]?.text).toBe('换绑');
   });
 
@@ -112,7 +112,7 @@ describe('账号设置解析', () => {
 describe('账号设置套壳', () => {
   it('渲染成卡片列表，点「修改」用原生桥打开对应设置页', () => {
     const { shadow, opened } = boot(ACCOUNT_HTML, 'https://accounts.douban.com/passport/setting');
-    expect(shadow.textContent).toContain('收废废旧核潜艇');
+    expect(shadow.textContent).toContain('测试用户');
     expect(shadow.textContent).toContain('账号设置 · 5 项');
 
     const pwdBtn = Array.from(shadow.querySelectorAll<HTMLElement>('[data-acc="act"]')).find((el) =>

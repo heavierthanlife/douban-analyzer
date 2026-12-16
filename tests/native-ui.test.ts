@@ -1631,10 +1631,10 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
     const page = talksPage(0, 1, 2, ['c1', 'c2'], replyForm(true))
       .replace(
         '<body>',
-        '<body><div id="db-global-nav"><div class="nav-user-account"><a href="https://www.douban.com/people/40093889/">我</a></div></div>',
+        '<body><div id="db-global-nav"><div class="nav-user-account"><a href="https://www.douban.com/people/10000001/">我</a></div></div>',
       )
       // 第二层是我发的
-      .replaceAll('/people/u1/', '/people/40093889/');
+      .replaceAll('/people/u1/', '/people/10000001/');
     globalThis.fetch = (async () => new Response(page, { status: 200 })) as typeof fetch;
     const { shadow } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
     await new Promise((r) => setTimeout(r, 40));
@@ -1686,7 +1686,7 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
   });
 
   it('有缓存 uid 时进楼直接用缓存高亮「我」，不再白发一次 GET /group/mine', async () => {
-    const page = talksPage(0, 1, 1, ['c1', 'c2'], replyForm(true)).replaceAll('/people/u1/', '/people/40093889/');
+    const page = talksPage(0, 1, 1, ['c1', 'c2'], replyForm(true)).replaceAll('/people/u1/', '/people/10000001/');
     const fetched: string[] = [];
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       fetched.push(String(input));
@@ -1695,7 +1695,7 @@ describe('帖子分页：上下无缝翻页 + App 内传图与验证码回帖', 
 
     const { dom } = bootTopic(page, 'https://www.douban.com/group/topic/9/');
     dom.window.document.getElementById('da-native-root')!.remove();
-    dom.window.localStorage.setItem('da_my_uid_v1', '40093889');
+    dom.window.localStorage.setItem('da_my_uid_v1', '10000001');
     fetched.length = 0;
 
     installNativeViews();

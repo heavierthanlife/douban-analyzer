@@ -38,14 +38,14 @@ const DOULIST_HTML = `<!doctype html><html><body><div id="content">
   <div class="doulist-list">
     <li>
       <div class="collect"><span class="collect-num">0人关注</span></div>
-      <div class="doulist-cover"><a href="https://www.douban.com/doulist/158310556/" class="doulist-category-icon doulist-article"><img src="https://img3.doubanio.com/view/elanor_image/raw/public/7R7TU7SP.jpg"></a></div>
-      <h3><a href="https://www.douban.com/doulist/158310556/">连续剧</a></h3>
+      <div class="doulist-cover"><a href="https://www.douban.com/doulist/20000001/" class="doulist-category-icon doulist-article"><img src="https://img3.doubanio.com/view/elanor_image/raw/public/7R7TU7SP.jpg"></a></div>
+      <h3><a href="https://www.douban.com/doulist/20000001/">连续剧</a></h3>
       <div class="meta">2026-12-12 18:53:55&nbsp;更新 <span>· </span> 标记过0/3</div>
     </li>
     <li>
       <div class="collect"><span class="collect-num">2人关注</span></div>
-      <div class="doulist-cover"><a href="https://www.douban.com/doulist/156025341/"><img src="https://img9.doubanio.com/x.jpg"></a></div>
-      <h3><a href="https://www.douban.com/doulist/156025341/">挂件答题</a><span class="tag">私密</span></h3>
+      <div class="doulist-cover"><a href="https://www.douban.com/doulist/20000002/"><img src="https://img9.doubanio.com/x.jpg"></a></div>
+      <h3><a href="https://www.douban.com/doulist/20000002/">挂件答题</a><span class="tag">私密</span></h3>
       <div class="meta">2026-12-12 12:56:38&nbsp;更新 <span>· </span> 标记过5/16</div>
     </li>
   </div>
@@ -141,15 +141,15 @@ describe('通知解析：真实结构', () => {
 });
 
 describe('我的豆列解析：真实结构', () => {
-  const doc = docOf(DOULIST_HTML, 'https://www.douban.com/people/40093889/doulists/all');
+  const doc = docOf(DOULIST_HTML, 'https://www.douban.com/people/10000001/doulists/all');
 
   it('读出名字、id、关注数、更新时间、条目数', () => {
-    const list = parseMyDoulistsFromDoc(doc, 'https://www.douban.com/people/40093889/doulists/all');
+    const list = parseMyDoulistsFromDoc(doc, 'https://www.douban.com/people/10000001/doulists/all');
     expect(list).toHaveLength(2);
     expect(list[0]).toEqual({
-      id: '158310556',
+      id: '20000001',
       name: '连续剧',
-      url: 'https://www.douban.com/doulist/158310556/',
+      url: 'https://www.douban.com/doulist/20000001/',
       followers: '0人关注',
       updatedAt: '2026-12-12 18:53:55',
       marked: 0,
@@ -159,7 +159,7 @@ describe('我的豆列解析：真实结构', () => {
   });
 
   it('私密豆列带 private 标记', () => {
-    const list = parseMyDoulistsFromDoc(doc, 'https://www.douban.com/people/40093889/doulists/all');
+    const list = parseMyDoulistsFromDoc(doc, 'https://www.douban.com/people/10000001/doulists/all');
     expect(list[1]?.private).toBe(true);
     expect(list[0]?.private).toBeUndefined();
   });

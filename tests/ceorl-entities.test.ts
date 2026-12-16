@@ -90,12 +90,12 @@ describe('ceorl 接口：填空答题与投票', () => {
       return new Response(JSON.stringify(quizJson), { status: 200 });
     }) as typeof fetch;
 
-    const state = await fetchQuiz('11561595', '8UiV');
+    const state = await fetchQuiz('11561595', 'ck12');
     expect(calls[0]?.url).toContain('/ceorl/poll/question/11561595');
-    expect(calls[0]?.url).toContain('ck=8UiV');
+    expect(calls[0]?.url).toContain('ck=ck12');
     expect(state?.title).toContain('冠军');
 
-    const after = await submitQuiz('11561595', '那 英', '8UiV');
+    const after = await submitQuiz('11561595', '那 英', 'ck12');
     expect(calls[1]?.url).toContain('/ceorl/poll/question/11561595/answer');
     // 提交必须是表单编码（JSON 会触发跨域 preflight，实测直接被挡）
     expect(calls[1]?.contentType).toContain('application/x-www-form-urlencoded');
@@ -127,11 +127,11 @@ describe('ceorl 接口：填空答题与投票', () => {
       });
     }) as typeof fetch;
 
-    const after = await submitPoll('11570643', ['1', '2'], '8UiV');
+    const after = await submitPoll('11570643', ['1', '2'], 'ck12');
     expect(calls[0]?.url).toContain('/ceorl/poll/11570643/vote');
     const form = new URLSearchParams(calls[0]!.body);
     expect(form.get('option_ids')).toBe('1,2');
-    expect(form.get('ck')).toBe('8UiV');
+    expect(form.get('ck')).toBe('ck12');
     expect(after.ok).toBe(true);
     expect(after.state?.options[0]?.isVoted).toBe(true);
   });

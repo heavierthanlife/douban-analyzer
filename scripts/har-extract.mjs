@@ -7,7 +7,7 @@
  * 这个脚本只打印：方法、URL、字段名、响应里的键名，值一律截断。
  *
  * 用法：
- *   node scripts/har-extract.mjs /mnt/c/Users/nana-/Desktop/douban.har
+ *   node scripts/har-extract.mjs ./douban.har
  *   （或者把 HAR 拖到桌面，直接把路径当参数）
  */
 import { readFileSync } from 'node:fs';

@@ -20,8 +20,8 @@ const DOULIST_HTML = `<!doctype html><html><head><title>连续剧</title></head>
     <div id="doulist-info" class="mod">
       <div class="doulist-cover"><img src="https://img3.doubanio.com/cover.jpg"></div>
       <div class="hd">
-        <a href="https://www.douban.com/people/40093889/" class="avatar"><img src="https://img3.doubanio.com/icon/u40093889-7.webp"></a>
-        <div class="meta">来自: <a href="https://www.douban.com/people/40093889/">收废废旧核潜艇 (Antarctica)</a>
+        <a href="https://www.douban.com/people/10000001/" class="avatar"><img src="https://img3.doubanio.com/icon/u10000001-7.webp"></a>
+        <div class="meta">来自: <a href="https://www.douban.com/people/10000001/">测试用户 (北京)</a>
           <span class="time"> 2024-04-03 14:52:52创建 &nbsp;&nbsp;2026-12-13 23:53:31更新 </span>
         </div>
       </div>
@@ -60,24 +60,24 @@ function boot(html: string, url: string): { dom: JSDOM; shadow: ShadowRoot; open
 
 describe('豆列内页 URL 识别', () => {
   it('只认 /doulist/<数字>/，不认广场和我的豆列列表', () => {
-    expect(isDoulistDetailUrl('https://www.douban.com/doulist/158310556/')).toBe(true);
-    expect(isDoulistDetailUrl('https://www.douban.com/doulist/158310556')).toBe(true);
+    expect(isDoulistDetailUrl('https://www.douban.com/doulist/20000001/')).toBe(true);
+    expect(isDoulistDetailUrl('https://www.douban.com/doulist/20000001')).toBe(true);
     expect(isDoulistDetailUrl('https://www.douban.com/doulist/')).toBe(false);
-    expect(isDoulistDetailUrl('https://www.douban.com/people/40093889/doulists/all')).toBe(false);
+    expect(isDoulistDetailUrl('https://www.douban.com/people/10000001/doulists/all')).toBe(false);
     expect(isDoulistDetailUrl('https://example.com/doulist/1/')).toBe(false);
   });
 });
 
 describe('豆列内页解析', () => {
-  const dom = new JSDOM(DOULIST_HTML, { url: 'https://www.douban.com/doulist/158310556/' });
-  const detail = parseDoulistDetail(dom.window.document, 'https://www.douban.com/doulist/158310556/')!;
+  const dom = new JSDOM(DOULIST_HTML, { url: 'https://www.douban.com/doulist/20000001/' });
+  const detail = parseDoulistDetail(dom.window.document, 'https://www.douban.com/doulist/20000001/')!;
 
   it('头部：标题 / 封面 / 作者 / 创建与更新时间 / 总数', () => {
-    expect(detail.id).toBe('158310556');
+    expect(detail.id).toBe('20000001');
     expect(detail.title).toBe('连续剧');
     expect(detail.cover).toContain('cover.jpg');
-    expect(detail.authorName).toContain('收废废旧核潜艇');
-    expect(detail.authorId).toBe('40093889');
+    expect(detail.authorName).toContain('测试用户');
+    expect(detail.authorId).toBe('10000001');
     expect(detail.createdText).toBe('2024-04-03 14:52:52');
     expect(detail.updatedText).toBe('2026-12-13 23:53:31');
     expect(detail.total).toBe(3);
@@ -105,7 +105,7 @@ describe('豆列内页解析', () => {
 
 describe('豆列内页套壳', () => {
   it('渲染头部与条目（不放标题上方大封面），点条目走原生桥进楼', () => {
-    const { shadow, opened } = boot(DOULIST_HTML, 'https://www.douban.com/doulist/158310556/');
+    const { shadow, opened } = boot(DOULIST_HTML, 'https://www.douban.com/doulist/20000001/');
     expect(shadow.querySelector('.nu-dl-cover')).toBeNull();
     expect(shadow.querySelector('.nu-dl-title')?.textContent).toBe('连续剧');
     expect(shadow.textContent).toContain('共 3 条');
@@ -120,7 +120,7 @@ describe('豆列内页套壳', () => {
       '写在前面，本统计的对比数用的是本组麦麦之前发的数据，所以只对比了有数据的歌手。',
       '写在前面。' + '这是一段很长的摘要内容，'.repeat(12),
     );
-    const { shadow } = boot(html, 'https://www.douban.com/doulist/158310556/');
+    const { shadow } = boot(html, 'https://www.douban.com/doulist/20000001/');
     expect(shadow.textContent).toContain('展开');
     shadow.querySelector<HTMLElement>('[data-dl="more"]')!.click();
     expect(shadow.textContent).toContain('收起');

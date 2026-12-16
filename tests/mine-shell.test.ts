@@ -14,8 +14,8 @@ afterEach(() => {
 /** 真实结构（实测 /notification/ 的 DOM 片段） */
 const NOTICE_HTML = `<!doctype html><html><body>
   <div id="db-global-nav"><div class="top-links">
-    <a href="https://www.douban.com/people/40093889/doulists/all">已创建3</a>
-    <a href="https://www.douban.com/people/40093889/doulists/collect">已关注0</a>
+    <a href="https://www.douban.com/people/10000001/doulists/all">已创建3</a>
+    <a href="https://www.douban.com/people/10000001/doulists/collect">已关注0</a>
   </div></div>
   <div id="content">
     <div class="notification-list">
@@ -53,15 +53,15 @@ function boot(seedCaches = true, theme = 'light'): Booted {
   if (seedCaches) {
     writeMineCache(MINE_KEYS.doulists, [
       {
-        id: '158310556',
+        id: '20000001',
         name: '连续剧',
-        url: 'https://www.douban.com/doulist/158310556/',
+        url: 'https://www.douban.com/doulist/20000001/',
         count: 3,
         marked: 0,
         followers: '0人关注',
         updatedAt: '2026-12-12 18:53:55',
       },
-      { id: '156025341', name: '隐藏夹', url: 'https://www.douban.com/doulist/156025341/', private: true },
+      { id: '20000002', name: '隐藏夹', url: 'https://www.douban.com/doulist/20000002/', private: true },
     ]);
     writeMineCache(MINE_KEYS.likes, [
       {
@@ -181,8 +181,8 @@ describe('「我的」页：三段 + 列表 + 跳转', () => {
 
   it('点豆列走原生桥打开', () => {
     const { shadow, opened } = boot();
-    shadow.querySelector<HTMLElement>('[data-mine="open-doulist"][data-id="158310556"]')!.click();
-    expect(opened).toEqual(['https://www.douban.com/doulist/158310556/']);
+    shadow.querySelector<HTMLElement>('[data-mine="open-doulist"][data-id="20000001"]')!.click();
+    expect(opened).toEqual(['https://www.douban.com/doulist/20000001/']);
   });
 
   it('获赞段：点条目跳到那一条回复（用 da_cid，不带 #hash 与 _spm_id）', () => {

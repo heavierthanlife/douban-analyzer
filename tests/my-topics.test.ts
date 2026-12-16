@@ -26,9 +26,9 @@ const HTML = `<!doctype html><html><body><div id="content"><div class="article">
 
 describe('我的帖子列表', () => {
   it('URL 识别：只认 /group/people/<uid>/publish|reply', () => {
-    expect(isMyTopicsUrl('https://www.douban.com/group/people/40093889/publish')).toBe(true);
-    expect(isMyTopicsUrl('https://www.douban.com/group/people/40093889/reply')).toBe(true);
-    expect(isMyTopicsUrl('https://www.douban.com/group/people/40093889/')).toBe(false);
+    expect(isMyTopicsUrl('https://www.douban.com/group/people/10000001/publish')).toBe(true);
+    expect(isMyTopicsUrl('https://www.douban.com/group/people/10000001/reply')).toBe(true);
+    expect(isMyTopicsUrl('https://www.douban.com/group/people/10000001/')).toBe(false);
     expect(isMyTopicsUrl('https://www.douban.com/group/topic/1/')).toBe(false);
     expect(myTopicsKindOf('https://www.douban.com/group/people/1/publish')).toBe('publish');
     expect(myTopicsKindOf('https://www.douban.com/group/people/1/reply')).toBe('reply');
@@ -36,8 +36,8 @@ describe('我的帖子列表', () => {
   });
 
   it('解析标题 / 回复数 / 时间 / 组名，相对链接补全', () => {
-    const dom = new JSDOM(HTML, { url: 'https://www.douban.com/group/people/40093889/publish' });
-    const list = parseMyTopicsFromDoc(dom.window.document, 'https://www.douban.com/group/people/40093889/publish');
+    const dom = new JSDOM(HTML, { url: 'https://www.douban.com/group/people/10000001/publish' });
+    const list = parseMyTopicsFromDoc(dom.window.document, 'https://www.douban.com/group/people/10000001/publish');
     expect(list).toHaveLength(2);
     expect(list[0]).toMatchObject({
       topicId: '300273307',
