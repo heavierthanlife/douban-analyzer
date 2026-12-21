@@ -46,6 +46,7 @@ import { fetchHtmlViaIframe } from './page-fetch.js';
 import { isDoulistDetailUrl, parseDoulistDetail, type DoulistDetail, type DoulistItem } from './doulist-parser.js';
 import { isAccountSettingUrl, parseAccountFromDoc, type AccountPage, type AccountRow } from './account-parser.js';
 import { accountFormKindOf, parseAccountFormPage, type AccountFormPage } from './account-form-parser.js';
+import { isLoginShellUrl, mountLoginShell } from './login-shell.js';
 import { realClick, findCommentVoteControl, readOriginalCommentLiked } from './orig-actions.js';
 import { DOUBAN_IMAGE_ACCEPT, normalizeReplyImage } from './reply-image.js';
 import {
@@ -8147,10 +8148,11 @@ export function installNativeViews(): NativeUiController {
     return bridge?.getNativeUiMode ? bridge.getNativeUiMode() : true;
   })();
 
-  let viewShell: { setDark: (d: boolean) => void } | null = null;
+  let viewShell: { setDark: (d: boolean) => void; destroy?: () => void } | null = null;
 
   const unmount = (): void => {
-    const had = Boolean(document.getElementById(NATIVE_HOST_ID));
+    const had = Boolean(document.getElementById(NATIVE_HOST_ID)) || Boolean(viewShell);
+    viewShell?.destroy?.();
     document.getElementById(NATIVE_HOST_ID)?.remove();
     setHideOriginalPage(false);
     clearBootMask();
@@ -8179,6 +8181,15 @@ export function installNativeViews(): NativeUiController {
     const href = window.location.href;
     if (/\/(?:passport\/login|accounts\/(?:login|logout))/i.test(href)) {
       clearCachedUid();
+    }
+    // 登录页（accounts.douban.com/passport/login）：原位准原生包裹美化（短信/密码/扫码），绝不隐藏 body 兄弟以免遮挡滑块验证
+    if (isLoginShellUrl(href)) {
+      if (viewShell) return;
+      viewShell = mountLoginShell(() => {
+        viewShell?.destroy?.();
+        viewShell = null;
+      });
+      return;
     }
     const isTopic = /\/group\/topic\/\d+/.test(href);
     const isDirectory = !isTopic && isGroupDirectoryUrl(href);

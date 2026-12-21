@@ -1,6 +1,7 @@
 import { installAppShim } from './shim.js';
 import { installDoubanCleaner } from './douban-clean.js';
 import { installNativeViews } from './native-ui/native-views.js';
+import { isLoginShellUrl } from './native-ui/login-shell.js';
 import { openLightbox } from './native-ui/lightbox.js';
 import { installOriginalPullPager } from './original-pull-pager.js';
 import { installThirdPartyLinkPrompt } from './native-ui/third-party-links.js';
@@ -212,9 +213,12 @@ async function bootClient(): Promise<void> {
   installOriginalPullPager();
 
   const syncPanelForOriginalMode = (): void => {
+    if (isLoginShellUrl(window.location.href)) return;
     if (!document.getElementById('da-native-root')) {
       window.setTimeout(() => {
-        if (!document.getElementById('da-native-root')) void ensurePanelLoaded();
+        if (!document.getElementById('da-native-root') && !isLoginShellUrl(window.location.href)) {
+          void ensurePanelLoaded();
+        }
       }, 120);
     }
   };

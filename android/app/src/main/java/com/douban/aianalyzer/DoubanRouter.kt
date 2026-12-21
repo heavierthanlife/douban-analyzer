@@ -166,9 +166,8 @@ object DoubanRouter {
     }
 
     /**
-     * 仅登录/注册/找回密码页切 Mobile UA（保留官方好用的移动竖屏登录页）；
-     * accounts.douban.com/passport/setting 等账号设置页必须继续用桌面 UA，
-     * 否则会被豆瓣降级成“用 App 打开看更多精彩内容”那一行字。
+     * 判断当前 URL 是否为豆瓣认证相关页面（登录 / 注册 / 找回密码）。
+     * 用于避免在认证页叠加小组骨架屏，以及在离开登录页时及时把新 Cookie 刷盘。
      */
     fun isLoginPage(url: String): Boolean {
         val uri = Uri.parse(url)
@@ -178,6 +177,23 @@ object DoubanRouter {
         return path.startsWith("/passport/login") ||
             path.startsWith("/accounts/login") ||
             path.startsWith("/passport/register") ||
+            path.startsWith("/accounts/register") ||
+            path.startsWith("/passport/get_password")
+    }
+
+    /**
+     * 哪些认证页需要切 Mobile UA：
+     * - 登录页（/passport/login、/accounts/login）改走桌面 UA，才能同时获得豆瓣桌面 SPA
+     *   自带的「短信验证码 / 密码登录 / 扫码登录」三种入口，由 login-shell.ts 做移动端卡片包裹美化；
+     * - 注册与找回密码页继续走 Mobile UA，保持官方竖屏排版；
+     * - accounts.douban.com/passport/setting 等账号设置页继续用桌面 UA。
+     */
+    fun needsMobileUa(url: String): Boolean {
+        val uri = Uri.parse(url)
+        val host = uri.host?.lowercase() ?: return false
+        if (host != "accounts.douban.com") return false
+        val path = (uri.path ?: "").lowercase()
+        return path.startsWith("/passport/register") ||
             path.startsWith("/accounts/register") ||
             path.startsWith("/passport/get_password")
     }

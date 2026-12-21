@@ -116,6 +116,8 @@ class MainActivity : AppCompatActivity() {
     private val loadTriggerSource = mutableMapOf<String, String>()
     /** 每层「开始加载」的时刻，用来算「从导航到界面就绪」花了多久 */
     private val loadStartedAt = mutableMapOf<String, Long>()
+    /** 记录每层上一跳是否在登录页：离开登录页的瞬间立即 flush Cookie，避免登录完强杀丢态 */
+    private val wasLoginByLayer = mutableMapOf<String, Boolean>()
 
     /** 启动骨架：加载期间显示占位条，而不是一块纯色 */
     private var skeleton: LinearLayout? = null
@@ -272,7 +274,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun desiredUaFor(url: String): String =
-        if (!DoubanRouter.isDoubanHost(url) || DoubanRouter.isLoginPage(url)) mobileUserAgent else desktopUserAgent
+        if (!DoubanRouter.isDoubanHost(url) || DoubanRouter.needsMobileUa(url)) mobileUserAgent else desktopUserAgent
 
     private fun setUa(view: WebView, ua: String) {
         if (view.settings.userAgentString != ua) {
@@ -681,6 +683,10 @@ class MainActivity : AppCompatActivity() {
                     }
                     return true
                 }
+                if (wasLoginByLayer[layer] == true && !DoubanRouter.isLoginPage(url)) {
+                    CookieManager.getInstance().flush()
+                    wasLoginByLayer[layer] = false
+                }
                 if (DoubanRouter.isDoubanFeedHome(url)) {
                     when (layer) {
                         "detail" -> closeDetailPage()
@@ -797,6 +803,11 @@ class MainActivity : AppCompatActivity() {
                 bridgeHost.setOverlayOpen(layer, false)
                 bridgeHost.setPullGesture(layer, false)
                 if (url == "about:blank") return
+                val isLoginNow = DoubanRouter.isLoginPage(url)
+                if (wasLoginByLayer[layer] == true && !isLoginNow) {
+                    CookieManager.getInstance().flush()
+                }
+                wasLoginByLayer[layer] = isLoginNow
                 // 详情层：只要不是用户自己点的跳转（302 / 页面自己跳），就把入口地址跟进成最终地址
                 if (layer == "detail" && !detailUserNavigated) detailEntryUrl = url
                 beginContentLoad(layer, url)
