@@ -300,7 +300,7 @@ npm install
 npm run build      # 构建到 dist/
 npm run watch      # 边改边构建
 npm run typecheck  # tsc --noEmit
-npm test           # 786 个测试
+npm test           # 992 个测试
 ```
 
 活体自检（只读，不调用模型）：
@@ -312,16 +312,28 @@ node .tmp/live-check.mjs 506773403
 
 会打印真实楼层的抓取结果、统计、类型判别与分段数。
 
-Android 独立 App（WebView 壳）：
+Android 独立 App（WebView 壳，当前 **v194**；与扩展 v3.8.0 是两套版本号）：
 
 ```bash
-npm run build:app   # 产物进 android/app/src/main/assets/web/
-scripts/fetch-apk.sh  # 从 build-apk 分支取最新 APK -> .tmp_apk/app-debug.apk
+npm run build:app     # full + reader，产物分别进 android/app/src/full/assets/web/、android/app/src/reader/assets/web/
+npm run build:reader  # 只构 reader
+scripts/fetch-apk.sh          # 取 full APK -> .tmp_apk/app-debug.apk
+scripts/fetch-apk.sh --reader # 取 reader APK -> .tmp_apk/app-reader.apk
 ```
 
-仓库是私有的，Actions 的 artifact 下载必须带 token；所以 CI 每次构建都会把 APK
-强推到单提交分支 `build-apk`（附 `APK-INFO.txt` 记 sha256 / versionCode / commit），
-取件走已经配好的 SSH，不再依赖任何密钥。脚本会按 `APK-INFO.txt` 校验 sha256。
+- 自 v193 起为双 flavor：`full`（`com.douban.aianalyzer`，含 AI 面板/引擎/设置）与 `reader`
+  （`com.douban.reader`，零 AI 代码/权限，可与 full 同机共存）。
+- 仓库自 2026-12-16 起已公开。CI 每次构建仍把产物强推到单提交分支 `build-apk`：
+  `douban-group-ai-debug.apk` + `APK-INFO.txt`（full），以及
+  `douban-reader-release.apk` + `READER-INFO.txt`（reader）；取件走已配好的 SSH，
+  不依赖 Actions artifact token，脚本会按对应 info 校验 sha256。
+- 能力：登录页桌面 SPA 三段切换（短信/密码/扫码）与二维码存相册（v194）；图床 418
+  修复 + 原生写入 `Pictures/DoubanAI`（v191）；旧末页残页修复（v192）；v189–v190
+  性能与稳定性修复；reader 另有本楼统计/图墙/只看 TA/离线导出。
+- 版本状态：`main` 与 `build-apk` 当前都是 v194；已有 tag/Release 为
+  `v0.1-beta.189`、`v0.1-beta.191`、`v0.1-beta.193-reader`，尚无 v194 tag/Release。
+- 签名：release 目前仍使用仓库内 `android/app/debug-signing.p12`（debug 签名）；
+  迁移私有 Release keystore 尚未完成。
 
 扩展 zip：
 
@@ -342,7 +354,7 @@ src/
   ui/         面板（Shadow DOM）
   pages/      popup / options
   background/ Service Worker、存储迁移、IndexedDB 历史
-tests/        786 个测试（含用真实 707 层的回归断言与真 HTTP 端到端）
+tests/        992 个测试 / 82 个测试文件（含用真实 707 层的回归断言与真 HTTP 端到端）
 fixtures/     脱敏后的真实数据 + 独立计算的 ground truth
 ```
 

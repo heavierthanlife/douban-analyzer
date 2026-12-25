@@ -103,7 +103,7 @@ export type QrExportPayload =
 
 /**
  * 从二维码 <img> 提取可保存的数据：
- * 优先在离屏 canvas 上补 24px 纯白静区（避免深色背景或贴边导致豆瓣 App 扫不出来），
+ * 优先在离屏 canvas 上补 28px 纯白静区（避免深色背景或贴边导致豆瓣 App 扫不出来），
  * canvas 不可用或跨域污染时，回退解析 data:image/... 或返回原图 URL 走原生直连下载。
  */
 export function extractQrImagePayload(img: HTMLImageElement | null): QrExportPayload | null {

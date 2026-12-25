@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 从 build-apk 分支取最新 APK —— 私有仓库的 Actions artifact 下载要 token，
-# 而 CI 每次都会把产物强推到单提交分支 build-apk，用现成的 SSH 就能拉。
+# 从 build-apk 分支取最新 APK —— CI 每次都会把产物强推到单提交分支 build-apk，
+# 用现成的 SSH 就能拉，不依赖 Actions artifact 下载。
 #
 #   scripts/fetch-apk.sh                    # 取含 AI 完整版到 .tmp_apk/app-debug.apk
 #   scripts/fetch-apk.sh /tmp/x.apk         # 取含 AI 完整版到指定路径
