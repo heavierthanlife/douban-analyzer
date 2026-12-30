@@ -737,7 +737,7 @@ class BridgeHost(
                 Base64.decode(base64Data, Base64.DEFAULT)
             } catch (_: Exception) {
                 showToast("导出失败：数据解码出错")
-                return@execute
+                return@submitIo
             }
             persistToPublicStorage(bytes, filename, mime)
         }
@@ -797,7 +797,7 @@ class BridgeHost(
                 showToast("保存原图失败：$lastError")
                 val qErr = JSONObject.quote(lastError)
                 evalJs(target, "window.__daAppCallbacks?.onDownloadDone?.($qId, false, $qErr);")
-                return@execute
+                return@submitIo
             }
 
             val ext = resolveImageExtension(fetchedMime, usedUrl)
@@ -890,7 +890,7 @@ class BridgeHost(
             val bytes = fetchedBytes
             if (bytes == null) {
                 showToast("下载失败：$lastError")
-                return@execute
+                return@submitIo
             }
             val cleanMime = respMime.substringBefore(';').trim().let {
                 if (it.isBlank() || it == "image/*") {

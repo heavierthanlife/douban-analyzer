@@ -270,6 +270,8 @@ describe('Android 宿主生命周期与并发回归契约', () => {
     // 全类只在 submitIo 内部直接调用 ioExecutor.execute；其余入口走 submitIo { ... }
     expect((bridge.match(/ioExecutor\.execute\s*[({]/g) ?? []).length).toBe(1);
     expect((bridge.match(/submitIo \{/g) ?? []).length).toBeGreaterThanOrEqual(4);
+    // 改成 submitIo 后，lambda 内的早退 label 也必须跟着改（return@execute 会编译失败）
+    expect(bridge).not.toContain('return@execute');
   });
 
   it('Background 消息并发时按消息携带 senderTabId，不再使用全局 currentSenderTabId', () => {
