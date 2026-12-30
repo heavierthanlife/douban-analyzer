@@ -10,14 +10,13 @@ import { buildFreePresetPatch } from '../providers/free-preset.js';
  * 而 background/index.ts 顶层就会立刻调用 chrome.runtime.onMessage / onConnect。
  */
 async function bootEngine(): Promise<void> {
+  // 先装虚拟 chrome.* 与 OkHttp 版 fetch（同时把原生消息端口包成 __DA_ANDROID__ 门面）
+  installAppShim('engine');
   const bridge = window.__DA_ANDROID__;
   if (!bridge) {
     console.warn('[da-app-engine] missing __DA_ANDROID__ bridge');
     return;
   }
-
-  // 1. 先安装虚拟 chrome.* 与 OkHttp 版 fetch
-  installAppShim('engine', bridge);
 
   // 2. 启动原有 background 主引擎（不改一行业务逻辑）
   const { tasks, batch } = await import('../background/index.js');

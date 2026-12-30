@@ -20,7 +20,6 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
 import android.webkit.WebView
 import android.widget.Toast
@@ -930,8 +929,8 @@ class BridgeHost(
      * 页面侧优先用这个（WebView 里 navigator.clipboard 有时没权限），
      * 拿到就返回，拿不到页面会自己退回 execCommand。
      *
-     * 注意：真正暴露给网页的是 JsBridgeEndpoint，endpoint 必须转发本方法；
-     * BridgeHost 上的方法不再加 @JavascriptInterface（它不会注册到 WebView）。
+     * 注意：真正暴露给网页的是 JsBridgeEndpoint 的消息分发；
+     * BridgeHost 上的方法本身不会注册到 WebView。
      */
     fun copyText(text: String) {
         if (text.isBlank()) return
@@ -993,37 +992,185 @@ class BridgeHost(
 }
 
 /**
- * 挂到每个 WebView 上的轻量 JS 接口，把调用转交给 BridgeHost。
+ * 网页消息桥的宿主端分发器。
+ *
+ * 不再用 addJavascriptInterface（它会对所有 frame 暴露、原生侧也无法分辨调用来自哪个 frame），
+ * 而是由 MainActivity 通过 WebViewCompat.addWebMessageListener 注册，只接受
+ * 允许 origin 的主 frame 发来的 JSON 消息：
+ *   {"id": 1, "m": "storageGet", "a": ["[\"k\"]"]}
+ * 带 id 的消息需要回复（经 JavaScriptReplyProxy 发回 {"id":..,"ok":true,"v":..}），
+ * 不带 id 的是单向通知，不回复。
  */
 class JsBridgeEndpoint(
     private val host: BridgeHost,
     private val role: String
 ) {
-    @JavascriptInterface
+    fun handleMessage(raw: String): String? {
+        val msg = try {
+            JSONObject(raw)
+        } catch (_: Exception) {
+            return null
+        }
+        val method = msg.optString("m", "")
+        if (method.isEmpty()) return null
+        val hasId = msg.has("id") && !msg.isNull("id")
+        val args = msg.optJSONArray("a") ?: JSONArray()
+        return try {
+            val result = dispatch(method, args)
+            if (!hasId) null else JSONObject().apply {
+                put("id", msg.get("id"))
+                put("ok", true)
+                if (result != null) put("v", result)
+            }.toString()
+        } catch (e: Exception) {
+            if (!hasId) null else JSONObject().apply {
+                put("id", msg.get("id"))
+                put("ok", false)
+                put("error", e.message ?: "bridge error")
+            }.toString()
+        }
+    }
+
+    private fun dispatch(method: String, a: JSONArray): Any? = when (method) {
+        "storageGet" -> storageGet(a.optString(0))
+        "storageSet" -> {
+            storageSet(a.optString(0))
+            null
+        }
+        "storageRemove" -> {
+            storageRemove(a.optString(0))
+            null
+        }
+        "sendToEngine" -> {
+            sendToEngine(a.optString(0))
+            null
+        }
+        "sendToClient" -> {
+            sendToClient(a.optString(0), a.optString(1))
+            null
+        }
+        "portOpen" -> {
+            portOpen(a.optString(0), a.optString(1), a.optString(2))
+            null
+        }
+        "portPost" -> {
+            portPost(a.optString(0), a.optString(1), a.optString(2))
+            null
+        }
+        "portClose" -> {
+            portClose(a.optString(0), a.optString(1))
+            null
+        }
+        "httpStart" -> {
+            httpStart(
+                a.optString(0),
+                a.optString(1),
+                a.optString(2),
+                a.optString(3),
+                a.optString(4),
+                a.optBoolean(5, false)
+            )
+            null
+        }
+        "httpAbort" -> {
+            httpAbort(a.optString(0))
+            null
+        }
+        "openOptions" -> {
+            openOptions(a.optString(0))
+            null
+        }
+        "saveDownload" -> {
+            saveDownload(a.optString(0), a.optString(1), a.optString(2))
+            null
+        }
+        "notify" -> {
+            notify(a.optString(0), a.optString(1))
+            null
+        }
+        "setKeepAlive" -> {
+            setKeepAlive(a.optBoolean(0, false), a.optString(1))
+            null
+        }
+        "getAppVersion" -> getAppVersion()
+        "getResponsiveMode" -> getResponsiveMode()
+        "getNativeUiMode" -> getNativeUiMode()
+        "setNativeUiMode" -> {
+            setNativeUiMode(a.optBoolean(0, false))
+            null
+        }
+        "getDarkMode" -> getDarkMode()
+        "setDarkMode" -> {
+            setDarkMode(a.optBoolean(0, false))
+            null
+        }
+        "setChromeTheme" -> {
+            setChromeTheme(a.optString(0))
+            null
+        }
+        "setOverlayOpen" -> {
+            setOverlayOpen(a.optBoolean(0, false))
+            null
+        }
+        "setPullGesture" -> {
+            setPullGesture(a.optBoolean(0, false))
+            null
+        }
+        "domReady" -> {
+            domReady()
+            null
+        }
+        "contentReady" -> {
+            contentReady()
+            null
+        }
+        "openInApp" -> {
+            openInApp(a.optString(0))
+            null
+        }
+        "openExternal" -> {
+            openExternal(a.optString(0))
+            null
+        }
+        "markEngineReady" -> {
+            markEngineReady()
+            null
+        }
+        "evalAsset" -> {
+            evalAsset(a.optString(0))
+            null
+        }
+        "downloadImage" -> {
+            downloadImage(a.optString(0), a.optString(1))
+            null
+        }
+        "copyText" -> {
+            copyText(a.optString(0))
+            null
+        }
+        "shareText" -> {
+            shareText(a.optString(0), a.optString(1))
+            null
+        }
+        else -> throw IllegalArgumentException("unknown bridge method: $method")
+    }
+
     fun storageGet(keysJson: String): String = host.storageGet(keysJson)
 
-    @JavascriptInterface
     fun storageSet(itemsJson: String) = host.storageSet(itemsJson)
 
-    @JavascriptInterface
     fun storageRemove(keysJson: String) = host.storageRemove(keysJson)
 
-    @JavascriptInterface
     fun sendToEngine(envelopeJson: String) = host.sendToEngine(envelopeJson)
 
-    @JavascriptInterface
     fun sendToClient(tabId: String, envelopeJson: String) = host.sendToClient(tabId, envelopeJson)
 
-    @JavascriptInterface
     fun portOpen(portId: String, name: String, source: String) = host.portOpen(portId, name, source)
 
-    @JavascriptInterface
     fun portPost(portId: String, from: String, msgJson: String) = host.portPost(portId, from, msgJson)
 
-    @JavascriptInterface
     fun portClose(portId: String, from: String) = host.portClose(portId, from)
 
-    @JavascriptInterface
     fun httpStart(
         reqId: String,
         url: String,
@@ -1033,90 +1180,67 @@ class JsBridgeEndpoint(
         includeDoubanCookies: Boolean
     ) = host.httpStart(role, reqId, url, method, headersJson, body, includeDoubanCookies)
 
-    @JavascriptInterface
     fun httpAbort(reqId: String) = host.httpAbort(reqId)
 
-    @JavascriptInterface
     fun openOptions(hash: String) = host.openOptions(hash)
 
-    @JavascriptInterface
     fun saveDownload(filename: String, mime: String, base64Data: String) =
         host.saveDownload(filename, mime, base64Data)
 
-    @JavascriptInterface
     fun notify(title: String, message: String) = host.notify(title, message)
 
-    @JavascriptInterface
     fun setKeepAlive(active: Boolean, text: String) = host.setKeepAlive(active, text)
 
-    @JavascriptInterface
-    fun getAppVersion(): String = "0.1-beta"
+    fun getAppVersion(): String = BuildConfig.VERSION_NAME
 
-    @JavascriptInterface
     fun getResponsiveMode(): Boolean = host.isResponsiveMode
 
-    @JavascriptInterface
     fun getNativeUiMode(): Boolean = host.isNativeUiMode
 
-    @JavascriptInterface
     fun setNativeUiMode(on: Boolean) = host.applyNativeUiModeFromJs(on)
 
-    @JavascriptInterface
     fun getDarkMode(): Boolean = host.isDarkMode
 
-    @JavascriptInterface
     fun setDarkMode(dark: Boolean) = host.applyDarkModeFromJs(dark)
 
     /**
      * 网页换了六套主题之一 → 原生标题栏 / 底栏 / 状态栏跟着换。
      *
-     * 注意：这个方法**必须**在 JsBridgeEndpoint 上再转发一次。
-     * 网页里的 window.__DA_ANDROID__ 是这个端点，不是 BridgeHost；
+     * 注意：这个方法**必须**在 JsBridgeEndpoint 上再转发一次（通过 dispatch 的 "setChromeTheme" 分支）。
+     * 网页里的 window.__DA_ANDROID__ 是 JS 门面，最终走消息到这里，不是 BridgeHost；
      * v155 只在 BridgeHost 上加了这个方法，于是网页拿到的是 undefined，
      * 主题通知从来没到过宿主，壳永远停在启动时读到的那个主题。
      */
-    @JavascriptInterface
     fun setChromeTheme(theme: String) = host.setChromeTheme(theme)
 
-    @JavascriptInterface
     fun setOverlayOpen(open: Boolean) = host.setOverlayOpen(role, open)
 
-    @JavascriptInterface
     fun setPullGesture(on: Boolean) = host.setPullGesture(role, on)
 
     /** HTML 解析完毕（DOMContentLoaded）：通知宿主立刻注入准原生脚本，不等图片/外链阻塞 onPageFinished */
-    @JavascriptInterface
     fun domReady() = host.notifyDomReady(role)
 
     /** 准原生界面已经挂好了：宿主可以把这层淡入显示（无闪屏） */
-    @JavascriptInterface
     fun contentReady() = host.notifyContentReady(role)
 
     /** 设置页里点「打开豆列」：交给 App 内的详情层展示 */
-    @JavascriptInterface
     fun openInApp(url: String) = host.openInApp(url)
 
     /** 第三方链接确认后用系统默认浏览器打开 */
-    @JavascriptInterface
     fun openExternal(url: String) = host.openExternal(url)
 
     /** 最近观察到的写请求（JSON 数组）：调试点「记录最近请求」时取用 */
-    @JavascriptInterface
     fun markEngineReady() = host.markEngineReady()
 
     /** 极端 CSP 页面脚本加载失败时的本地白名单回退执行 */
-    @JavascriptInterface
     fun evalAsset(assetName: String) = host.evalAsset(role, assetName)
 
     /** 原生工作线程直连下载原图并写入系统相册 */
-    @JavascriptInterface
     fun downloadImage(reqId: String, url: String) = host.downloadImage(role, reqId, url)
 
     /** 复制文本到系统剪贴板（页面侧 navigator.clipboard 在 WebView 内常不可用） */
-    @JavascriptInterface
     fun copyText(text: String) = host.copyText(text)
 
     /** 拉起系统分享面板（微信 / QQ / 其他） */
-    @JavascriptInterface
     fun shareText(title: String, text: String) = host.shareText(title, text)
 }

@@ -39,6 +39,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -78,6 +80,8 @@ class MainActivity : AppCompatActivity() {
     private var optionsLoaded: Boolean = false
     private var activityResumed: Boolean = true
     private val pausedWebViews = mutableSetOf<WebView>()
+    /** 系统 WebView 是否支持消息桥（Chrome 88+）；不支持时不注入页面脚本，避免脚本对着空壳桥崩溃 */
+    private var bridgeSupported: Boolean = false
 
     /** 默认开启准原生界面（1B），点顶栏可热切换回原网页兜底 */
     private var isNativeUiMode = true
@@ -164,7 +168,10 @@ class MainActivity : AppCompatActivity() {
   } catch (e) {}
   setTimeout(function(){ var m = document.getElementById('da-boot-mask'); if (m) m.remove(); }, 5000);
   function notifyReady(){
-    try { window.__DA_ANDROID__ && window.__DA_ANDROID__.domReady && window.__DA_ANDROID__.domReady(); } catch (e) {}
+    try {
+      var n = window.__DA_NATIVE__;
+      if (n && n.postMessage) n.postMessage(JSON.stringify({m:'domReady',a:[]}));
+    } catch (e) {}
   }
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', notifyReady, { once: true });
@@ -185,6 +192,69 @@ class MainActivity : AppCompatActivity() {
             )
         } catch (e: Throwable) {
             Log.w("DoubanAi", "启动遮罩安装失败：${e.message}")
+        }
+    }
+
+    /** 只信任豆瓣主站/子域与 App 自带页面（appassets）的 https 来源 */
+    private fun isAllowedBridgeOrigin(origin: Uri?): Boolean {
+        if (origin == null) return false
+        if (!origin.scheme.equals("https", ignoreCase = true)) return false
+        val host = origin.host?.lowercase() ?: return false
+        return host == "douban.com" || host.endsWith(".douban.com") || host == APPASSETS_HOST
+    }
+
+    /**
+     * 给 WebView 安装消息桥（取代 addJavascriptInterface）。
+     *
+     * addWebMessageListener 的 allowedOriginRules 只把这些 origin 的页面放进白名单，
+     * 回调里再校验 isMainFrame 与 sourceOrigin：第三方 iframe 即便注入到了对象也调不动宿主。
+     */
+    private fun installNativeBridge(wv: WebView, role: String) {
+        if (!bridgeSupported) return
+        val endpoint = JsBridgeEndpoint(bridgeHost, role)
+        try {
+            WebViewCompat.addWebMessageListener(
+                wv,
+                BRIDGE_OBJECT_NAME,
+                BRIDGE_ALLOWED_ORIGINS,
+                object : WebViewCompat.WebMessageListener {
+                    override fun onPostMessage(
+                        view: WebView,
+                        message: WebMessageCompat,
+                        sourceOrigin: Uri,
+                        isMainFrame: Boolean,
+                        replyProxy: JavaScriptReplyProxy
+                    ) {
+                        if (!isMainFrame) return
+                        if (!isAllowedBridgeOrigin(sourceOrigin)) return
+                        if (message.type != WebMessageCompat.TYPE_STRING) return
+                        val data = message.data ?: return
+                        val reply = endpoint.handleMessage(data) ?: return
+                        try {
+                            replyProxy.postMessage(reply)
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            )
+        } catch (e: Throwable) {
+            Log.w("DoubanAi", "消息桥注册失败（$role）：${e.message}")
+        }
+    }
+
+    /** 把宿主当前主题/准原生模式同步到页面缓存的 __DA_HOST_STATE__（供同步 getter 读取） */
+    private fun pushHostState(vararg views: WebView?) {
+        val js = "window.__DA_HOST_STATE__=Object.assign(window.__DA_HOST_STATE__||{},{" +
+            "darkMode:${bridgeHost.isDarkMode}," +
+            "nativeUiMode:${bridgeHost.isNativeUiMode}," +
+            "responsiveMode:${bridgeHost.isResponsiveMode}" +
+            "});"
+        for (v in views) {
+            if (v == null) continue
+            try {
+                v.evaluateJavascript(js, null)
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -256,7 +326,7 @@ class MainActivity : AppCompatActivity() {
         // 从共享存储同步初始主题（六套；旧版只有 darkMode 也能回落）
         applyStoredChromeTheme()
 
-        if (BuildConfig.ENABLE_AI) {
+        if (BuildConfig.ENABLE_AI && bridgeSupported) {
             engineWebView?.loadUrl(DoubanRouter.ENGINE_URL)
         }
 
@@ -374,7 +444,7 @@ class MainActivity : AppCompatActivity() {
     /** 设置页按需加载：首次切入「AI 设置」Tab（已可见且 onResume 后）再加载，避免在 paused 态预加载超时并省冷启动资源 */
     private fun ensureOptionsLoaded(initialHash: String = "") {
         val opt = optionsWebView ?: return
-        if (!BuildConfig.ENABLE_AI || optionsLoaded) return
+        if (!BuildConfig.ENABLE_AI || optionsLoaded || !bridgeSupported) return
         optionsLoaded = true
         val targetUrl = if (initialHash.isNotBlank()) "${DoubanRouter.OPTIONS_URL}#$initialHash" else DoubanRouter.OPTIONS_URL
         opt.loadUrl(targetUrl)
@@ -477,6 +547,7 @@ class MainActivity : AppCompatActivity() {
                 if (paletteOf(currentTheme).dark != dark) applyShellTheme(if (dark) "dark" else "light")
                 mainWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
                 detailWebView.evaluateJavascript("window.__daSetNativeDark?.($dark);window.__daSyncPanelDark?.($dark);", null)
+                pushHostState(mainWebView, detailWebView, mineWebView, optionsWebView)
             },
             onDomReady = { layer ->
                 val view = layerView(layer)
@@ -489,6 +560,7 @@ class MainActivity : AppCompatActivity() {
                 isDarkMode = paletteOf(theme).dark
                 bridgeHost.isDarkMode = isDarkMode
                 applyShellTheme(theme)
+                pushHostState(mainWebView, detailWebView, mineWebView, optionsWebView)
                 // 「我的」「豆瓣设置」这些常驻 WebView 不会重新加载，得叫它们一声才会换色
                 for (wv in listOfNotNull(mainWebView, detailWebView, mineWebView, optionsWebView)) {
                     wv.evaluateJavascript(
@@ -508,6 +580,7 @@ class MainActivity : AppCompatActivity() {
                 isNativeUiMode = on
                 uiPrefs.edit().putBoolean("native_ui_mode", on).apply()
                 updateLayoutModeLabel()
+                pushHostState(mainWebView, detailWebView, mineWebView)
                 for (wv in listOf(mainWebView, detailWebView, mineWebView)) {
                     wv.evaluateJavascript("window.__daSetNativeUi?.($on);", null)
                 }
@@ -570,6 +643,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private companion object {
+        /** addWebMessageListener 注入到网页的原始消息对象名；JS 门面 window.__DA_ANDROID__ 由 shim.ts 创建 */
+        const val BRIDGE_OBJECT_NAME = "__DA_NATIVE__"
+        const val APPASSETS_HOST = "appassets.androidplatform.net"
+        /** 只允许豆瓣站点与 App 自带页面（options/engine）接入消息桥 */
+        val BRIDGE_ALLOWED_ORIGINS = setOf(
+            "https://*.douban.com",
+            "https://douban.com",
+            "https://appassets.androidplatform.net"
+        )
         /** 六套主题 id，和网页 theme.ts 的 THEMES 一一对应 */
         val THEME_IDS = setOf("light", "dark", "mint", "sepia", "ocean", "night")
         val BLOCKED_TRACKER_HOSTS = setOf(
@@ -956,6 +1038,12 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupWebViews() {
+        bridgeSupported = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+        if (!bridgeSupported) {
+            Log.w("DoubanAi", "系统 WebView 不支持 WEB_MESSAGE_LISTENER，原生消息桥已禁用")
+            bottomNav.menu.findItem(R.id.nav_ai)?.isVisible = false
+            Toast.makeText(this, "系统 WebView 版本过旧，请更新 Android System WebView 后重开应用", Toast.LENGTH_LONG).show()
+        }
         // 1. Engine（仅含 AI 完整版创建；纯豆瓣浏览器变体完全不初始化后台引擎 WebView）
         engineWebView?.let { eng ->
             configureBaseSettings(eng)
@@ -963,7 +1051,7 @@ class MainActivity : AppCompatActivity() {
             eng.alpha = 0f
             eng.visibility = View.INVISIBLE
             (swipeRefresh.parent as? android.view.ViewGroup)?.addView(eng, 0)
-            eng.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "engine"), "__DA_ANDROID__")
+            installNativeBridge(eng, "engine")
             eng.webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                     super.onPageStarted(view, url, favicon)
@@ -979,7 +1067,7 @@ class MainActivity : AppCompatActivity() {
         // 2. Options（AI 设置 Tab，仅含 AI 完整版创建）
         optionsWebView?.let { opt ->
             configureBaseSettings(opt)
-            opt.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "options"), "__DA_ANDROID__")
+            installNativeBridge(opt, "options")
             opt.webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                     return assetLoader.shouldInterceptRequest(request.url)
@@ -1008,7 +1096,7 @@ class MainActivity : AppCompatActivity() {
         installBootMask(mainWebView)
         mobileUserAgent = mainWebView.settings.userAgentString
         setUa(mainWebView, desktopUserAgent)
-        mainWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "main"), "__DA_ANDROID__")
+        installNativeBridge(mainWebView, "main")
         mainWebView.webViewClient = buildDoubanWebClient(layer = "main", swipe = swipeRefresh)
         mainWebView.webChromeClient = buildDoubanChromeClient(layer = "main")
         swipeRefresh.setOnChildScrollUpCallback { _, _ ->
@@ -1021,7 +1109,7 @@ class MainActivity : AppCompatActivity() {
         configureBaseSettings(detailWebView)
         installBootMask(detailWebView)
         setUa(detailWebView, desktopUserAgent)
-        detailWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "detail"), "__DA_ANDROID__")
+        installNativeBridge(detailWebView, "detail")
         detailWebView.webViewClient = buildDoubanWebClient(layer = "detail", swipe = swipeDetail)
         detailWebView.webChromeClient = buildDoubanChromeClient(layer = "detail")
         swipeDetail.setOnChildScrollUpCallback { _, _ ->
@@ -1034,7 +1122,7 @@ class MainActivity : AppCompatActivity() {
         configureBaseSettings(mineWebView)
         installBootMask(mineWebView)
         setUa(mineWebView, desktopUserAgent)
-        mineWebView.addJavascriptInterface(JsBridgeEndpoint(bridgeHost, "mine"), "__DA_ANDROID__")
+        installNativeBridge(mineWebView, "mine")
         mineWebView.webViewClient = buildDoubanWebClient(layer = "mine", swipe = swipeMine)
         mineWebView.webChromeClient = buildDoubanChromeClient(layer = "mine")
         swipeMine.setOnChildScrollUpCallback { _, _ ->
@@ -1134,19 +1222,26 @@ class MainActivity : AppCompatActivity() {
 
     /** 注入准原生引导脚本（同源 <script src> 命中 V8 CodeCache 字节码缓存，极端 CSP 回退 evalAsset） */
     private fun injectContentAppIfNeeded(layer: String, view: WebView, url: String, source: String) {
-        if (!DoubanRouter.isDoubanHost(url) || !hasContentAppAsset) return
+        if (!bridgeSupported || !DoubanRouter.isDoubanHost(url) || !hasContentAppAsset) return
         if (DoubanRouter.isDoubanFeedHome(url)) return
         val token = loadTokens[layer] ?: 0
         if (token <= 0 || injectedTokens[layer] == token) return
         injectedTokens[layer] = token
         loadTriggerSource[layer] = source
         val readerOnlyFlag = !BuildConfig.ENABLE_AI
+        // 同步 getter（getDarkMode/getNativeUiMode/getResponsiveMode/getAppVersion）读这个缓存；
+        // 必须在 content-app.js 执行前写入，后续模式变化由 pushHostState 更新
+        val stateJs = "window.__DA_HOST_STATE__={darkMode:${bridgeHost.isDarkMode}," +
+            "nativeUiMode:${bridgeHost.isNativeUiMode}," +
+            "responsiveMode:${bridgeHost.isResponsiveMode}," +
+            "appVersion:${org.json.JSONObject.quote(BuildConfig.VERSION_NAME)}};"
         val bootJs =
-            "(function(){window.__DA_ROLE__='$layer';window.__DA_ASSET_VER__='$assetVersionTag';window.__DA_READER_ONLY__=$readerOnlyFlag;" +
+            "(function(){$stateJs" +
+                "window.__DA_ROLE__='$layer';window.__DA_ASSET_VER__='$assetVersionTag';window.__DA_READER_ONLY__=$readerOnlyFlag;" +
                 "if(window.__DA_CLIENT_BOOTED__||document.getElementById('da-app-entry'))return;" +
                 "var s=document.createElement('script');s.id='da-app-entry';" +
                 "s.src='/__da_assets__/web/content-app.js?v=$assetVersionTag';" +
-                "s.onerror=function(){s.remove();try{window.__DA_ANDROID__&&window.__DA_ANDROID__.evalAsset&&window.__DA_ANDROID__.evalAsset('content-app.js');}catch(e){}};" +
+                "s.onerror=function(){s.remove();try{var n=window.__DA_NATIVE__;if(n&&n.postMessage)n.postMessage(JSON.stringify({m:'evalAsset',a:['content-app.js']}));}catch(e){}};" +
                 "(document.head||document.documentElement).appendChild(s);})();"
         view.evaluateJavascript(bootJs, null)
     }
@@ -1158,6 +1253,16 @@ class MainActivity : AppCompatActivity() {
         injectedTokens.remove(layer)
         loadTriggerSource.remove(layer)
         loadStartedAt[layer] = SystemClock.elapsedRealtime()
+        if (!bridgeSupported) {
+            // 旧 WebView 没有消息桥：不注入脚本，也不把页面藏起来（否则会一直白屏）
+            if (isActiveLayer(layer)) showSkeleton(false)
+            val view = layerView(layer)
+            if (view.alpha < 1f) {
+                view.animate().cancel()
+                view.alpha = 1f
+            }
+            return
+        }
         // 登录 / 注册 / 第三方页面不挂骨架：那些页面本身就是我们要让用户看到的
         // 只有当前可见层才能控制全局骨架，避免后台层加载完成把前台骨架提前收掉
         if (isActiveLayer(layer)) {
@@ -1256,6 +1361,7 @@ class MainActivity : AppCompatActivity() {
             uiPrefs.edit().putBoolean("native_ui_mode", isNativeUiMode).apply()
             bridgeHost.isNativeUiMode = isNativeUiMode
             updateLayoutModeLabel()
+            pushHostState(mainWebView, detailWebView, mineWebView)
             mainWebView.evaluateJavascript("window.__daSetNativeUi?.($isNativeUiMode);", null)
             detailWebView.evaluateJavascript("window.__daSetNativeUi?.($isNativeUiMode);", null)
             Toast.makeText(
@@ -1375,6 +1481,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun showOptionsTab(hash: String) {
         if (!BuildConfig.ENABLE_AI) return
+        if (!bridgeSupported) {
+            Toast.makeText(this, "系统 WebView 版本过旧，AI 设置不可用，请更新 Android System WebView", Toast.LENGTH_LONG).show()
+            return
+        }
         val opt = optionsWebView ?: return
         val wasLoaded = optionsLoaded
         swipeMine.visibility = View.GONE

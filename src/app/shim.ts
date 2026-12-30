@@ -12,10 +12,10 @@
  */
 
 export interface AndroidBridgeApi {
-  // 存储（同步或异步字符串 JSON）
-  storageGet(keysJson: string): string;
-  storageSet(itemsJson: string): void;
-  storageRemove(keysJson: string): void;
+  // 存储（原生消息桥是异步的；单测里的旧同步 mock 也兼容，调用方统一 await）
+  storageGet(keysJson: string): string | Promise<string>;
+  storageSet(itemsJson: string): void | Promise<void>;
+  storageRemove(keysJson: string): void | Promise<void>;
 
   // 消息中继（UI <-> Engine）
   sendToEngine(envelopeJson: string): void;
@@ -52,11 +52,37 @@ export interface AndroidBridgeApi {
   copyText?(text: string): void;
   /** 拉起系统分享面板（微信 / QQ / 其他） */
   shareText?(title: string, text: string): void;
+  /** 透明浮层打开/关闭（回复抽屉 / 灯箱 / AI 面板 / 翻页栅格）：宿主据此接管返回键 */
+  setOverlayOpen?(open: boolean): void;
+  /** 该层下拉手势是否由 JS 接管（宿主据此关掉 SwipeRefreshLayout） */
+  setPullGesture?(on: boolean): void;
+  /** 准原生界面已经挂好了：宿主可以把这层淡入显示 */
+  contentReady?(): void;
+  /** 在 App 内详情层打开链接（设置页点「打开豆列」等） */
+  openInApp?(url: string): void;
+  /** 用系统默认浏览器打开第三方链接 */
+  openExternal?(url: string): void;
+}
+
+/** addWebMessageListener 注入的原生对象（window.__DA_NATIVE__） */
+export interface NativeBridgePort {
+  postMessage(data: string): void;
+  onmessage?: ((event: { data?: unknown }) => void) | null;
+}
+
+/** 宿主在页面里缓存的同步状态（由 MainActivity 注入/更新） */
+export interface AndroidHostState {
+  darkMode?: boolean;
+  nativeUiMode?: boolean;
+  responsiveMode?: boolean;
+  appVersion?: string;
 }
 
 declare global {
   interface Window {
     __DA_ANDROID__?: AndroidBridgeApi;
+    __DA_NATIVE__?: NativeBridgePort;
+    __DA_HOST_STATE__?: AndroidHostState;
     __daAppCallbacks?: {
       onMessage?: (envelopeJson: string) => void;
       onReply?: (reqId: string, payloadJson: string) => void;
@@ -77,6 +103,135 @@ declare global {
       onDownloadDone?: (reqId: string, ok: boolean, error: string) => void;
     };
   }
+}
+
+interface BridgeReply {
+  id?: unknown;
+  ok?: boolean;
+  v?: unknown;
+  error?: string;
+}
+
+/**
+ * 把原生消息桥（postMessage / onmessage）包装成旧的 window.__DA_ANDROID__ 门面。
+ *
+ * 同步 getter（getDarkMode/getNativeUiMode/getResponsiveMode/getAppVersion）读宿主
+ * 在 content-app.js 执行前注入的 __DA_HOST_STATE__ 缓存；其余动作是单向 postMessage，
+ * storageGet/storageSet/storageRemove 走带 id 的请求-回复。
+ */
+export function createBridgeFacade(native: NativeBridgePort, state: AndroidHostState): AndroidBridgeApi {
+  const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+  let seq = 0;
+  let bound = false;
+
+  const onNativeMessage = (event: { data?: unknown }): void => {
+    let payload: BridgeReply;
+    try {
+      payload = JSON.parse(String(event?.data ?? '')) as BridgeReply;
+    } catch {
+      return;
+    }
+    const id = typeof payload.id === 'number' ? payload.id : Number(payload.id);
+    const waiter = pending.get(id);
+    if (!waiter) return;
+    pending.delete(id);
+    if (payload.ok === false) waiter.reject(new Error(payload.error || '原生桥调用失败'));
+    else waiter.resolve(payload.v);
+  };
+
+  const bind = (): void => {
+    if (bound) return;
+    bound = true;
+    try {
+      native.onmessage = onNativeMessage;
+    } catch {
+      /* 忽略 */
+    }
+  };
+
+  const request = (method: string, args: unknown[]): Promise<unknown> =>
+    new Promise((resolve, reject) => {
+      bind();
+      const id = ++seq;
+      pending.set(id, { resolve, reject });
+      try {
+        native.postMessage(JSON.stringify({ id, m: method, a: args }));
+      } catch (err) {
+        pending.delete(id);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+
+  const send = (method: string, args: unknown[]): void => {
+    try {
+      native.postMessage(JSON.stringify({ m: method, a: args }));
+    } catch {
+      /* 页面退出时对象可能已被回收 */
+    }
+  };
+
+  return {
+    storageGet: (keysJson) =>
+      request('storageGet', [keysJson]).then((v) => (typeof v === 'string' ? v : '')),
+    storageSet: (itemsJson) => request('storageSet', [itemsJson]).then(() => undefined),
+    storageRemove: (keysJson) => request('storageRemove', [keysJson]).then(() => undefined),
+
+    sendToEngine: (envelopeJson) => send('sendToEngine', [envelopeJson]),
+    sendToClient: (tabId, envelopeJson) => send('sendToClient', [tabId, envelopeJson]),
+    portOpen: (portId, name, source) => send('portOpen', [portId, name, source]),
+    portPost: (portId, from, msgJson) => send('portPost', [portId, from, msgJson]),
+    portClose: (portId, from) => send('portClose', [portId, from]),
+
+    httpStart: (reqId, url, method, headersJson, body, includeDoubanCookies) =>
+      send('httpStart', [reqId, url, method, headersJson, body, includeDoubanCookies]),
+    httpAbort: (reqId) => send('httpAbort', [reqId]),
+
+    openOptions: (hash) => send('openOptions', [hash]),
+    saveDownload: (filename, mime, base64Data) => send('saveDownload', [filename, mime, base64Data]),
+    notify: (title, message) => send('notify', [title, message]),
+    setKeepAlive: (active, text) => send('setKeepAlive', [active, text]),
+    getAppVersion: () => state.appVersion || '0.1-beta',
+    getResponsiveMode: () => state.responsiveMode !== false,
+    setDarkMode: (dark) => {
+      state.darkMode = Boolean(dark);
+      send('setDarkMode', [Boolean(dark)]);
+    },
+    getDarkMode: () => state.darkMode === true,
+    getNativeUiMode: () => state.nativeUiMode !== false,
+    setNativeUiMode: (on) => {
+      state.nativeUiMode = Boolean(on);
+      send('setNativeUiMode', [Boolean(on)]);
+    },
+    setChromeTheme: (theme) => send('setChromeTheme', [theme]),
+    domReady: () => send('domReady', []),
+    markEngineReady: () => send('markEngineReady', []),
+    evalAsset: (assetName) => send('evalAsset', [assetName]),
+    downloadImage: (reqId, url) => send('downloadImage', [reqId, url]),
+    copyText: (text) => send('copyText', [text]),
+    shareText: (title, text) => send('shareText', [title, text]),
+    setOverlayOpen: (open) => send('setOverlayOpen', [open]),
+    setPullGesture: (on) => send('setPullGesture', [on]),
+    contentReady: () => send('contentReady', []),
+    openInApp: (url) => send('openInApp', [url]),
+    openExternal: (url) => send('openExternal', [url]),
+  };
+}
+
+/** App 页面启动时取桥：已有 __DA_ANDROID__（单测 mock/旧页面）就用它，否则从消息端口建门面 */
+export function ensureAndroidBridge(): AndroidBridgeApi | undefined {
+  if (typeof window === 'undefined') return undefined;
+  // 只在主 frame 建门面；原生侧也会用 isMainFrame 再校验一次（双保险）
+  try {
+    if (window.top !== window) return undefined;
+  } catch {
+    return undefined;
+  }
+  if (window.__DA_ANDROID__) return window.__DA_ANDROID__;
+  const native = window.__DA_NATIVE__;
+  if (!native) return undefined;
+  const state = (window.__DA_HOST_STATE__ ??= {});
+  window.__DA_ANDROID__ = createBridgeFacade(native, state);
+  return window.__DA_ANDROID__;
 }
 
 export type ShimRole = 'client' | 'engine';
@@ -362,7 +517,7 @@ export function installDownloadInterceptor(bridge: AndroidBridgeApi): void {
 
 /** 安装虚拟 chrome.* 运行时 */
 export function installAppShim(role: ShimRole, bridgeInput?: AndroidBridgeApi): void {
-  const maybeBridge = bridgeInput ?? window.__DA_ANDROID__;
+  const maybeBridge = bridgeInput ?? ensureAndroidBridge();
   if (!maybeBridge) return;
   const bridge: AndroidBridgeApi = maybeBridge;
 
@@ -396,13 +551,14 @@ export function installAppShim(role: ShimRole, bridgeInput?: AndroidBridgeApi): 
     async get(keys?: string | string[] | null): Promise<Record<string, unknown>> {
       const arg = keys === undefined || keys === null ? 'null' : JSON.stringify(keys);
       try {
-        return JSON.parse(bridge.storageGet(arg) || '{}') as Record<string, unknown>;
+        const raw = await bridge.storageGet(arg);
+        return JSON.parse(raw || '{}') as Record<string, unknown>;
       } catch {
         return {};
       }
     },
     async set(items: Record<string, unknown>): Promise<void> {
-      bridge.storageSet(JSON.stringify(items));
+      await bridge.storageSet(JSON.stringify(items));
       const changes: Record<string, StorageChange> = {};
       for (const [k, v] of Object.entries(items)) changes[k] = { newValue: v };
       for (const fn of storageListeners) {
@@ -419,11 +575,11 @@ export function installAppShim(role: ShimRole, bridgeInput?: AndroidBridgeApi): 
       // Android 垫片之前不派发，导致删除主题/位置键后监听者收不到通知
       let old: Record<string, unknown> = {};
       try {
-        old = JSON.parse(bridge.storageGet(JSON.stringify(list)) || '{}') as Record<string, unknown>;
+        old = JSON.parse((await bridge.storageGet(JSON.stringify(list))) || '{}') as Record<string, unknown>;
       } catch {
         old = {};
       }
-      bridge.storageRemove(JSON.stringify(list));
+      await bridge.storageRemove(JSON.stringify(list));
       const changes: Record<string, StorageChange> = {};
       for (const k of list) {
         if (k in old) changes[k] = { oldValue: old[k] };

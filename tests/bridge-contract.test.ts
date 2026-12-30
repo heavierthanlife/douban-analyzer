@@ -1,40 +1,47 @@
 /**
- * 原生桥契约：网页里 window.__DA_ANDROID__ 是 Kotlin 的 JsBridgeEndpoint，
- * 不是 BridgeHost。方法加在 BridgeHost 上但忘了在端点转发，网页侧就是 undefined，
- * 且调用处通常写 `bridge?.xxx?.(…)` —— 静默失效，测试也看不出来。
+ * 原生桥契约（P0-1：消息桥）。
  *
- * 这条用例直接把两份源码对起来：网页声明/调用到的每个方法，端点都必须真的暴露。
- * （v155 的 setChromeTheme 就是这么丢的：六套主题通知一直没到宿主，壳永远停在旧配色。）
+ * window.__DA_ANDROID__ 现在是 shim.ts 在页面里建的 JS 门面，真正落到原生的是
+ * MainActivity 通过 addWebMessageListener 注册的 JsBridgeEndpoint.handleMessage。
+ * 这里把三处源码对起来：
+ *  1. shim.ts 声明/调用的每个桥方法，JsBridgeEndpoint 都有同名转发方法；
+ *  2. 每个方法都在 handleMessage 的 dispatch 分支里（否则网页发消息过去是 unknown method）；
+ *  3. JS 门面实现了 AndroidBridgeApi 声明的每个方法；
+ *  4. 全仓库 Android 源码不再使用 addJavascriptInterface / @JavascriptInterface，
+ *     并且注册消息监听器时必须校验 isMainFrame 与 sourceOrigin。
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const ROOT = process.cwd();
-const BRIDGE_KT = join(ROOT, 'android/app/src/main/java/com/douban/aianalyzer/AppBridge.kt');
+const ANDROID_JAVA_DIR = join(ROOT, 'android/app/src/main/java/com/douban/aianalyzer');
+const BRIDGE_KT = join(ANDROID_JAVA_DIR, 'AppBridge.kt');
+const MAIN_KT = join(ANDROID_JAVA_DIR, 'MainActivity.kt');
 const SHIM_TS = join(ROOT, 'src/app/shim.ts');
 
-/** JsBridgeEndpoint 里 @JavascriptInterface 暴露的方法名 */
-function endpointMethods(): Set<string> {
-  const src = readFileSync(BRIDGE_KT, 'utf8');
+function bridgeSource(): string {
+  return readFileSync(BRIDGE_KT, 'utf8');
+}
+
+function endpointBody(): string {
+  const src = bridgeSource();
   const start = src.indexOf('class JsBridgeEndpoint');
   expect(start).toBeGreaterThan(-1);
-  const body = src.slice(start);
+  return src.slice(start);
+}
+
+/** JsBridgeEndpoint 上的方法名（现在是消息分发调用的转发方法） */
+function endpointMethods(): Set<string> {
   const names = new Set<string>();
-  for (const m of body.matchAll(/fun\s+([A-Za-z_]\w*)\s*\(/g)) names.add(m[1]!);
+  for (const m of endpointBody().matchAll(/fun\s+([A-Za-z_]\w*)\s*\(/g)) names.add(m[1]!);
   return names;
 }
 
-/** 只统计真正带 @JavascriptInterface 注解的端点方法（注解漏了网页侧同样是 undefined） */
-function endpointAnnotatedMethods(): Set<string> {
-  const src = readFileSync(BRIDGE_KT, 'utf8');
-  const start = src.indexOf('class JsBridgeEndpoint');
-  expect(start).toBeGreaterThan(-1);
-  const body = src.slice(start);
+/** handleMessage 的 when 分支：能接收哪些消息方法名 */
+function dispatchedMethods(): Set<string> {
   const names = new Set<string>();
-  for (const m of body.matchAll(/@JavascriptInterface\s+(?:override\s+)?fun\s+([A-Za-z_]\w*)\s*\(/g)) {
-    names.add(m[1]!);
-  }
+  for (const m of endpointBody().matchAll(/"([A-Za-z_]\w*)"\s*->/g)) names.add(m[1]!);
   return names;
 }
 
@@ -50,11 +57,32 @@ function declaredMethods(): Set<string> {
   return names;
 }
 
+/** createBridgeFacade 返回对象里实现的 key */
+function facadeMethods(): Set<string> {
+  const src = readFileSync(SHIM_TS, 'utf8');
+  const start = src.indexOf('export function createBridgeFacade');
+  expect(start).toBeGreaterThan(-1);
+  const end = src.indexOf('\n}', start);
+  const body = src.slice(start, end);
+  const names = new Set<string>();
+  for (const m of body.matchAll(/^\s{4}([A-Za-z_]\w*)\s*:/gm)) names.add(m[1]!);
+  return names;
+}
+
 function tsFiles(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
     const full = join(dir, name);
     if (statSync(full).isDirectory()) tsFiles(full, out);
     else if (name.endsWith('.ts')) out.push(full);
+  }
+  return out;
+}
+
+function kotlinFiles(dir: string, out: string[] = []): string[] {
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) kotlinFiles(full, out);
+    else if (name.endsWith('.kt')) out.push(full);
   }
   return out;
 }
@@ -69,8 +97,8 @@ function calledMethods(): Set<string> {
   return names;
 }
 
-describe('原生桥契约（端点必须真的转发）', () => {
-  it('网页声明的每个桥方法，JsBridgeEndpoint 都要有（否则真机上是 undefined）', () => {
+describe('原生桥契约（消息桥端点必须真的转发）', () => {
+  it('网页声明的每个桥方法，JsBridgeEndpoint 都要有转发方法', () => {
     const missing = [...declaredMethods()].filter((m) => !endpointMethods().has(m)).sort();
     expect(missing).toEqual([]);
   });
@@ -80,26 +108,87 @@ describe('原生桥契约（端点必须真的转发）', () => {
     expect(missing).toEqual([]);
   });
 
-  it('端点暴露了主题同步方法 setChromeTheme（v155 就丢过这一个）', () => {
-    expect(endpointMethods().has('setChromeTheme')).toBe(true);
-    expect(declaredMethods().has('setChromeTheme')).toBe(true);
-  });
-
-  it('端点暴露了 copyText / shareText（v194 之前只加在从未注册的 BridgeHost 上，系统分享/复制恒走失败兜底）', () => {
-    expect(endpointAnnotatedMethods().has('copyText')).toBe(true);
-    expect(endpointAnnotatedMethods().has('shareText')).toBe(true);
-    expect(declaredMethods().has('copyText')).toBe(true);
-    expect(declaredMethods().has('shareText')).toBe(true);
-  });
-
-  it('shim 声明的每个桥方法在端点里都带 @JavascriptInterface 注解', () => {
-    const annotated = endpointAnnotatedMethods();
-    const missing = [...declaredMethods()].filter((m) => !annotated.has(m)).sort();
+  it('shim 声明的每个桥方法都在 handleMessage 的 dispatch 分支里', () => {
+    const missing = [...declaredMethods()].filter((m) => !dispatchedMethods().has(m)).sort();
     expect(missing).toEqual([]);
   });
 
+  it('JS 门面 createBridgeFacade 实现了 AndroidBridgeApi 的每个方法', () => {
+    const missing = [...declaredMethods()].filter((m) => !facadeMethods().has(m)).sort();
+    expect(missing).toEqual([]);
+  });
+
+  it('端点暴露了主题同步/剪贴板/分享方法（v155 丢过 setChromeTheme，v194 前丢过 copyText/shareText）', () => {
+    const methods = endpointMethods();
+    for (const name of ['setChromeTheme', 'copyText', 'shareText']) {
+      expect(methods.has(name)).toBe(true);
+      expect(declaredMethods().has(name)).toBe(true);
+      expect(dispatchedMethods().has(name)).toBe(true);
+    }
+  });
+
+  it('协议是带 id 的 JSON 请求-回复：handleMessage 解析 m/a 并返回 ok/v 或 ok:false/error', () => {
+    const body = endpointBody();
+    expect(body).toContain('fun handleMessage(raw: String): String?');
+    expect(body).toContain('optString("m"');
+    expect(body).toContain('optJSONArray("a")');
+    expect(body).toContain('put("ok", true)');
+    expect(body).toContain('put("ok", false)');
+    expect(body).toContain('put("error"');
+    expect(body).toContain('unknown bridge method');
+  });
+});
+
+describe('Android 桥不再对所有 frame 暴露', () => {
+  it('全仓库 Android 源码没有 addJavascriptInterface / @JavascriptInterface', () => {
+    const hits: string[] = [];
+    for (const file of kotlinFiles(ANDROID_JAVA_DIR)) {
+      const src = readFileSync(file, 'utf8');
+      // 注释里允许提旧方案，但代码/注解本身不允许出现
+      const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+      if (/\baddJavascriptInterface\s*\(/.test(code) || /@JavascriptInterface\b/.test(code)) hits.push(file);
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it('MainActivity 用 WebViewCompat.addWebMessageListener 并校验主 frame 与来源 origin', () => {
+    const main = readFileSync(MAIN_KT, 'utf8');
+    expect(main).toContain('WebViewCompat.addWebMessageListener');
+    expect(main).toContain('WebViewFeature.WEB_MESSAGE_LISTENER');
+    expect(main).toContain('if (!isMainFrame) return');
+    expect(main).toContain('isAllowedBridgeOrigin(sourceOrigin)');
+    expect(main).toContain('WebMessageCompat.TYPE_STRING');
+    // 允许来源只包含豆瓣 + appassets；wildcard 不覆盖裸域，必须同时列 douban.com
+    expect(main).toContain('"https://*.douban.com"');
+    expect(main).toContain('"https://douban.com"');
+    expect(main).toContain('"https://appassets.androidplatform.net"');
+    expect(main).toContain('const val BRIDGE_OBJECT_NAME = "__DA_NATIVE__"');
+    // 5 个 WebView（engine/options/main/detail/mine）都走同一个安装函数
+    const installs = main.match(/installNativeBridge\(/g) ?? [];
+    expect(installs.length).toBeGreaterThanOrEqual(6); // 1 个定义 + 5 个调用点
+  });
+
+  it('桥的 JS 门面只从消息端口取数据，并保留同步 getter 的宿主状态缓存', () => {
+    const shim = readFileSync(SHIM_TS, 'utf8');
+    expect(shim).toContain('export function createBridgeFacade');
+    expect(shim).toContain('export function ensureAndroidBridge');
+    expect(shim).toContain('window.__DA_NATIVE__');
+    expect(shim).toContain('__DA_HOST_STATE__');
+    expect(shim).toContain('getDarkMode: () => state.darkMode === true');
+    expect(shim).toContain('getNativeUiMode: () => state.nativeUiMode !== false');
+    expect(shim).toContain('getAppVersion: () => state.appVersion');
+    expect(shim).toContain("postMessage(JSON.stringify({ id, m: method, a: args }))");
+  });
+
+  it('Boot mask 的 domReady 与 evalAsset 回退走原始消息端口（此时 JS 门面尚未创建）', () => {
+    const main = readFileSync(MAIN_KT, 'utf8');
+    expect(main).toContain("var n = window.__DA_NATIVE__;");
+    expect(main).toContain("n.postMessage(JSON.stringify({m:'domReady',a:[]}))");
+    expect(main).toContain("n.postMessage(JSON.stringify({m:'evalAsset',a:['content-app.js']}))");
+  });
+
   it('Android 存储前缀不得含 XML 1.0 非法 NUL 字符，同时保留对 v189 旧前缀的平滑迁移', () => {
-    const src = readFileSync(BRIDGE_KT, 'utf8');
+    const src = bridgeSource();
     const m = /RAW_JSON_PREFIX\s*=\s*"([^"]+)"/.exec(src);
     expect(m?.[1]).toBeTruthy();
     expect(m?.[1]).not.toContain('\\u0000');
@@ -109,10 +198,7 @@ describe('原生桥契约（端点必须真的转发）', () => {
   });
 
   it('KeepAliveService 具备异步启停竞态保护（先 startForeground 再按 desiredActive 自停）', () => {
-    const keepAliveKt = readFileSync(
-      join(ROOT, 'android/app/src/main/java/com/douban/aianalyzer/KeepAliveService.kt'),
-      'utf8',
-    );
+    const keepAliveKt = readFileSync(join(ANDROID_JAVA_DIR, 'KeepAliveService.kt'), 'utf8');
     expect(keepAliveKt).toContain('desiredActive');
     expect(keepAliveKt).toContain('pendingStart');
     expect(keepAliveKt).toContain('stopSelf(startId)');
@@ -120,14 +206,11 @@ describe('原生桥契约（端点必须真的转发）', () => {
 });
 
 describe('Android 宿主生命周期与并发回归契约', () => {
-  const ROOT = process.cwd();
-  const BRIDGE_KT = join(ROOT, 'android/app/src/main/java/com/douban/aianalyzer/AppBridge.kt');
-  const MAIN_KT = join(ROOT, 'android/app/src/main/java/com/douban/aianalyzer/MainActivity.kt');
-  const KEEP_KT = join(ROOT, 'android/app/src/main/java/com/douban/aianalyzer/KeepAliveService.kt');
+  const KEEP_KT = join(ANDROID_JAVA_DIR, 'KeepAliveService.kt');
 
   it('Activity 销毁时释放 BridgeHost、停止保活并关闭 Cookie flush 线程池', () => {
     const main = readFileSync(MAIN_KT, 'utf8');
-    const bridge = readFileSync(BRIDGE_KT, 'utf8');
+    const bridge = bridgeSource();
     expect(main).toContain('bridgeHost.release()');
     expect(main).toContain('KeepAliveService.update(applicationContext, false, "")');
     expect(main).toContain('cookieFlushExecutor.shutdown()');

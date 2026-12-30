@@ -312,7 +312,7 @@ node .tmp/live-check.mjs 506773403
 
 会打印真实楼层的抓取结果、统计、类型判别与分段数。
 
-Android 独立 App（WebView 壳，当前 **v196**；与扩展 v3.8.0 是两套版本号）：
+Android 独立 App（WebView 壳，当前 **v197**；与扩展 v3.8.0 是两套版本号）：
 
 ```bash
 npm run build:app     # full + reader，产物分别进 android/app/src/full/assets/web/、android/app/src/reader/assets/web/
@@ -337,8 +337,17 @@ scripts/fetch-apk.sh --reader # 取 reader APK -> .tmp_apk/app-reader.apk
   v196 续修：灯箱保存超时/失败提示/加载失败重试/touchcancel/保存按钮复位；配置读改写串行
   防覆盖；面板 storage.onChanged 监听器卸载；Android 垫片 remove 派发 onChanged；追问流式
   输出抗重渲染；移除未使用 alarms/scripting 权限。
-- 版本状态：`main` 与 `build-apk` 当前都是 v196；已有 tag/Release 为
-  `v0.1-beta.189`、`v0.1-beta.191`、`v0.1-beta.193-reader`，尚无 v194/v195/v196 tag/Release。
+- v197 安全修复：原生 JS 桥从 `addJavascriptInterface`（对 WebView 内所有 frame 暴露，第三方
+  iframe 可读配置/API Key、带豆瓣 Cookie 发请求）迁移到 `WebViewCompat.addWebMessageListener`：
+  origin 白名单只放豆瓣域名与 `appassets.androidplatform.net`，回调再校验 `isMainFrame` 与
+  `sourceOrigin`；`window.__DA_ANDROID__` 改为 `shim.ts` 在页面里建的 JS 门面，经消息端口与原生
+  的 `JsBridgeEndpoint.handleMessage` 通信，存储读写等请求-回复带 id 路由。同步 getter 读宿主注入
+  的 `__DA_HOST_STATE__` 缓存。需要 Android System WebView Chrome 88+；不支持时提示更新并降级为
+  纯网页浏览（不注入页面脚本，避免对着空壳桥报错）。`tests/bridge-contract.test.ts` 增加源码断言
+  （无 `addJavascriptInterface`、主 frame/来源校验、门面与 dispatch 覆盖接口方法），并新增
+  `tests/android-bridge-message.test.ts` 覆盖消息协议。
+- 版本状态：`main` 与 `build-apk` 当前都是 v197；已有 tag/Release 为
+  `v0.1-beta.189`、`v0.1-beta.191`、`v0.1-beta.193-reader`，尚无 v194/v195/v196/v197 tag/Release。
 - 签名：release 目前仍使用仓库内 `android/app/debug-signing.p12`（debug 签名）；
   迁移私有 Release keystore 尚未完成。
 
