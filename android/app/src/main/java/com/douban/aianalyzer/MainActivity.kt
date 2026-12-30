@@ -983,9 +983,13 @@ class MainActivity : AppCompatActivity() {
                 // 详情层的入口页清一次历史：返回键于是在入口页上直接整层退出，
                 // 而不是先回退到一个 blank 页、再按一次才关掉（原来那份「回退两次」就是这里漏的）
                 if (layer == "detail" && !detailEntryCleared && samePage(url, detailEntryUrl)) {
-                    detailEntryCleared = true
                     view.post {
-                        if (samePage(view.url ?: "", detailEntryUrl)) view.clearHistory()
+                        // 只有 post 真正执行、且页面仍停在入口页时才清历史并置位；
+                        // 中间若被导航打断，标志保持 false，回到入口页时会再试
+                        if (!detailEntryCleared && samePage(view.url ?: "", detailEntryUrl)) {
+                            detailEntryCleared = true
+                            view.clearHistory()
+                        }
                     }
                 }
 

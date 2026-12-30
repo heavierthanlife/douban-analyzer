@@ -60,6 +60,32 @@ class KeepAliveService : Service() {
         super.onDestroy()
     }
 
+    /**
+     * Android 14（shortService）/ Android 15+（dataSync 6 小时上限）前台服务超时回调。
+     * 系统只给几秒宽限，必须尽快 stopSelf，否则进程会被 RemoteServiceException 杀掉。
+     */
+    override fun onTimeout(startId: Int) {
+        handleSystemTimeout()
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        handleSystemTimeout()
+    }
+
+    private fun handleSystemTimeout() {
+        desiredActive = false
+        pendingStart = false
+        pendingSince = 0L
+        pendingText = ""
+        runningInstance = null
+        lastNotificationText = ""
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {
+        }
+        stopSelf()
+    }
+
     /** 用户从最近任务划掉 App：引擎 WebView 已销毁，保活服务不能继续挂假通知 */
     override fun onTaskRemoved(rootIntent: Intent?) {
         desiredActive = false

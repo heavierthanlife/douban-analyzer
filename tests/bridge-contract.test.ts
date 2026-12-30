@@ -241,6 +241,37 @@ describe('Android 宿主生命周期与并发回归契约', () => {
     expect(keep).toContain('stopSelf()');
   });
 
+  it('KeepAliveService 覆盖 Android 14/15 前台服务超时回调并立即自停', () => {
+    const keep = readFileSync(KEEP_KT, 'utf8');
+    expect(keep).toContain('override fun onTimeout(startId: Int)');
+    expect(keep).toContain('override fun onTimeout(startId: Int, fgsType: Int)');
+    expect(keep).toContain('private fun handleSystemTimeout()');
+    expect(keep).toContain('desiredActive = false');
+    expect(keep).toContain('stopForeground(STOP_FOREGROUND_REMOVE)');
+    expect(keep).toContain('stopSelf()');
+  });
+
+  it('详情层清历史只在 post 真正执行且仍是入口页时置位，导航打断后可重试', () => {
+    const main = readFileSync(MAIN_KT, 'utf8');
+    const blockStart = main.indexOf('if (layer == "detail" && !detailEntryCleared');
+    expect(blockStart).toBeGreaterThan(-1);
+    const blockEnd = main.indexOf('view.clearHistory()', blockStart);
+    const block = main.slice(blockStart, blockEnd);
+    expect(block).toContain('view.post');
+    expect(block).toContain('if (!detailEntryCleared && samePage(view.url ?: "", detailEntryUrl))');
+    // detailEntryCleared = true 必须在 view.post 之后，且受同一个 samePage 条件保护
+    expect(block.indexOf('detailEntryCleared = true')).toBeGreaterThan(block.indexOf('view.post'));
+  });
+
+  it('IO 提交统一走 submitIo（release 后并发提交不会抛 RejectedExecutionException）', () => {
+    const bridge = bridgeSource();
+    expect(bridge).toContain('private fun submitIo(task: () -> Unit): Boolean');
+    expect(bridge).toContain('if (released) return false');
+    // 全类只在 submitIo 内部直接调用 ioExecutor.execute；其余入口走 submitIo { ... }
+    expect((bridge.match(/ioExecutor\.execute\(/g) ?? []).length).toBe(1);
+    expect((bridge.match(/submitIo \{/g) ?? []).length).toBeGreaterThanOrEqual(4);
+  });
+
   it('Background 消息并发时按消息携带 senderTabId，不再使用全局 currentSenderTabId', () => {
     const src = readFileSync(join(ROOT, 'src/background/index.ts'), 'utf8');
     expect(src).not.toContain('currentSenderTabId');

@@ -222,6 +222,22 @@ class BridgeHost(
         }
     }
 
+    /**
+     * 统一向 IO 线程池提交任务。
+     *
+     * release() 会 shutdownNow()，如果先检查 released 再直接 execute，中间仍有竞态会抛
+     * RejectedExecutionException（桥线程/工作线程未兜底）。这里把提交本身包住。
+     */
+    private fun submitIo(task: () -> Unit): Boolean {
+        if (released) return false
+        return try {
+            ioExecutor.execute(task)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun storageGet(keysJson: String): String {
         val trimmed = keysJson.trim()
         val sb = StringBuilder(256)
@@ -618,7 +634,7 @@ class BridgeHost(
         val isImage = cleanMime.startsWith("image/", ignoreCase = true)
 
         fun doWrite() {
-            ioExecutor.execute {
+            submitIo {
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         val resolver = context.contentResolver
@@ -716,7 +732,7 @@ class BridgeHost(
 
     fun saveDownload(filename: String, mime: String, base64Data: String) {
         if (released) return
-        ioExecutor.execute {
+        submitIo {
             val bytes = try {
                 Base64.decode(base64Data, Base64.DEFAULT)
             } catch (_: Exception) {
@@ -738,7 +754,7 @@ class BridgeHost(
             return
         }
 
-        ioExecutor.execute {
+        submitIo {
             var fetchedBytes: ByteArray? = null
             var fetchedMime = ""
             var usedUrl = candidates.first()
@@ -833,7 +849,7 @@ class BridgeHost(
             return
         }
         showToast("正在下载…")
-        ioExecutor.execute {
+        submitIo {
             val candidates = buildDoubanImageCandidates(trimmed)
             var fetchedBytes: ByteArray? = null
             var respMime = mimeType.orEmpty()

@@ -312,7 +312,7 @@ node .tmp/live-check.mjs 506773403
 
 会打印真实楼层的抓取结果、统计、类型判别与分段数。
 
-Android 独立 App（WebView 壳，当前 **v197**；与扩展 v3.8.0 是两套版本号）：
+Android 独立 App（WebView 壳，当前 **v198**；与扩展 v3.8.0 是两套版本号）：
 
 ```bash
 npm run build:app     # full + reader，产物分别进 android/app/src/full/assets/web/、android/app/src/reader/assets/web/
@@ -346,8 +346,13 @@ scripts/fetch-apk.sh --reader # 取 reader APK -> .tmp_apk/app-reader.apk
   纯网页浏览（不注入页面脚本，避免对着空壳桥报错）。`tests/bridge-contract.test.ts` 增加源码断言
   （无 `addJavascriptInterface`、主 frame/来源校验、门面与 dispatch 覆盖接口方法），并新增
   `tests/android-bridge-message.test.ts` 覆盖消息协议。
-- 版本状态：`main` 与 `build-apk` 当前都是 v197；已有 tag/Release 为
-  `v0.1-beta.189`、`v0.1-beta.191`、`v0.1-beta.193-reader`，尚无 v194/v195/v196/v197 tag/Release。
+- v198 生命周期收尾：详情层清历史改为 `view.post` 真正执行且页面仍在入口页时才置
+  `detailEntryCleared`（导航打断后可重试，不再出现返回两次才关层）；`KeepAliveService`
+  覆盖 Android 14/15 的 `onTimeout` 回调并立即 `stopSelf`，避免 `dataSync` 6 小时上限触发
+  `RemoteServiceException`；`BridgeHost` 的 IO 任务统一走 `submitIo`，Activity 释放后并发提交
+  不再抛 `RejectedExecutionException`。
+- 版本状态：`main` 与 `build-apk` 当前都是 v198；已有 tag/Release 为
+  `v0.1-beta.189`、`v0.1-beta.191`、`v0.1-beta.193-reader`，尚无 v194–v198 tag/Release。
 - 签名：release 目前仍使用仓库内 `android/app/debug-signing.p12`（debug 签名）；
   迁移私有 Release keystore 尚未完成。
 
