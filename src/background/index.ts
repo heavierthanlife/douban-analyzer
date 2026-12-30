@@ -468,6 +468,7 @@ function safePost(port: Port, msg: unknown): void {
  */
 function setupFollowupPort(port: Port): void {
   let aborter: AbortController | null = null;
+  let runSeq = 0;
   port.onMessage.addListener((msg: { action?: string; topicId?: string; question?: string; scope?: string }) => {
     if (msg?.action === 'cancel') {
       aborter?.abort();
@@ -476,12 +477,16 @@ function setupFollowupPort(port: Port): void {
     if (msg?.action !== 'ask') return;
     aborter?.abort();
     aborter = new AbortController();
-    void runFollowup(port, msg, aborter).catch((err) => {
+    const runId = ++runSeq;
+    const isCurrent = (): boolean => runId === runSeq;
+    void runFollowup(port, msg, aborter, isCurrent).catch((err) => {
+      if (!isCurrent()) return;
       safePost(port, { type: 'error', error: err instanceof Error ? err.message : String(err) });
     });
   });
   port.onDisconnect.addListener(() => {
     aborter?.abort();
+    runSeq++;
     void chrome.runtime.lastError;
   });
 }
@@ -498,20 +503,26 @@ async function runFollowup(
   port: Port,
   msg: { topicId?: string; question?: string; scope?: string },
   aborter: AbortController,
+  isCurrent: () => boolean,
 ): Promise<void> {
+  // 连续 ask 时上一轮可能还在 catch/收尾：runId 过期的那一轮一律不再写这个 port，
+  // 否则旧的「已停止」会落到新一次回答里
+  const post = (payload: unknown): void => {
+    if (isCurrent()) safePost(port, payload);
+  };
   const question = String(msg.question ?? '').trim();
   const topicId = String(msg.topicId ?? '').trim();
   if (!question) {
-    safePost(port, { type: 'error', error: '问题不能为空' });
+    post({ type: 'error', error: '问题不能为空' });
     return;
   }
   if (!topicId) {
-    safePost(port, { type: 'error', error: '找不到当前帖子' });
+    post({ type: 'error', error: '找不到当前帖子' });
     return;
   }
   const config = await loadConfig(storage);
   if (config.analysis.followupEnabled === false) {
-    safePost(port, {
+    post({
       type: 'error',
       error: '追问已在设置里关闭。想用的话去设置页打开「允许追问」',
     });
@@ -519,7 +530,7 @@ async function runFollowup(
   }
   const preset = resolvePreset(config);
   if (!(await hasPermissionSafe(preset.baseUrl))) {
-    safePost(port, {
+    post({
       type: 'error',
       error: `还没有授权访问 ${originPattern(preset.baseUrl)}：先在设置里点「保存并授权」`,
     });
@@ -531,7 +542,7 @@ async function runFollowup(
   const tabId = port.sender?.tab?.id;
   const client = new DoubanClient({ fetchImpl: doubanFetchVia(tabId) });
 
-  safePost(port, { type: 'status', message: '抓取楼层…' });
+  post({ type: 'status', message: '抓取楼层…' });
   const threadIds: string[] = [];
   const threadTitles = new Map<string, string>();
   const notes: string[] = [];
@@ -584,7 +595,7 @@ async function runFollowup(
   // 没有任何可查的楼：这帖还没分析过（或已关闭），要求先跑分析
   if (threadIds.length === 0) {
     const entry = await history.get(topicId);
-    safePost(port, {
+    post({
       type: 'error',
       error: entry
         ? '这帖的历史还在，但现在抓不到楼层（可能已被关闭、折叠或需要登录）'
@@ -619,7 +630,7 @@ async function runFollowup(
   if (skipped.length > 0) notes.push(`${skipped.length} 个帖子没有可读楼层，已跳过`);
   const picked = floors.slice(0, maxFloors);
   if (picked.length === 0) {
-    safePost(port, {
+    post({
       type: 'error',
       error: mainOk
         ? '没有找到和问题相关的楼层（帖子可能已被关闭、折叠或需要登录）'
@@ -638,7 +649,7 @@ async function runFollowup(
       ? { headline: entry.result.headline, topics: entry.result.topics.map((t) => t.entity) }
       : undefined,
   });
-  safePost(port, {
+  post({
     type: 'status',
     message: `检索到 ${picked.length} 层相关楼层，正在回答…`,
     floors: picked.length,
@@ -664,17 +675,17 @@ async function runFollowup(
       { timeoutMs: 120_000 },
     )) {
       answer += delta;
-      safePost(port, { type: 'token', text: delta });
+      post({ type: 'token', text: delta });
     }
   } catch (err) {
     if (aborter.signal.aborted) {
-      safePost(port, { type: 'error', error: '已停止' });
+      post({ type: 'error', error: '已停止' });
       return;
     }
     throw err;
   }
 
-  safePost(port, {
+  post({
     type: 'done',
     answer,
     citations: extractFloorCitations(answer, picked),
