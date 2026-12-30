@@ -48,6 +48,10 @@ export interface AndroidBridgeApi {
   evalAsset?(assetName: string): void;
   /** 原生工作线程直连下载原图并写入系统相册（免除多层 Base64 往返与图床防盗链问题） */
   downloadImage?(reqId: string, url: string): void;
+  /** 复制文本到系统剪贴板（WebView 内 navigator.clipboard 常不可用） */
+  copyText?(text: string): void;
+  /** 拉起系统分享面板（微信 / QQ / 其他） */
+  shareText?(title: string, text: string): void;
 }
 
 declare global {

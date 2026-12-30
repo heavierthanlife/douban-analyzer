@@ -10,6 +10,7 @@ import {
   switchDoubanLoginTab,
 } from '../src/app/native-ui/login-shell.js';
 import { installNativeViews } from '../src/app/native-ui/native-views.js';
+import { installDoubanCleaner } from '../src/app/douban-clean.js';
 
 function createDesktopLoginDom(opts?: {
   url?: string;
@@ -243,7 +244,7 @@ describe('login-shell 豆瓣登录页准原生包裹层', () => {
       body.classList.add('login-quick');
     });
 
-    await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 80));
     expect(qrClicked).toBe(true);
     expect(loading.hidden).toBe(true);
     expect(doc.getElementById('da-login-qr-tools')!.hidden).toBe(false);
@@ -343,6 +344,29 @@ describe('login-shell 豆瓣登录页准原生包裹层', () => {
     doc.querySelector<HTMLButtonElement>('[data-lact="orig"]')!.click();
     expect(onOrig).toHaveBeenCalledTimes(1);
     h2.destroy();
+  });
+
+  it('深色主题下原网页净化器整页跳过登录页，不会给二维码白底写入内联深色样式', () => {
+    const dom = createDesktopLoginDom({
+      qrImgSrc: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    });
+    const doc = dom.window.document;
+    (dom.window as unknown as { __DA_ANDROID__?: unknown }).__DA_ANDROID__ = {
+      getNativeUiMode: () => true,
+      getDarkMode: () => true,
+      getResponsiveMode: () => true,
+    };
+    installNativeViews();
+    installDoubanCleaner();
+
+    expect(doc.documentElement.classList.contains('da-app-dark')).toBe(false);
+    expect(doc.querySelector('[data-da-darkened]')).toBeNull();
+    expect(doc.getElementById('da-app-clean-style')).toBeNull();
+    expect(doc.getElementById('da-app-responsive-style')).toBeNull();
+
+    // 登录页自己的暗色主题仍由 login-shell 负责
+    expect(doc.documentElement.getAttribute('data-da-login-theme')).toBe('dark');
+    expect(doc.getElementById('da-login-skin-style')).toBeTruthy();
   });
 
   it('Android 宿主与 reader 变体契约：登录页走桌面 UA、离开登录页立刻刷 Cookie、双版本共用', () => {

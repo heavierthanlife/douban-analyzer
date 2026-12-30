@@ -312,7 +312,7 @@ node .tmp/live-check.mjs 506773403
 
 会打印真实楼层的抓取结果、统计、类型判别与分段数。
 
-Android 独立 App（WebView 壳，当前 **v194**；与扩展 v3.8.0 是两套版本号）：
+Android 独立 App（WebView 壳，当前 **v195**；与扩展 v3.8.0 是两套版本号）：
 
 ```bash
 npm run build:app     # full + reader，产物分别进 android/app/src/full/assets/web/、android/app/src/reader/assets/web/
@@ -330,8 +330,12 @@ scripts/fetch-apk.sh --reader # 取 reader APK -> .tmp_apk/app-reader.apk
 - 能力：登录页桌面 SPA 三段切换（短信/密码/扫码）与二维码存相册（v194）；图床 418
   修复 + 原生写入 `Pictures/DoubanAI`（v191）；旧末页残页修复（v192）；v189–v190
   性能与稳定性修复；reader 另有本楼统计/图墙/只看 TA/离线导出。
-- 版本状态：`main` 与 `build-apk` 当前都是 v194；已有 tag/Release 为
-  `v0.1-beta.189`、`v0.1-beta.191`、`v0.1-beta.193-reader`，尚无 v194 tag/Release。
+- 全量复查打磨（v195）：导出保留段落换行并转义 Markdown 里的伪 HTML；跨年帖时间/热度桶
+  修正；筛选状态下搜索与高赞跳楼自动恢复全楼；图片协议白名单与表情误开灯箱修复；reader
+  产物真正 DCE 掉 AI 入口代码并用现场构建测试守住；原生桥补上 copyText/shareText，Activity
+  销毁释放 OkHttp/线程池/保活服务，Cookie flush 移出主线程，消息并发不再串 tabId。
+- 版本状态：`main` 与 `build-apk` 当前都是 v195；已有 tag/Release 为
+  `v0.1-beta.189`、`v0.1-beta.191`、`v0.1-beta.193-reader`，尚无 v194/v195 tag/Release。
 - 签名：release 目前仍使用仓库内 `android/app/debug-signing.p12`（debug 签名）；
   迁移私有 Release keystore 尚未完成。
 

@@ -8,6 +8,7 @@
 import { escapeHtml } from '../../shared/text.js';
 import { openLightbox } from './lightbox.js';
 import {
+  HOT_LIKE_MIN,
   collectTopicGallery,
   computeTopicInsights,
   highlightSearchText,
@@ -2454,11 +2455,13 @@ function toggleDarkEverywhere(nextDark: boolean): void {
 
 declare const __DA_READER_ONLY__: boolean | undefined;
 
-/** 是否为「纯豆瓣浏览器」变体（零 AI 入口、零 AI 面板加载，强化内置统计/查看/离线导出） */
-function isReaderOnlyMode(): boolean {
-  if (typeof __DA_READER_ONLY__ !== 'undefined' && __DA_READER_ONLY__) return true;
-  return Boolean((window as unknown as { __DA_READER_ONLY__?: boolean }).__DA_READER_ONLY__);
-}
+/*
+ * 纯豆瓣浏览器变体判定（必须内联写在 AI 入口的调用点上）：
+ *  - esbuild reader 构建把 __DA_READER_ONLY__ 定义为 true，像下面这样内联的表达式会被常量折叠，
+ *    AI 入口分支连同「AI 总结 / 批量分析 / 词典」模板字符串一起被 DCE 掉；
+ *  - 运行时保留 window.__DA_READER_ONLY__ 判断，方便单测与旧注入方式。
+ * 不要抽成函数或模块级变量：esbuild 不会跨函数/变量折叠，AI 字符串会残留在 reader 产物里。
+ */
 
 function saveTextDownload(shadow: ShadowRoot, filename: string, mime: string, text: string): void {
   const bridge = (window as unknown as { __DA_ANDROID__?: { saveDownload?: (n: string, m: string, b: string) => void } })
@@ -2484,7 +2487,7 @@ function saveTextDownload(shadow: ShadowRoot, filename: string, mime: string, te
 }
 
 function openAiPanel(tab: 'panel' | 'history' | 'batch' | 'lexicon' = 'panel'): void {
-  if (isReaderOnlyMode()) return;
+  if ((typeof __DA_READER_ONLY__ !== 'undefined' && __DA_READER_ONLY__ === true) || Boolean((window as unknown as { __DA_READER_ONLY__?: boolean }).__DA_READER_ONLY__)) return;
   const pick = (): ((t?: 'panel' | 'history' | 'batch' | 'lexicon') => void) | undefined =>
     (window as unknown as { __daOpenPanel?: (t?: 'panel' | 'history' | 'batch' | 'lexicon') => void }).__daOpenPanel;
   const fn = pick();
@@ -3131,6 +3134,11 @@ function renderTopicShell(
 
   const jumpToSearchHit = (cid: string): void => {
     searchOpen = false;
+    // 搜索结果来自全楼，命中可能被当前筛选（只看楼主/只看TA 等）隐藏：先恢复全楼再定位
+    if (filter !== 'all' && flatComments().some((c) => c.cid === cid)) {
+      filter = 'all';
+      showMiniToast(shadow, '已恢复全楼以显示该楼层');
+    }
     paint();
     const raf =
       window.requestAnimationFrame ?? ((cb: FrameRequestCallback) => window.setTimeout(cb, 16));
@@ -3203,7 +3211,7 @@ function renderTopicShell(
     } else if (filter === 'images') {
       view = flat.filter((c) => c.images.length > 0);
     } else if (filter === 'hot') {
-      view = flat.filter((c) => c.likes > 0).sort((a, b) => b.likes - a.likes || a.floor - b.floor);
+      view = flat.filter((c) => c.likes >= HOT_LIKE_MIN).sort((a, b) => b.likes - a.likes || a.floor - b.floor);
     } else if (typeof filter === 'object' && filter.kind === 'author') {
       const targetKey = filter.authorKey;
       view = flat.filter((c) => speakerKeyOf(c) === targetKey);
@@ -3334,7 +3342,7 @@ function renderTopicShell(
           ${jumpMode ? '<div class="nu-jump-hint">定位查看中 · 这次进楼不记阅读进度</div>' : ''}
           <div class="nu-sticky nu-topic-bar">
             ${
-              isReaderOnlyMode()
+              (typeof __DA_READER_ONLY__ !== 'undefined' && __DA_READER_ONLY__ === true) || Boolean((window as unknown as { __DA_READER_ONLY__?: boolean }).__DA_READER_ONLY__)
                 ? '<button class="nu-chip ai" data-act="stats">📊 统计</button>'
                 : '<button class="nu-chip ai" data-act="ai">AI 总结</button>'
             }
@@ -4154,7 +4162,9 @@ function renderTopicShell(
 
   const syncPageChip = (): void => {
     const chip = wrap.querySelector<HTMLElement>('[data-act="page-pick"]');
-    if (chip) chip.textContent = `第 ${visiblePageNo()}/${totalPages} 页`;
+    if (!chip) return;
+    const next = `第 ${visiblePageNo()}/${totalPages} 页`;
+    if (chip.textContent !== next) chip.textContent = next;
   };
 
   const closeSheets = (): void => {
@@ -4425,7 +4435,8 @@ function renderTopicShell(
         void cacheAllMissingPages((done, total) => {
           cacheBtn.textContent = `缓存中 ${done}/${total}…`;
         }).then(() => {
-          openStatsSheet();
+          // 用户中途关掉抽屉时不要把抽屉又弹回来
+          if (body.isConnected) openStatsSheet();
         });
         return;
       }
@@ -4515,7 +4526,7 @@ function renderTopicShell(
         void cacheAllMissingPages((done, total) => {
           btn.textContent = `⚡ 正在缓存全楼 ${done}/${total}…`;
         }).then(() => {
-          openExportSheet();
+          if (body.isConnected) openExportSheet();
         });
         return;
       }
@@ -4668,7 +4679,14 @@ function renderTopicShell(
   };
 
   const jumpToComment = (cid: string): boolean => {
-    const el = wrap.querySelector<HTMLElement>(`.nu-comment[data-cid="${cid}"]`);
+    let el = wrap.querySelector<HTMLElement>(`.nu-comment[data-cid="${cid}"]`);
+    if (!el && filter !== 'all' && flatComments().some((c) => c.cid === cid)) {
+      // 目标楼层其实已加载，只是被筛选隐藏了：恢复全楼后再定位，别误报「不在已缓存页」
+      filter = 'all';
+      paint();
+      el = wrap.querySelector<HTMLElement>(`.nu-comment[data-cid="${cid}"]`);
+      if (el) showMiniToast(shadow, '已恢复全楼以显示该楼层');
+    }
     if (!el) return false;
     flashComment(el);
     return true;
@@ -4695,7 +4713,7 @@ function renderTopicShell(
   /** 🔥 高赞前 5：只在抽屉里看排名，绝不替换楼层本来的顺序 */
   const openHotSheet = (): void => {
     const top = flatComments()
-      .filter((c) => c.likes > 0)
+      .filter((c) => c.likes >= HOT_LIKE_MIN)
       .sort((a, b) => b.likes - a.likes)
       .slice(0, 5);
     if (top.length === 0) {
@@ -4842,7 +4860,7 @@ function renderTopicShell(
     if (!btn) return;
     const sh = document.documentElement?.scrollHeight ?? 0;
     const nearBottom = (window.scrollY || 0) + (window.innerHeight || 0) >= sh - 600;
-    btn.hidden = nearBottom;
+    if (btn.hidden !== nearBottom) btn.hidden = nearBottom;
   };
 
   // 投票选项：单选/多选都由我们自己管（重绘后仍保留选择）
@@ -4874,8 +4892,10 @@ function renderTopicShell(
       ev.preventDefault();
       const url = img.getAttribute('data-da-img') || img.src;
       const imgs = allImages();
-      const idx = Math.max(0, imgs.indexOf(url));
-      openLightbox(imgs, idx);
+      const idx = imgs.indexOf(url);
+      // 表情/图标或引用缩略图可能不在 images 列表里：只单独预览这张，绝不能钳到 0 打开第一张无关实拍图
+      if (idx >= 0) openLightbox(imgs, idx);
+      else if (url) openLightbox([url], 0);
       return;
     }
 
@@ -6056,8 +6076,8 @@ function renderGroupShell(
               : ''
           }
           <button class="nu-chip ${eliteOnly ? 'on' : ''}" data-gact="elite" title="只看加精的帖子">✨ 精华</button>
-          ${initial.isSpecificGroup && !isReaderOnlyMode() ? '<button class="nu-chip" data-gact="lexicon">📖 词典</button>' : ''}
-          ${initial.isSpecificGroup && !isReaderOnlyMode() ? '<button class="nu-chip ai" data-gact="batch">批量分析</button>' : ''}
+          ${initial.isSpecificGroup && !((typeof __DA_READER_ONLY__ !== 'undefined' && __DA_READER_ONLY__ === true) || Boolean((window as unknown as { __DA_READER_ONLY__?: boolean }).__DA_READER_ONLY__)) ? '<button class="nu-chip" data-gact="lexicon">📖 词典</button>' : ''}
+          ${initial.isSpecificGroup && !((typeof __DA_READER_ONLY__ !== 'undefined' && __DA_READER_ONLY__ === true) || Boolean((window as unknown as { __DA_READER_ONLY__?: boolean }).__DA_READER_ONLY__)) ? '<button class="nu-chip ai" data-gact="batch">批量分析</button>' : ''}
           <button class="nu-chip" data-gact="theme" title="主题">🎨 ${themeById(themeName).label}</button>
         </div>
       </div>
@@ -7060,9 +7080,13 @@ const MINE_SYNC_AT_KEY = 'da_mine_last_sync_v1';
 
 function toBase64Utf8(text: string): string {
   const bytes = new TextEncoder().encode(text);
-  let bin = '';
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin);
+  // 分块转换：逐字节 += 在几千层导出（几百 KB）时会明显卡主线程；一次性展开又可能爆调用栈
+  const chunks: string[] = [];
+  const STEP = 16_384;
+  for (let i = 0; i < bytes.length; i += STEP) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + STEP)));
+  }
+  return btoa(chunks.join(''));
 }
 
 /**

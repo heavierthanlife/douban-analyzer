@@ -12,6 +12,8 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'esbuild.mjs'
+      - 'tests/**'
+      - 'tsconfig.json'
       - '.github/workflows/build-apk.yml'
 
 permissions:

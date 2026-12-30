@@ -69,6 +69,9 @@ class BridgeHost(
 
     /** 将 v189 写入的 "\u0000raw:"（含 XML 1.0 非法 NUL 字节）一次性平滑迁回可见 ASCII 前缀 */
     private fun migrateLegacyNulPrefixes() {
+        // 只在升级后第一次启动扫描一次全量 key；之后用布尔标记跳过，避免每次冷启动 O(n) 遍历
+        val migrationKey = "da_migration_nul_prefix_v1"
+        if (prefs.getBoolean(migrationKey, false)) return
         try {
             val all = prefs.all
             var editor: SharedPreferences.Editor? = null
@@ -79,10 +82,45 @@ class BridgeHost(
                     ed.putString(k, RAW_JSON_PREFIX + s.substring(LEGACY_NUL_RAW_PREFIX.length))
                 }
             }
-            editor?.apply()
+            (editor ?: prefs.edit()).putBoolean(migrationKey, true).apply()
         } catch (_: Exception) {
         }
     }
+
+    /** Activity 销毁时调用：取消所有请求、关闭线程池、丢弃主线程回调，避免泄漏 Activity/WebView */
+    fun release() {
+        if (released) return
+        released = true
+        try {
+            activeCalls.values.forEach { it.cancel() }
+        } catch (_: Exception) {
+        }
+        activeCalls.clear()
+        try {
+            httpClient.dispatcher.cancelAll()
+        } catch (_: Exception) {
+        }
+        pendingToEngine.clear()
+        portSource.clear()
+        userAgentByRole.clear()
+        try {
+            ioExecutor.shutdownNow()
+        } catch (_: Exception) {
+        }
+        mainHandler.removeCallbacksAndMessages(null)
+        mainWebView = null
+        detailWebView = null
+        mineWebView = null
+        optionsWebView = null
+        engineWebView = null
+    }
+
+    fun setUserAgentFor(role: String, ua: String) {
+        currentUserAgent = ua
+        userAgentByRole[role] = ua
+    }
+
+    private fun currentUserAgentFor(role: String): String = userAgentByRole[role] ?: currentUserAgent
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -95,6 +133,12 @@ class BridgeHost(
     /** 最近观察到的写请求（方法 + URL），用来学「豆瓣把图传到哪」这类未知接口 */
     private val portSource = ConcurrentHashMap<String, String>()
     private val pendingToEngine = ConcurrentLinkedQueue<String>()
+
+    /** Activity 销毁后置位：阻止 evalJs / 新请求再触碰已销毁的 WebView */
+    @Volatile private var released: Boolean = false
+
+    /** 按 WebView 角色记录各自 UA（登录/注册页与主站页 UA 不同时，原生 HTTP 用对应层 UA） */
+    private val userAgentByRole = ConcurrentHashMap<String, String>()
 
     @Volatile var engineReady: Boolean = false
     @Volatile var mainWebView: WebView? = null
@@ -128,7 +172,6 @@ class BridgeHost(
         }
     }
 
-@JavascriptInterface
     fun setChromeTheme(theme: String) {
         val name = theme.trim().lowercase()
         if (name.isBlank()) return
@@ -170,14 +213,17 @@ class BridgeHost(
     }
 
     private fun evalJs(target: WebView?, call: String) {
-        if (target == null) return
+        if (target == null || released) return
         mainHandler.post {
-            target.evaluateJavascript(call, null)
+            if (released) return@post
+            try {
+                target.evaluateJavascript(call, null)
+            } catch (_: Exception) {
+            }
         }
     }
 
     fun storageGet(keysJson: String): String {
-        val all = prefs.all
         val trimmed = keysJson.trim()
         val sb = StringBuilder(256)
         sb.append('{')
@@ -191,7 +237,8 @@ class BridgeHost(
         }
 
         if (trimmed == "null" || trimmed.isEmpty()) {
-            for ((k, raw) in all) {
+            // 只有确实要全量 dump 时才遍历整个 prefs
+            for ((k, raw) in prefs.all) {
                 appendEntry(k, raw)
             }
             sb.append('}')
@@ -206,10 +253,14 @@ class BridgeHost(
         } else {
             keys.add(trimmed)
         }
+        // 指定 key 时直接按 key 读取，不再先把整个 SharedPreferences 拷贝成 Map（冷启动读主题更快）
         for (k in keys) {
-            if (all.containsKey(k)) {
-                appendEntry(k, all[k])
+            val raw = try {
+                prefs.getString(k, null)
+            } catch (_: Exception) {
+                null
             }
+            if (raw != null) appendEntry(k, raw)
         }
         sb.append('}')
         return sb.toString()
@@ -278,10 +329,12 @@ class BridgeHost(
     }
 
     private fun dispatchToEngine(jsCall: String) {
-        if (!BuildConfig.ENABLE_AI) return
+        if (!BuildConfig.ENABLE_AI || released) return
         if (engineReady && engineWebView != null) {
             evalJs(engineWebView, jsCall)
         } else {
+            // engine 长期未就绪时不让队列无限增长
+            if (pendingToEngine.size >= 200) pendingToEngine.poll()
             pendingToEngine.add(jsCall)
         }
     }
@@ -341,6 +394,7 @@ class BridgeHost(
         body: String,
         includeDoubanCookies: Boolean
     ) {
+        if (released) return
         val target = webViewFor(callerRole)
         val qId = JSONObject.quote(reqId)
 
@@ -385,7 +439,7 @@ class BridgeHost(
                     builder.header("Cookie", cookie)
                 }
             }
-            val ua = currentUserAgent
+            val ua = currentUserAgentFor(callerRole)
             if (!hasUserAgent && ua.isNotBlank()) {
                 builder.header("User-Agent", ua)
             }
@@ -662,6 +716,7 @@ class BridgeHost(
     }
 
     fun saveDownload(filename: String, mime: String, base64Data: String) {
+        if (released) return
         ioExecutor.execute {
             val bytes = try {
                 Base64.decode(base64Data, Base64.DEFAULT)
@@ -675,6 +730,7 @@ class BridgeHost(
 
     /** 原生直连下载原图并存入系统相册（自带豆瓣 Referer/UA 与过期的 nenya 签名域名自动降级重试） */
     fun downloadImage(callerRole: String, reqId: String, url: String) {
+        if (released) return
         val target = webViewFor(callerRole)
         val qId = JSONObject.quote(reqId)
         val candidates = buildDoubanImageCandidates(url)
@@ -692,7 +748,7 @@ class BridgeHost(
             for (candidate in candidates) {
                 try {
                     val reqBuilder = Request.Builder().url(candidate).get()
-                    val ua = currentUserAgent
+                    val ua = currentUserAgentFor(callerRole)
                     if (ua.isNotBlank()) reqBuilder.header("User-Agent", ua)
                     if (DoubanRouter.isDoubanHost(candidate) || DoubanRouter.isDoubanCdnHost(candidate)) {
                         reqBuilder.header("Referer", "https://www.douban.com/group/")
@@ -860,7 +916,7 @@ class BridgeHost(
     }
 
     fun setKeepAlive(active: Boolean, text: String) {
-        if (!BuildConfig.ENABLE_AI) return
+        if (!BuildConfig.ENABLE_AI || released) return
         mainHandler.post {
             try {
                 KeepAliveService.update(context, active, text)
@@ -873,8 +929,10 @@ class BridgeHost(
      * 复制文本到剪贴板。
      * 页面侧优先用这个（WebView 里 navigator.clipboard 有时没权限），
      * 拿到就返回，拿不到页面会自己退回 execCommand。
+     *
+     * 注意：真正暴露给网页的是 JsBridgeEndpoint，endpoint 必须转发本方法；
+     * BridgeHost 上的方法不再加 @JavascriptInterface（它不会注册到 WebView）。
      */
-    @JavascriptInterface
     fun copyText(text: String) {
         if (text.isBlank()) return
         mainHandler.post {
@@ -889,7 +947,6 @@ class BridgeHost(
     }
 
     /** 系统分享面板（微信 / QQ / 其他），文本里已经带好标题与链接 */
-    @JavascriptInterface
     fun shareText(title: String, text: String) {
         if (text.isBlank()) return
         mainHandler.post {
@@ -1054,4 +1111,12 @@ class JsBridgeEndpoint(
     /** 原生工作线程直连下载原图并写入系统相册 */
     @JavascriptInterface
     fun downloadImage(reqId: String, url: String) = host.downloadImage(role, reqId, url)
+
+    /** 复制文本到系统剪贴板（页面侧 navigator.clipboard 在 WebView 内常不可用） */
+    @JavascriptInterface
+    fun copyText(text: String) = host.copyText(text)
+
+    /** 拉起系统分享面板（微信 / QQ / 其他） */
+    @JavascriptInterface
+    fun shareText(title: String, text: String) = host.shareText(title, text)
 }

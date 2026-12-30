@@ -111,12 +111,12 @@ export function extractQrImagePayload(img: HTMLImageElement | null): QrExportPay
   const src = (img.getAttribute('src') || img.src || '').trim();
   if (!src) return null;
 
-  // 1. 尝试带白边静区重绘到离屏 Canvas
+  // 1. 尝试带白边静区重绘到离屏 Canvas（必须等图片真正加载完，否则会画出一张空白二维码）
   try {
     const doc = img.ownerDocument;
     const w = img.naturalWidth || img.width || 240;
     const h = img.naturalHeight || img.height || 240;
-    if (doc && w > 0 && h > 0) {
+    if (doc && w > 0 && h > 0 && img.complete !== false && img.naturalWidth > 0) {
       const targetQr = Math.max(260, Math.min(480, Math.max(w, h)));
       const pad = 28;
       const canvas = doc.createElement('canvas');
@@ -1011,14 +1011,14 @@ export function mountLoginShell(onShowOriginal: () => void): LoginShellHandle {
     const backStart = doc.querySelector<HTMLElement>('a.start.icon-switch, .account-tab-switch-icon .start');
     if (backStart) {
       backStart.click();
-      setQrStatus('正在刷新二维码…');
       if (refreshTimer !== null) window.clearTimeout(refreshTimer);
       refreshTimer = window.setTimeout(() => {
         refreshTimer = null;
-        if (!destroyed) {
-          switchDoubanLoginTab('qr', doc);
-          syncFromDoubanDom();
-        }
+        if (destroyed) return;
+        switchDoubanLoginTab('qr', doc);
+        syncFromDoubanDom();
+        // 切回扫码态后再提示，避免被中间的 Tab 状态同步立刻清空
+        setQrStatus('正在刷新二维码…');
       }, 60);
     }
   };
@@ -1071,13 +1071,25 @@ export function mountLoginShell(onShowOriginal: () => void): LoginShellHandle {
     }
   });
 
-  // 8. 监听 React 异步挂载与 Tab 切换（只在 #app 内观察，开销极低）
+  // 8. 监听 React 异步挂载与 Tab 切换（只在 #app 内观察；rAF 合流避免输入时每个 class 变更都同步扫 DOM）
   const Observer =
     window.MutationObserver ?? (globalThis as { MutationObserver?: typeof MutationObserver }).MutationObserver;
   let observer: MutationObserver | null = null;
+  let syncQueued = false;
+  const scheduleSync = (): void => {
+    if (destroyed || syncQueued) return;
+    syncQueued = true;
+    const raf =
+      window.requestAnimationFrame ??
+      ((cb: FrameRequestCallback) => window.setTimeout(() => cb(Date.now()), 16));
+    raf(() => {
+      syncQueued = false;
+      syncFromDoubanDom();
+    });
+  };
   if (Observer) {
     observer = new Observer(() => {
-      syncFromDoubanDom();
+      scheduleSync();
     });
     const observeTarget = appRoot ?? doc.body;
     observer.observe(observeTarget, {

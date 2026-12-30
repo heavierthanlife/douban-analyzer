@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 
 /**
@@ -35,6 +36,7 @@ class KeepAliveService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
         pendingStart = false
+        pendingSince = 0L
         if (!desiredActive) {
             runningInstance = null
             lastNotificationText = ""
@@ -56,6 +58,21 @@ class KeepAliveService : Service() {
             pendingStart = false
         }
         super.onDestroy()
+    }
+
+    /** 用户从最近任务划掉 App：引擎 WebView 已销毁，保活服务不能继续挂假通知 */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        desiredActive = false
+        pendingStart = false
+        pendingText = ""
+        runningInstance = null
+        lastNotificationText = ""
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {
+        }
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
     }
 
     private fun updateNotificationInPlace(text: String) {
@@ -115,6 +132,9 @@ class KeepAliveService : Service() {
         private var pendingStart: Boolean = false
 
         @Volatile
+        private var pendingSince: Long = 0L
+
+        @Volatile
         private var pendingText: String = ""
 
         @Volatile
@@ -131,16 +151,26 @@ class KeepAliveService : Service() {
                     live.updateNotificationInPlace(text)
                     return
                 }
-                if (pendingStart) {
+                val now = SystemClock.elapsedRealtime()
+                if (pendingStart && now - pendingSince < 3000L) {
                     // 已发起异步启动，等待 onStartCommand 读取最新 pendingText，避免重复 IPC
                     return
                 }
                 pendingStart = true
+                pendingSince = now
                 val intent = Intent(context, KeepAliveService::class.java).putExtra(EXTRA_TEXT, text)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        context.startForegroundService(intent)
+                    } else {
+                        context.startService(intent)
+                    }
+                } catch (_: Exception) {
+                    // Android 12+ 后台启动 FGS 受限时会抛异常：必须复位状态，否则之后所有保活请求都被静默丢弃
+                    pendingStart = false
+                    pendingSince = 0L
+                    desiredActive = false
+                    pendingText = ""
                 }
             } else {
                 desiredActive = false
@@ -148,6 +178,7 @@ class KeepAliveService : Service() {
                 if (runningInstance != null) {
                     runningInstance = null
                     pendingStart = false
+                    pendingSince = 0L
                     lastNotificationText = ""
                     context.stopService(Intent(context, KeepAliveService::class.java))
                 }

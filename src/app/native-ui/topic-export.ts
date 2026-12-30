@@ -6,7 +6,7 @@
  *  - 单文件 HTML 内置简洁明暗样式 + 顶部统计概览 + 离线「只看楼主 / 关键词过滤」小工具，双击即可离线阅读。
  */
 import type { ParsedTopicComment, ParsedTopicPost } from './topic-parser.js';
-import { computeTopicInsights, stripHtmlTags } from './topic-stats.js';
+import { HOT_LIKE_MIN, computeTopicInsights, stripHtmlTags } from './topic-stats.js';
 
 export interface TopicExportOptions {
   loadedPages: number;
@@ -21,6 +21,33 @@ function escapeHtml(s: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+/** Markdown 里对正文/标题做 HTML 转义，防止评论中的 <script> / <img onerror> 被阅读器当标签执行 */
+function escapeMdHtml(s: string): string {
+  return (s || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function isHttpImageUrl(url: string): boolean {
+  return /^https?:\/\//i.test((url || '').trim());
+}
+
+/** 同一批评论在一份导出里只剥离一次 HTML（统计与正文共用缓存） */
+function makeTextExtractor(): (c: ParsedTopicComment) => string {
+  const cache = new WeakMap<ParsedTopicComment, string>();
+  return (c: ParsedTopicComment): string => {
+    const hit = cache.get(c);
+    if (hit !== undefined) return hit;
+    const text = stripHtmlTags(c.contentHtml);
+    cache.set(c, text);
+    return text;
+  };
+}
+
+function imageHtml(url: string): string {
+  if (!isHttpImageUrl(url)) return '';
+  const safe = escapeHtml(url);
+  return `<a href="${safe}" target="_blank" rel="noreferrer"><img src="${safe}" loading="lazy" alt=""></a>`;
 }
 
 function formatDateStamp(ts: number): string {
@@ -47,14 +74,15 @@ export function exportTopicMarkdown(
   opts: TopicExportOptions,
 ): string {
   const now = opts.exportedAt ?? Date.now();
+  const textOf = makeTextExtractor();
   const lines: string[] = [];
-  lines.push(`# ${post.title || '豆瓣话题'}`);
+  lines.push(`# ${escapeMdHtml(post.title || '豆瓣话题')}`);
   lines.push('');
   const metaParts: string[] = [];
-  if (post.groupName) metaParts.push(`- 小组：${post.groupName}`);
-  metaParts.push(`- 楼主：${post.authorName || '匿名'}${post.ipLocation ? `（${post.ipLocation}）` : ''}`);
-  if (post.createTime) metaParts.push(`- 发帖时间：${post.createTime}`);
-  if (post.url) metaParts.push(`- 原帖链接：${post.url}`);
+  if (post.groupName) metaParts.push(`- 小组：${escapeMdHtml(post.groupName)}`);
+  metaParts.push(`- 楼主：${escapeMdHtml(post.authorName || '匿名')}${post.ipLocation ? `（${escapeMdHtml(post.ipLocation)}）` : ''}`);
+  if (post.createTime) metaParts.push(`- 发帖时间：${escapeMdHtml(post.createTime)}`);
+  if (post.url) metaParts.push(`- 原帖链接：${escapeMdHtml(post.url)}`);
   metaParts.push(`- 导出范围：${comments.length} 层（已缓存 ${opts.loadedPages}/${opts.totalPages} 页）· 导出于 ${formatDateStamp(now)}`);
   lines.push(...metaParts, '');
 
@@ -62,14 +90,15 @@ export function exportTopicMarkdown(
     const ins = computeTopicInsights(post, comments, {
       loadedPages: opts.loadedPages,
       totalPages: opts.totalPages,
+      textOf,
     });
     const top5 = ins.topSpeakers
       .slice(0, 5)
-      .map((s) => `${s.authorName}${s.isOp ? '[楼主]' : ''}(${s.count}层/${s.sharePct}%)`)
+      .map((s) => `${escapeMdHtml(s.authorName)}${s.isOp ? '[楼主]' : ''}(${s.count}层/${s.sharePct}%)`)
       .join('、');
     const ip5 = ins.ipLocations
       .slice(0, 5)
-      .map((i) => `${i.location}(${i.count})`)
+      .map((i) => `${escapeMdHtml(i.location)}(${i.count})`)
       .join('、');
     lines.push('## 本楼统计');
     lines.push('');
@@ -83,36 +112,44 @@ export function exportTopicMarkdown(
 
   lines.push('## 主楼');
   lines.push('');
-  const opText = stripHtmlTags(post.contentHtml);
+  const opText = escapeMdHtml(stripHtmlTags(post.contentHtml));
   if (opText) lines.push(opText, '');
   if (post.images.length > 0) {
-    for (let i = 0; i < post.images.length; i += 1) {
-      lines.push(`![主楼配图${i + 1}](${post.images[i]})`);
+    let imgNo = 0;
+    for (const u of post.images) {
+      if (!isHttpImageUrl(u)) continue;
+      imgNo += 1;
+      lines.push(`![主楼配图${imgNo}](${u})`);
     }
-    lines.push('');
+    if (imgNo > 0) lines.push('');
   }
 
   lines.push(`## 回复（${comments.length} 层）`);
   lines.push('');
   for (const c of comments) {
     const header = [
-      `### #${c.floor} ${c.authorName || '匿名'}${c.isOp ? ' [楼主]' : ''}`,
-      c.createdAt || '',
-      c.ipLocation || '',
+      `### #${c.floor} ${escapeMdHtml(c.authorName || '匿名')}${c.isOp ? ' [楼主]' : ''}`,
+      escapeMdHtml(c.createdAt || ''),
+      escapeMdHtml(c.ipLocation || ''),
       c.likes > 0 ? `👍${c.likes}` : '',
     ]
       .filter(Boolean)
       .join(' · ');
     lines.push(header);
     if (c.quoteText) {
-      const qLine = c.quoteAuthor ? `> 引用 ${c.quoteAuthor}：${c.quoteText}` : `> 引用：${c.quoteText}`;
+      const qLine = c.quoteAuthor
+        ? `> 引用 ${escapeMdHtml(c.quoteAuthor)}：${escapeMdHtml(c.quoteText)}`
+        : `> 引用：${escapeMdHtml(c.quoteText)}`;
       lines.push(qLine);
     }
-    const body = stripHtmlTags(c.contentHtml);
+    const body = escapeMdHtml(textOf(c));
     if (body) lines.push(body);
     if (c.images.length > 0) {
-      for (let i = 0; i < c.images.length; i += 1) {
-        lines.push(`![#${c.floor}配图${i + 1}](${c.images[i]})`);
+      let imgNo = 0;
+      for (const u of c.images) {
+        if (!isHttpImageUrl(u)) continue;
+        imgNo += 1;
+        lines.push(`![#${c.floor}配图${imgNo}](${u})`);
       }
     }
     lines.push('');
@@ -127,14 +164,14 @@ export function exportTopicHtml(
   opts: TopicExportOptions,
 ): string {
   const now = opts.exportedAt ?? Date.now();
+  const textOf = makeTextExtractor();
   const ins = computeTopicInsights(post, comments, {
     loadedPages: opts.loadedPages,
     totalPages: opts.totalPages,
+    textOf,
   });
   const opBody = escapeHtml(stripHtmlTags(post.contentHtml)).replace(/\n/g, '<br>');
-  const opImgs = post.images
-    .map((u) => `<a href="${escapeHtml(u)}" target="_blank" rel="noreferrer"><img src="${escapeHtml(u)}" loading="lazy" alt=""></a>`)
-    .join('');
+  const opImgs = post.images.map((u) => imageHtml(u)).join('');
 
   const top5Html = ins.topSpeakers
     .slice(0, 8)
@@ -146,19 +183,20 @@ export function exportTopicHtml(
 
   const rowsHtml = comments
     .map((c) => {
-      const body = escapeHtml(stripHtmlTags(c.contentHtml)).replace(/\n/g, '<br>');
-      const imgs = c.images
-        .map((u) => `<a href="${escapeHtml(u)}" target="_blank" rel="noreferrer"><img src="${escapeHtml(u)}" loading="lazy" alt=""></a>`)
-        .join('');
+      const body = escapeHtml(textOf(c)).replace(/\n/g, '<br>');
+      const imgs = c.images.map((u) => imageHtml(u)).join('');
+      const safeFloor = escapeHtml(String(c.floor));
+      const safeLikes = escapeHtml(String(c.likes));
+      const hasValidImage = c.images.some(isHttpImageUrl);
       const quote = c.quoteText
         ? `<blockquote class="quote">${c.quoteAuthor ? `<strong>${escapeHtml(c.quoteAuthor)}：</strong>` : ''}${escapeHtml(c.quoteText)}</blockquote>`
         : '';
-      return `<article class="cmt" id="floor-${c.floor}" data-op="${c.isOp ? '1' : '0'}" data-img="${c.images.length > 0 ? '1' : '0'}" data-likes="${c.likes}">
+      return `<article class="cmt" id="floor-${safeFloor}" data-op="${c.isOp ? '1' : '0'}" data-img="${hasValidImage ? '1' : '0'}" data-likes="${safeLikes}">
   <header class="cmt-hd">
-    <span class="floor">#${c.floor}</span>
+    <span class="floor">#${safeFloor}</span>
     <strong class="author">${escapeHtml(c.authorName || '匿名')}${c.isOp ? '<i class="badge">楼主</i>' : ''}</strong>
     <span class="meta">${escapeHtml(c.createdAt || '')}${c.ipLocation ? ` · ${escapeHtml(c.ipLocation)}` : ''}</span>
-    ${c.likes > 0 ? `<span class="likes">👍 ${c.likes}</span>` : ''}
+    ${c.likes > 0 ? `<span class="likes">👍 ${safeLikes}</span>` : ''}
   </header>
   ${quote}
   ${body ? `<div class="body">${body}</div>` : ''}
@@ -230,7 +268,7 @@ ${rowsHtml}
       var el=rows[i],ok=true;
       if(mode==='op'&&el.dataset.op!=='1')ok=false;
       else if(mode==='img'&&el.dataset.img!=='1')ok=false;
-      else if(mode==='hot'&&(Number(el.dataset.likes)||0)<5)ok=false;
+      else if(mode==='hot'&&(Number(el.dataset.likes)||0)<${HOT_LIKE_MIN})ok=false;
       if(ok&&terms.length){var txt=(el.textContent||'').toLowerCase();for(var j=0;j<terms.length;j++){if(txt.indexOf(terms[j])<0){ok=false;break;}}}
       el.hidden=!ok;if(ok)shown++;
     }

@@ -43,6 +43,8 @@ import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.google.android.material.bottomnavigation.BottomNavigationView
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : AppCompatActivity() {
 
@@ -190,7 +192,11 @@ class MainActivity : AppCompatActivity() {
     /** 桌面 Chrome UA：www.douban.com 在 Mobile UA 下会隐藏回帖、豆邮 404、账号设置页引导下载 App */
     private val desktopUserAgent =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-    private var lastUaSwitchedUrl = ""
+    /** 按层记录上一次为 UA 切换而重载的 URL，避免多层并发导航时互相覆盖 */
+    private val lastUaSwitchedUrl = mutableMapOf<String, String>()
+    /** Cookie 落盘可能做磁盘 I/O：统一切到单线程后台执行，并合并重复请求 */
+    private val cookieFlushExecutor = Executors.newSingleThreadExecutor()
+    private val cookieFlushPending = AtomicBoolean(false)
 
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
 
@@ -276,11 +282,37 @@ class MainActivity : AppCompatActivity() {
     private fun desiredUaFor(url: String): String =
         if (!DoubanRouter.isDoubanHost(url) || DoubanRouter.needsMobileUa(url)) mobileUserAgent else desktopUserAgent
 
+    private fun roleOf(view: WebView): String = when {
+        view === detailWebView -> "detail"
+        view === mineWebView -> "mine"
+        optionsWebView != null && view === optionsWebView -> "options"
+        engineWebView != null && view === engineWebView -> "engine"
+        else -> "main"
+    }
+
     private fun setUa(view: WebView, ua: String) {
         if (view.settings.userAgentString != ua) {
             view.settings.userAgentString = ua
         }
-        bridgeHost.currentUserAgent = ua
+        // 每层各自记录 UA：主/详情/我的并发加载时，原生 OkHttp 不会拿到另一层覆盖后的 UA
+        bridgeHost.setUserAgentFor(roleOf(view), ua)
+    }
+
+    /** 异步把 WebView 的 Cookie 刷到磁盘，避免在 onPause / 导航回调的主线程里阻塞 */
+    private fun scheduleCookieFlush() {
+        if (!cookieFlushPending.compareAndSet(false, true)) return
+        try {
+            cookieFlushExecutor.execute {
+                try {
+                    CookieManager.getInstance().flush()
+                } catch (_: Exception) {
+                } finally {
+                    cookieFlushPending.set(false)
+                }
+            }
+        } catch (_: Exception) {
+            cookieFlushPending.set(false)
+        }
     }
 
     private fun loadDoubanUrl(view: WebView, url: String) {
@@ -291,6 +323,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         val sharedUrl = extractIntentUrl(intent) ?: return
         bottomNav.selectedItemId = R.id.nav_group
         showGroupTab()
@@ -306,7 +339,7 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         activityResumed = false
         syncWebViewLifecycle()
-        CookieManager.getInstance().flush()
+        scheduleCookieFlush()
     }
 
     override fun onResume() {
@@ -319,11 +352,20 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         uiHandler.removeCallbacksAndMessages(null)
+        // Activity 销毁时引擎/请求也随之结束：先停保活与网络，再销毁 WebView，避免泄漏与后台空跑
+        if (BuildConfig.ENABLE_AI) {
+            try {
+                KeepAliveService.update(applicationContext, false, "")
+            } catch (_: Exception) {
+            }
+        }
+        bridgeHost.release()
         mainWebView.destroy()
         detailWebView.destroy()
         mineWebView.destroy()
         optionsWebView?.destroy()
         engineWebView?.destroy()
+        cookieFlushExecutor.shutdown()
         super.onDestroy()
     }
 
@@ -466,8 +508,9 @@ class MainActivity : AppCompatActivity() {
                 isNativeUiMode = on
                 uiPrefs.edit().putBoolean("native_ui_mode", on).apply()
                 updateLayoutModeLabel()
-                mainWebView.evaluateJavascript("window.__daSetNativeUi?.($on);", null)
-                detailWebView.evaluateJavascript("window.__daSetNativeUi?.($on);", null)
+                for (wv in listOf(mainWebView, detailWebView, mineWebView)) {
+                    wv.evaluateJavascript("window.__daSetNativeUi?.($on);", null)
+                }
             },
             onRequestStoragePermission = { onResult ->
                 pendingStoragePermCallback = onResult
@@ -684,8 +727,8 @@ class MainActivity : AppCompatActivity() {
                     return true
                 }
                 if (wasLoginByLayer[layer] == true && !DoubanRouter.isLoginPage(url)) {
-                    CookieManager.getInstance().flush()
                     wasLoginByLayer[layer] = false
+                    scheduleCookieFlush()
                 }
                 if (DoubanRouter.isDoubanFeedHome(url)) {
                     when (layer) {
@@ -715,7 +758,7 @@ class MainActivity : AppCompatActivity() {
                     val targetUa = desiredUaFor(url)
                     if (view.settings.userAgentString != targetUa) {
                         setUa(view, targetUa)
-                        lastUaSwitchedUrl = url
+                        lastUaSwitchedUrl[layer] = url
                         view.loadUrl(url)
                         return true
                     }
@@ -802,12 +845,14 @@ class MainActivity : AppCompatActivity() {
                 super.onPageStarted(view, url, favicon)
                 bridgeHost.setOverlayOpen(layer, false)
                 bridgeHost.setPullGesture(layer, false)
-                if (url == "about:blank") return
                 val isLoginNow = DoubanRouter.isLoginPage(url)
                 if (wasLoginByLayer[layer] == true && !isLoginNow) {
-                    CookieManager.getInstance().flush()
+                    // 离开登录页的瞬间把新 Cookie 异步落盘；about:blank（关详情层）也走这里
+                    wasLoginByLayer[layer] = false
+                    scheduleCookieFlush()
                 }
                 wasLoginByLayer[layer] = isLoginNow
+                if (url == "about:blank") return
                 // 详情层：只要不是用户自己点的跳转（302 / 页面自己跳），就把入口地址跟进成最终地址
                 if (layer == "detail" && !detailUserNavigated) detailEntryUrl = url
                 beginContentLoad(layer, url)
@@ -815,8 +860,12 @@ class MainActivity : AppCompatActivity() {
                 if (DoubanRouter.isDoubanFeedHome(url)) {
                     injectedTokens[layer] = curToken
                     view.stopLoading()
-                    setUa(mainWebView, desktopUserAgent)
-                    mainWebView.loadUrl(DoubanRouter.GROUP_HOME)
+                    if (layer == "detail") {
+                        closeDetailPage()
+                    } else {
+                        setUa(view, desktopUserAgent)
+                        view.loadUrl(DoubanRouter.GROUP_HOME)
+                    }
                     return
                 }
                 val full = DoubanRouter.toFullDoubanUrl(url)
@@ -829,8 +878,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (DoubanRouter.isDoubanHost(url)) {
                     val targetUa = desiredUaFor(url)
-                    if (view.settings.userAgentString != targetUa && lastUaSwitchedUrl != url) {
-                        lastUaSwitchedUrl = url
+                    if (view.settings.userAgentString != targetUa && lastUaSwitchedUrl[layer] != url) {
+                        lastUaSwitchedUrl[layer] = url
                         injectedTokens[layer] = curToken
                         view.stopLoading()
                         setUa(view, targetUa)
@@ -838,7 +887,7 @@ class MainActivity : AppCompatActivity() {
                         return
                     }
                 }
-                lastUaSwitchedUrl = ""
+                lastUaSwitchedUrl.remove(layer)
                 if (isActiveLayer(layer)) {
                     updateTopBarForUrl(url, view.title)
                 }
@@ -1110,7 +1159,10 @@ class MainActivity : AppCompatActivity() {
         loadTriggerSource.remove(layer)
         loadStartedAt[layer] = SystemClock.elapsedRealtime()
         // 登录 / 注册 / 第三方页面不挂骨架：那些页面本身就是我们要让用户看到的
-        showSkeleton(layer != "options" && shouldShowSkeleton(url))
+        // 只有当前可见层才能控制全局骨架，避免后台层加载完成把前台骨架提前收掉
+        if (isActiveLayer(layer)) {
+            showSkeleton(layer != "options" && shouldShowSkeleton(url))
+        }
         val view = layerView(layer)
         view.animate().cancel()
         view.alpha = 0f
@@ -1121,18 +1173,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun finishContentLoad(layer: String) {
+        // 只接受「当前这次加载已注入脚本后」的回调，旧文档迟到的 contentReady 不能揭开新页面
+        val token = loadTokens[layer] ?: 0
+        if (token <= 0 || injectedTokens[layer] != token) return
         val started = loadStartedAt[layer]
         if (started != null) {
             val ms = SystemClock.elapsedRealtime() - started
             val src = loadTriggerSource[layer] ?: "finish"
             layerView(layer).evaluateJavascript("window.__daRecordTiming?.('$layer', $ms, '$src');", null)
         }
-        revealLayer(layer, loadTokens[layer] ?: 0)
+        revealLayer(layer, token)
     }
 
     private fun revealLayer(layer: String, token: Int) {
         if (token != (loadTokens[layer] ?: 0)) return
-        showSkeleton(false)
+        if (isActiveLayer(layer)) showSkeleton(false)
         val view = layerView(layer)
         if (view.alpha >= 1f) return
         view.animate().alpha(1f).setDuration(110).start()

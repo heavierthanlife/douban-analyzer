@@ -1,4 +1,4 @@
-import { matchGroupSlug } from '../../ui/panel/group-scan.js';
+import { matchGroupSlug } from '../../shared/group-url.js';
 
 export interface ParsedGroupThread {
   topicId: string;

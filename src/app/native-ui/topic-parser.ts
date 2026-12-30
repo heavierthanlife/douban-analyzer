@@ -93,6 +93,20 @@ function cleanText(s: string | null | undefined): string {
   return (s ?? '').replace(/\s+/g, ' ').trim();
 }
 
+/**
+ * 图片地址白名单：
+ *  - 页面渲染允许 http(s) 与 base64 内联位图；
+ *  - 进图墙/灯箱/导出列表的只收 http(s)，避免 javascript:/data:text/html 被导出成可点击链接。
+ */
+function isSafeImageSrc(url: string): boolean {
+  const u = (url || '').trim();
+  return /^https?:\/\//i.test(u) || /^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=\s]+$/i.test(u);
+}
+
+function isHttpImageSrc(url: string): boolean {
+  return /^https?:\/\//i.test((url || '').trim());
+}
+
 function extractUserId(href: string): string {
   const m = href.match(/\/people\/([^/?#]+)/);
   return m?.[1] ?? '';
@@ -137,6 +151,10 @@ function sanitizeRichHtml(
     } catch {
       /* 保留 */
     }
+    if (!isSafeImageSrc(abs)) {
+      img.remove();
+      continue;
+    }
     img.setAttribute('src', abs);
     img.setAttribute('data-da-img', abs);
     img.setAttribute('loading', 'lazy');
@@ -144,7 +162,7 @@ function sanitizeRichHtml(
     img.removeAttribute('width');
     img.removeAttribute('height');
     img.removeAttribute('style');
-    if (!/icon|emoji|smiley|emoticon/i.test(abs)) {
+    if (isHttpImageSrc(abs) && !/icon|emoji|smiley|emoticon/i.test(abs)) {
       images.push(abs);
     }
   }
@@ -258,6 +276,7 @@ export function parseCommentsFromDoc(
       } catch {
         /* 保留 */
       }
+      if (!isHttpImageSrc(abs)) continue;
       if (seenImgs.has(abs)) continue;
       seenImgs.add(abs);
       images.push(abs);

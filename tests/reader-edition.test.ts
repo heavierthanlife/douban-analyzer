@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
+import { build } from 'esbuild';
 import {
   collectTopicGallery,
   computeTopicInsights,
@@ -150,7 +151,7 @@ describe('纯豆瓣浏览器：离线统计引擎 topic-stats', () => {
 describe('纯豆瓣浏览器：离线导出引擎 topic-export', () => {
   it('导出 Markdown 包含元信息、统计摘要、主楼与引用回复', () => {
     const md = exportTopicMarkdown(samplePost(), sampleComments(), { loadedPages: 1, totalPages: 2, exportedAt: 1797300000000 });
-    expect(md).toContain('# 纯浏览器<测试>讨论楼');
+    expect(md).toContain('# 纯浏览器&lt;测试&gt;讨论楼');
     expect(md).toContain('## 本楼统计');
     expect(md).toContain('水王甲(2层/66.7%)');
     expect(md).toContain('### #1 水王甲');
@@ -300,19 +301,48 @@ describe('纯浏览器构建与变体隔离契约', () => {
     expect(manifest).toContain('FOREGROUND_SERVICE');
   });
 
-  it('client-reader.ts 彻底不引用任何 AI 面板/引擎/供应商模块，且 reader 产物目录仅含 content-app.js', () => {
+  it('client-reader.ts 彻底不引用任何 AI 面板/引擎/供应商模块，且 reader 构建产物不含 AI 入口与依赖', async () => {
     const entry = readFileSync(join(ROOT, 'src/app/client-reader.ts'), 'utf8')
       .replace(/\/\*[\s\S]*?\*\//g, '')
       .replace(/\/\/.*$/gm, '');
     expect(entry).not.toMatch(/content-panel|ui\/panel|background|analysis|providers|__daOpenPanel/);
 
-    const readerAssetsDir = join(ROOT, 'android/app/src/reader/assets/web');
-    if (existsSync(readerAssetsDir)) {
-      const files = readdirSync(readerAssetsDir).sort();
-      expect(files).toEqual(['content-app.js']);
-      const bundle = readFileSync(join(readerAssetsDir, 'content-app.js'), 'utf8');
-      expect(bundle).not.toContain('content-panel.js');
-      expect(bundle).not.toContain('app-engine.js');
+    // 直接按 reader 构建参数在现场打一份产物（不依赖已被 .gitignore 的目录，
+    // 避免 CI 未先构建 assets 时整段断言被 existsSync 静默跳过）
+    const result = await build({
+      entryPoints: [join(ROOT, 'src/app/client-reader.ts')],
+      bundle: true,
+      write: false,
+      format: 'iife',
+      minify: true,
+      target: ['chrome116'],
+      charset: 'utf8',
+      define: { __DA_READER_ONLY__: 'true' },
+      loader: { '.css': 'text' },
+      metafile: true,
+      logLevel: 'silent',
+    });
+    const outFile = result.outputFiles[0];
+    expect(outFile).toBeTruthy();
+    const code = outFile!.text;
+    for (const marker of [
+      'AI 总结',
+      '批量分析',
+      '词典',
+      'data-act="ai"',
+      'data-gact="batch"',
+      'data-gact="lexicon"',
+      '__daOpenPanel',
+      '__daTriggerAnalysis',
+      'content-panel.js',
+      'app-engine.js',
+    ]) {
+      expect(code, `reader 产物不应包含 AI 入口标记：${marker}`).not.toContain(marker);
     }
+    const inputPaths = Object.keys(result.metafile?.inputs ?? {});
+    const aiModule = inputPaths.find((p) =>
+      /src\/(?:ui\/panel|background|analysis|providers)\//.test(p.replace(/\\/g, '/')),
+    );
+    expect(aiModule).toBeUndefined();
   });
 });

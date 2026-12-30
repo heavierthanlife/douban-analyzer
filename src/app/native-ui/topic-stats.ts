@@ -64,8 +64,20 @@ export interface GalleryItem {
   excerpt: string;
 }
 
-/** 从豆瓣时间字符串解析时间戳（支持 YYYY-MM-DD HH:MM(:SS) 与 MM-DD HH:MM） */
-export function parseDoubanCreatedAt(raw: string, fallbackYear = new Date().getFullYear()): number | null {
+/** 「高赞」统一口径：App 筛选、高赞榜、离线导出与统计指标都用这一个阈值（≥1 赞） */
+export const HOT_LIKE_MIN = 1;
+
+/**
+ * 从豆瓣时间字符串解析时间戳（支持 YYYY-MM-DD HH:MM(:SS) 与 MM-DD HH:MM）。
+ *
+ * 无年份的 MM-DD 默认落在 fallbackYear；传入 notBefore（帖子创建时间）后，
+ * 如果该日期明显早于帖子时间，会顺延到下一年的同月同日，避免跨年帖被算成「提前一年」。
+ */
+export function parseDoubanCreatedAt(
+  raw: string,
+  fallbackYear = new Date().getFullYear(),
+  notBefore?: number,
+): number | null {
   const s = (raw || '').trim();
   if (!s) return null;
   const full = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(s);
@@ -83,7 +95,21 @@ export function parseDoubanCreatedAt(raw: string, fallbackYear = new Date().getF
   }
   const md = /^(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{2})/.exec(s);
   if (md) {
-    const dt = new Date(fallbackYear, Number(md[1]) - 1, Number(md[2]), Number(md[3]), Number(md[4]), 0);
+    const month = Number(md[1]);
+    const day = Number(md[2]);
+    const hour = Number(md[3]);
+    const minute = Number(md[4]);
+    let year = fallbackYear;
+    let dt = new Date(year, month - 1, day, hour, minute, 0);
+    if (notBefore !== undefined && Number.isFinite(dt.getTime())) {
+      // 评论正常不会早于发帖时间；留 1 天时钟误差容忍，最多向后顺延 2 年（超长跨年帖）
+      let guard = 0;
+      while (dt.getTime() < notBefore - 86_400_000 && guard < 2) {
+        year += 1;
+        dt = new Date(year, month - 1, day, hour, minute, 0);
+        guard += 1;
+      }
+    }
     const ms = dt.getTime();
     return Number.isFinite(ms) ? ms : null;
   }
@@ -94,11 +120,11 @@ function pad2(n: number): string {
   return n < 10 ? `0${n}` : String(n);
 }
 
-/** 剥离 HTML 标签得到纯文本（无 DOM 依赖，Node 单测与浏览器一致） */
+/** 剥离 HTML 标签得到纯文本（无 DOM 依赖，Node 单测与浏览器一致）；保留段落/换行 */
 export function stripHtmlTags(html: string): string {
   return (html || '')
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n')
+    .replace(/<\/(?:p|div|li|h[1-6]|blockquote|tr)>/gi, '\n')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/g, ' ')
     .replace(/&lt;/g, '<')
@@ -106,7 +132,10 @@ export function stripHtmlTags(html: string): string {
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
     .replace(/&amp;/g, '&')
-    .replace(/\s+/g, ' ')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u00a0 \t\f\v]+/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
@@ -154,6 +183,9 @@ export function computeTopicInsights(
 
   const postYearMatch = /^(\d{4})-/.exec(post.createTime || '');
   const fallbackYear = postYearMatch ? Number(postYearMatch[1]) : new Date().getFullYear();
+  const postTs = parseDoubanCreatedAt(post.createTime || '', fallbackYear);
+  let minTs = Infinity;
+  let maxTs = -Infinity;
 
   for (const c of comments) {
     if (c.isOp) opFloors += 1;
@@ -164,7 +196,7 @@ export function computeTopicInsights(
     if (textOf(c).length >= 200) longFloors += 1;
     const likes = Math.max(0, Number(c.likes) || 0);
     totalLikes += likes;
-    if (likes >= 5) hotFloors += 1;
+    if (likes >= HOT_LIKE_MIN) hotFloors += 1;
     if (likes > maxLikes) maxLikes = likes;
 
     const sk = speakerKeyOf(c);
@@ -186,13 +218,19 @@ export function computeTopicInsights(
     const loc = (c.ipLocation || '').trim();
     if (loc) ipCounts.set(loc, (ipCounts.get(loc) ?? 0) + 1);
 
-    const ts = parseDoubanCreatedAt(c.createdAt, fallbackYear);
+    const ts = parseDoubanCreatedAt(c.createdAt, fallbackYear, postTs ?? undefined);
     if (ts !== null) {
       timestamps.push(ts);
       const hr = new Date(ts).getHours();
       if (hr >= 0 && hr < 24) clockCounts[hr] = (clockCounts[hr] ?? 0) + 1;
-      if (!firstTime) firstTime = c.createdAt;
-      lastTime = c.createdAt;
+      if (ts < minTs) {
+        minTs = ts;
+        firstTime = c.createdAt;
+      }
+      if (ts > maxTs) {
+        maxTs = ts;
+        lastTime = c.createdAt;
+      }
     }
   }
 
@@ -209,32 +247,37 @@ export function computeTopicInsights(
     .sort((a, b) => b.count - a.count || b.totalLikes - a.totalLikes)
     .slice(0, 20);
 
-  let minTs = Infinity;
-  let maxTs = -Infinity;
-  for (const ts of timestamps) {
-    if (ts < minTs) minTs = ts;
-    if (ts > maxTs) maxTs = ts;
-  }
   const spanMs = timestamps.length >= 2 ? Math.max(0, maxTs - minTs) : 0;
   const heatGranularity: 'hour' | 'day' = spanMs > 48 * 3_600_000 ? 'day' : 'hour';
+  const crossesYear =
+    timestamps.length >= 2 && new Date(minTs).getFullYear() !== new Date(maxTs).getFullYear();
 
-  const bucketMap = new Map<string, number>();
+  // 用时间戳数值作为桶键并按数值排序，跨年时不会因 “01-01 < 12-31” 的字符串序把时间线排反
+  const bucketMap = new Map<number, { label: string; count: number }>();
   for (const ts of timestamps) {
     const d = new Date(ts);
-    const key =
-      heatGranularity === 'day'
-        ? `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
-        : `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:00`;
-    bucketMap.set(key, (bucketMap.get(key) ?? 0) + 1);
+    const yearPrefix = crossesYear ? `${d.getFullYear()}-` : '';
+    let bucketMs: number;
+    let label: string;
+    if (heatGranularity === 'day') {
+      bucketMs = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+      label = `${yearPrefix}${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+    } else {
+      bucketMs = new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours()).getTime();
+      label = `${yearPrefix}${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:00`;
+    }
+    const prev = bucketMap.get(bucketMs);
+    if (prev) prev.count += 1;
+    else bucketMap.set(bucketMs, { label, count: 1 });
   }
-  const sortedBucketEntries = [...bucketMap.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  // 最多保留 24 个桶（过长时保留最活跃/最近的后 24 个时间片），保证手机竖屏紧凑可读
+  const sortedBucketEntries = [...bucketMap.entries()].sort((a, b) => a[0] - b[0]);
+  // 最多保留 24 个桶（过长时保留最近的后 24 个时间片），保证手机竖屏紧凑可读
   const trimmedBuckets = sortedBucketEntries.slice(-24);
-  const maxBucket = trimmedBuckets.reduce((m, [, n]) => Math.max(m, n), 0);
-  const heatBuckets: HeatBucket[] = trimmedBuckets.map(([label, count]) => ({
-    label,
-    count,
-    pct: maxBucket > 0 ? Math.max(6, Math.round((count / maxBucket) * 100)) : 0,
+  const maxBucket = trimmedBuckets.reduce((m, [, b]) => Math.max(m, b.count), 0);
+  const heatBuckets: HeatBucket[] = trimmedBuckets.map(([, b]) => ({
+    label: b.label,
+    count: b.count,
+    pct: maxBucket > 0 ? Math.max(6, Math.round((b.count / maxBucket) * 100)) : 0,
   }));
 
   const maxClock = clockCounts.reduce((m, n) => Math.max(m, n), 0);

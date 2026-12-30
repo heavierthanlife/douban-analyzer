@@ -1150,18 +1150,16 @@ type Message =
     };
 
 chrome.runtime.onMessage.addListener((msg: Message, sender, sendResponse) => {
-  currentSenderTabId = sender.tab?.id;
-  void handleMessage(msg).then(
+  // 每次消息各自携带来源 tabId：不要写进全局变量，否则两条异步消息并发时后到的会覆盖前一条
+  const senderTabId = sender.tab?.id;
+  void handleMessage(msg, senderTabId).then(
     (res) => sendResponse(res),
     (err) => sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
   );
   return true; // 异步响应
 });
 
-/** onMessage 是同步回调，用它把当前请求的 tabId 带给异步处理函数 */
-let currentSenderTabId: number | undefined;
-
-async function handleMessage(msg: Message): Promise<unknown> {
+async function handleMessage(msg: Message, senderTabId?: number): Promise<unknown> {
   switch (msg.type) {
     case 'config:get': {
       const config = await loadConfig(storage);
@@ -1433,7 +1431,7 @@ async function handleMessage(msg: Message): Promise<unknown> {
         topicId: msg.topicId,
         url: msg.url,
         title: msg.title,
-        tabId: currentSenderTabId,
+        tabId: senderTabId,
         settings: msg.settings,
       });
     }
@@ -1469,8 +1467,8 @@ async function handleMessage(msg: Message): Promise<unknown> {
     }
     // ── 批量 ──
     case 'batch:threads': {
-      batchTabId = currentSenderTabId;
-      const res = await listGroupThreads(msg.groupId, currentSenderTabId, msg.limit ?? 100);
+      batchTabId = senderTabId;
+      const res = await listGroupThreads(msg.groupId, senderTabId, msg.limit ?? 100);
       return { ok: res.ok, threads: res.threads, error: res.error };
     }
     case 'batch:plan': {
@@ -1485,7 +1483,7 @@ async function handleMessage(msg: Message): Promise<unknown> {
       };
     }
     case 'batch:start': {
-      batchTabId = currentSenderTabId;
+      batchTabId = senderTabId;
       return startBatch(msg.groupId, msg.groupName, msg.threads);
     }
     case 'batch:state': {
@@ -1531,7 +1529,7 @@ async function handleMessage(msg: Message): Promise<unknown> {
       return { ...res, ok: res.ok };
     }
     case 'topic:group': {
-      const group = await lookupGroup(msg.topicId, currentSenderTabId);
+      const group = await lookupGroup(msg.topicId, senderTabId);
       return { ok: true, ...group };
     }
     case 'digest:group': {
@@ -1542,7 +1540,7 @@ async function handleMessage(msg: Message): Promise<unknown> {
       // 组帖总数只用来提示缺口；拿不到就算了，不影响汇总本身
       let groupTotal = 0;
       try {
-        const listed = await listGroupThreads(msg.groupId, currentSenderTabId, 100);
+        const listed = await listGroupThreads(msg.groupId, senderTabId, 100);
         if (listed.ok) groupTotal = listed.threads.length;
       } catch {
         groupTotal = 0;

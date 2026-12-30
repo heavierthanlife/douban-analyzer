@@ -1132,6 +1132,9 @@ function hideAppBanners(root: ParentNode = document): void {
 }
 
 export function installDoubanCleaner(): void {
+  // 登录页由 login-shell 接管（自带六套主题与卡片样式）：这里整页跳过。
+  // 否则深色主题下 darkenOriginalPage 会给二维码白底写上内联深色 !important，破坏扫码。
+  if (isDoubanLoginPage()) return;
   const isNativeActive = (): boolean => Boolean(document.getElementById('da-native-root'));
 
   const bridge = (window as unknown as {
@@ -1174,8 +1177,6 @@ export function installDoubanCleaner(): void {
     },
     true,
   );
-
-  if (isDoubanLoginPage()) return;
 
   let observerInstalled = false;
   const activateOriginalCleaner = (): void => {

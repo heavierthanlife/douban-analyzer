@@ -25,6 +25,19 @@ function endpointMethods(): Set<string> {
   return names;
 }
 
+/** 只统计真正带 @JavascriptInterface 注解的端点方法（注解漏了网页侧同样是 undefined） */
+function endpointAnnotatedMethods(): Set<string> {
+  const src = readFileSync(BRIDGE_KT, 'utf8');
+  const start = src.indexOf('class JsBridgeEndpoint');
+  expect(start).toBeGreaterThan(-1);
+  const body = src.slice(start);
+  const names = new Set<string>();
+  for (const m of body.matchAll(/@JavascriptInterface\s+(?:override\s+)?fun\s+([A-Za-z_]\w*)\s*\(/g)) {
+    names.add(m[1]!);
+  }
+  return names;
+}
+
 /** shim.ts 里 AndroidBridgeApi 声明的方法名（含可选方法） */
 function declaredMethods(): Set<string> {
   const src = readFileSync(SHIM_TS, 'utf8');
@@ -72,6 +85,19 @@ describe('原生桥契约（端点必须真的转发）', () => {
     expect(declaredMethods().has('setChromeTheme')).toBe(true);
   });
 
+  it('端点暴露了 copyText / shareText（v194 之前只加在从未注册的 BridgeHost 上，系统分享/复制恒走失败兜底）', () => {
+    expect(endpointAnnotatedMethods().has('copyText')).toBe(true);
+    expect(endpointAnnotatedMethods().has('shareText')).toBe(true);
+    expect(declaredMethods().has('copyText')).toBe(true);
+    expect(declaredMethods().has('shareText')).toBe(true);
+  });
+
+  it('shim 声明的每个桥方法在端点里都带 @JavascriptInterface 注解', () => {
+    const annotated = endpointAnnotatedMethods();
+    const missing = [...declaredMethods()].filter((m) => !annotated.has(m)).sort();
+    expect(missing).toEqual([]);
+  });
+
   it('Android 存储前缀不得含 XML 1.0 非法 NUL 字符，同时保留对 v189 旧前缀的平滑迁移', () => {
     const src = readFileSync(BRIDGE_KT, 'utf8');
     const m = /RAW_JSON_PREFIX\s*=\s*"([^"]+)"/.exec(src);
@@ -90,5 +116,52 @@ describe('原生桥契约（端点必须真的转发）', () => {
     expect(keepAliveKt).toContain('desiredActive');
     expect(keepAliveKt).toContain('pendingStart');
     expect(keepAliveKt).toContain('stopSelf(startId)');
+  });
+});
+
+describe('Android 宿主生命周期与并发回归契约', () => {
+  const ROOT = process.cwd();
+  const BRIDGE_KT = join(ROOT, 'android/app/src/main/java/com/douban/aianalyzer/AppBridge.kt');
+  const MAIN_KT = join(ROOT, 'android/app/src/main/java/com/douban/aianalyzer/MainActivity.kt');
+  const KEEP_KT = join(ROOT, 'android/app/src/main/java/com/douban/aianalyzer/KeepAliveService.kt');
+
+  it('Activity 销毁时释放 BridgeHost、停止保活并关闭 Cookie flush 线程池', () => {
+    const main = readFileSync(MAIN_KT, 'utf8');
+    const bridge = readFileSync(BRIDGE_KT, 'utf8');
+    expect(main).toContain('bridgeHost.release()');
+    expect(main).toContain('KeepAliveService.update(applicationContext, false, "")');
+    expect(main).toContain('cookieFlushExecutor.shutdown()');
+    expect(bridge).toContain('fun release()');
+    expect(bridge).toContain('httpClient.dispatcher.cancelAll()');
+    expect(bridge).toContain('ioExecutor.shutdownNow()');
+    expect(bridge).toContain('if (released) return@post');
+  });
+
+  it('Cookie 落盘不在主线程同步执行（onPause/离开登录页统一走后台单线程 + 合并请求）', () => {
+    const main = readFileSync(MAIN_KT, 'utf8');
+    expect(main).not.toMatch(/CookieManager\.getInstance\(\)\.flush\(\)\s*\n\s*CookieManager/);
+    expect(main).toContain('private fun scheduleCookieFlush()');
+    expect(main).toContain('cookieFlushExecutor.execute');
+    // 全类只保留后台线程里的这一处 flush，主线程回调不再直接同步落盘
+    const flushCalls = main.match(/CookieManager\.getInstance\(\)\.flush\(\)/g) ?? [];
+    expect(flushCalls.length).toBe(1);
+    const flushAt = main.indexOf('CookieManager.getInstance().flush()');
+    const before = main.slice(Math.max(0, flushAt - 220), flushAt);
+    expect(before).toContain('cookieFlushExecutor.execute');
+  });
+
+  it('KeepAliveService 启动异常会复位 pended 状态，并在划掉任务时停止服务', () => {
+    const keep = readFileSync(KEEP_KT, 'utf8');
+    expect(keep).toContain('catch (_: Exception)');
+    expect(keep).toContain('pendingStart = false');
+    expect(keep).toContain('override fun onTaskRemoved');
+    expect(keep).toContain('stopSelf()');
+  });
+
+  it('Background 消息并发时按消息携带 senderTabId，不再使用全局 currentSenderTabId', () => {
+    const src = readFileSync(join(ROOT, 'src/background/index.ts'), 'utf8');
+    expect(src).not.toContain('currentSenderTabId');
+    expect(src).toContain('void handleMessage(msg, senderTabId)');
+    expect(src).toContain('async function handleMessage(msg: Message, senderTabId?: number)');
   });
 });
