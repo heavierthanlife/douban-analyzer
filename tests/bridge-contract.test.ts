@@ -268,7 +268,7 @@ describe('Android 宿主生命周期与并发回归契约', () => {
     expect(bridge).toContain('private fun submitIo(task: () -> Unit): Boolean');
     expect(bridge).toContain('if (released) return false');
     // 全类只在 submitIo 内部直接调用 ioExecutor.execute；其余入口走 submitIo { ... }
-    expect((bridge.match(/ioExecutor\.execute\(/g) ?? []).length).toBe(1);
+    expect((bridge.match(/ioExecutor\.execute\s*[({]/g) ?? []).length).toBe(1);
     expect((bridge.match(/submitIo \{/g) ?? []).length).toBeGreaterThanOrEqual(4);
   });
 

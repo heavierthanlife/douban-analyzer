@@ -231,7 +231,7 @@ class BridgeHost(
     private fun submitIo(task: () -> Unit): Boolean {
         if (released) return false
         return try {
-            ioExecutor.execute(task)
+            ioExecutor.execute { task() }
             true
         } catch (_: Exception) {
             false
