@@ -65,6 +65,20 @@ const LB_CSS = `
   width: 185%;
   cursor: zoom-out;
 }
+.lb-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 13px;
+}
+.lb-fallback[hidden] {
+  display: none;
+}
 .lb-foot {
   display: flex;
   align-items: center;
@@ -127,6 +141,10 @@ export function openLightbox(images: string[], startIndex = 0): void {
     </div>
     <div class="lb-stage" data-role="stage">
       <img class="lb-img" data-role="img" alt="大图预览" />
+      <div class="lb-fallback" data-role="fallback" hidden>
+        <span>图片加载失败</span>
+        <button class="lb-btn" data-act="retry">重试</button>
+      </div>
     </div>
     <div class="lb-foot">
       <div class="lb-nav">
@@ -142,6 +160,7 @@ export function openLightbox(images: string[], startIndex = 0): void {
   const prevBtn = backdrop.querySelector<HTMLButtonElement>('[data-act="prev"]')!;
   const nextBtn = backdrop.querySelector<HTMLButtonElement>('[data-act="next"]')!;
   const saveBtn = backdrop.querySelector<HTMLButtonElement>('[data-act="save"]')!;
+  const fallbackEl = backdrop.querySelector<HTMLElement>('[data-role="fallback"]')!;
 
   let fallbackCandidates: string[] = [];
   let fallbackCursor = 0;
@@ -150,19 +169,35 @@ export function openLightbox(images: string[], startIndex = 0): void {
     if (fallbackCursor + 1 < fallbackCandidates.length) {
       fallbackCursor += 1;
       imgEl.src = fallbackCandidates[fallbackCursor]!;
+      return;
     }
+    fallbackEl.hidden = false;
+  });
+  imgEl.addEventListener('load', () => {
+    fallbackEl.hidden = true;
   });
 
   const sync = (): void => {
     resetTransform();
     fallbackCandidates = buildDoubanImageFallbacks(list[index]!);
     fallbackCursor = 0;
+    fallbackEl.hidden = true;
     imgEl.src = fallbackCandidates[0] ?? list[index]!;
     countEl.textContent = `${index + 1} / ${list.length}`;
     prevBtn.disabled = index <= 0;
     nextBtn.disabled = index >= list.length - 1;
     prevBtn.style.opacity = prevBtn.disabled ? '0.35' : '1';
     nextBtn.style.opacity = nextBtn.disabled ? '0.35' : '1';
+    // 翻到下一张时清掉上一张残留的「已保存 / 保存失败」按钮状态，避免误以为当前图已保存
+    const pendingReset = saveResetTimers.get(saveBtn);
+    if (pendingReset !== undefined) {
+      window.clearTimeout(pendingReset);
+      saveResetTimers.delete(saveBtn);
+    }
+    if (saveBtn.textContent !== '保存中…') {
+      saveBtn.textContent = '保存原图';
+      saveBtn.disabled = false;
+    }
   };
 
   /*
@@ -184,6 +219,7 @@ export function openLightbox(images: string[], startIndex = 0): void {
   let panTy = 0;
   let tapInfo: { x: number; y: number; t: number } | null = null;
   let moved = false;
+  let lastTouchEndAt = 0;
   let stageW = 0;
   let stageH = 0;
 
@@ -265,6 +301,7 @@ export function openLightbox(images: string[], startIndex = 0): void {
     'touchend',
     (ev) => {
       if (ev.touches.length > 0) return;
+      lastTouchEndAt = Date.now();
       pinchStartDist = 0;
       imgEl.style.transition = 'transform 0.18s ease';
       if (scale <= 1.02 && (scale !== 1 || tx !== 0 || ty !== 0)) {
@@ -297,8 +334,23 @@ export function openLightbox(images: string[], startIndex = 0): void {
     { passive: true },
   );
 
-  // 桌面端兜底：没有 touch 事件时，点图片也能关
+  // 触摸被系统/父布局打断（下拉通知栏、SwipeRefresh 抢手势、多指误触）：同样复位手势状态与过渡
+  stage.addEventListener(
+    'touchcancel',
+    () => {
+      lastTouchEndAt = Date.now();
+      moved = false;
+      tapInfo = null;
+      pinchStartDist = 0;
+      imgEl.style.transition = 'transform 0.18s ease';
+      if (scale <= 1.02 && (scale !== 1 || tx !== 0 || ty !== 0)) resetTransform();
+    },
+    { passive: true },
+  );
+
+  // 桌面端兜底：没有 touch 事件时，点图片也能关；触摸结束后浏览器合成的 click 不能二次关闭
   imgEl.addEventListener('click', () => {
+    if (Date.now() - lastTouchEndAt < 600) return;
     closeLightbox();
   });
 
@@ -319,6 +371,10 @@ export function openLightbox(images: string[], startIndex = 0): void {
     } else if (act === 'next' && index < list.length - 1) {
       index += 1;
       sync();
+    } else if (act === 'retry') {
+      fallbackEl.hidden = true;
+      fallbackCursor = 0;
+      imgEl.src = fallbackCandidates[0] ?? list[index]!;
     } else if (act === 'save') {
       void saveCurrentImage(list[index]!, saveBtn);
     }
@@ -342,41 +398,48 @@ function resolveImageExt(mime: string, url: string): string {
   return 'jpg';
 }
 
+type DownloadDoneHandler = (reqId: string, ok: boolean, error: string) => void;
+const dlWaiters = new Map<string, { resolve: () => void; reject: (e: Error) => void }>();
+const saveResetTimers = new WeakMap<HTMLButtonElement, number>();
+let dlHook: DownloadDoneHandler | null = null;
+
+/**
+ * 只安装一次下载回调，并把不认识的其他下载事件转发给之前的 handler。
+ * 以前每次保存都重装回调，宿主或其它模块先挂了 handler 时会被覆盖，失败还无痕。
+ */
+function ensureDownloadHook(): void {
+  const cb = (window.__daAppCallbacks ??= {});
+  if (dlHook && cb.onDownloadDone === dlHook) return;
+  const prev = cb.onDownloadDone && cb.onDownloadDone !== dlHook ? cb.onDownloadDone : undefined;
+  const handler: DownloadDoneHandler = (id, ok, error) => {
+    const entry = dlWaiters.get(id);
+    if (entry) {
+      dlWaiters.delete(id);
+      if (ok) entry.resolve();
+      else entry.reject(new Error(error || '保存失败'));
+      return;
+    }
+    // 我们自己的请求超时被清掉后，不要把迟到的事件误转给别人的 handler
+    if (id.startsWith('dl_')) return;
+    prev?.(id, ok, error);
+  };
+  dlHook = handler;
+  cb.onDownloadDone = handler;
+}
+
 function downloadViaNativeBridge(
   bridge: { downloadImage: (reqId: string, url: string) => void },
   url: string,
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     const reqId = `dl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const cb = (window.__daAppCallbacks ??= {});
-    const prevHandler = cb.onDownloadDone;
-    const cbHolder = cb as unknown as {
-      __dlMap?: Map<string, { resolve: () => void; reject: (e: Error) => void }>;
-      __dlInstalled?: boolean;
-    };
-    const pendingMap = (cbHolder.__dlMap ??= new Map<string, { resolve: () => void; reject: (e: Error) => void }>());
-
-    if (!cb.onDownloadDone || !cbHolder.__dlInstalled) {
-      cbHolder.__dlInstalled = true;
-      cb.onDownloadDone = (id, ok, error) => {
-        const entry = pendingMap.get(id);
-        if (entry) {
-          pendingMap.delete(id);
-          if (ok) entry.resolve();
-          else entry.reject(new Error(error || '保存失败'));
-          return;
-        }
-        prevHandler?.(id, ok, error);
-      };
-    }
+    ensureDownloadHook();
 
     const timer = window.setTimeout(() => {
-      if (pendingMap.delete(reqId)) {
-        reject(new Error('下载超时'));
-      }
-    }, 45_000);
+      if (dlWaiters.delete(reqId)) reject(new Error('下载超时'));
+    }, 30_000);
 
-    pendingMap.set(reqId, {
+    dlWaiters.set(reqId, {
       resolve: () => {
         window.clearTimeout(timer);
         resolve();
@@ -391,16 +454,42 @@ function downloadViaNativeBridge(
       bridge.downloadImage(reqId, url);
     } catch (err) {
       window.clearTimeout(timer);
-      pendingMap.delete(reqId);
+      dlWaiters.delete(reqId);
       reject(err instanceof Error ? err : new Error(String(err)));
     }
   });
 }
 
+async function fetchWithTimeout(url: string, timeoutMs = 12_000): Promise<Response> {
+  const Ctor = typeof AbortController !== 'undefined' ? AbortController : null;
+  const controller = Ctor ? new Ctor() : null;
+  let timer: number | null = null;
+  try {
+    const timeout = new Promise<never>((_, reject) => {
+      timer = window.setTimeout(() => reject(new Error('请求超时')), timeoutMs);
+    });
+    const req = controller ? fetch(url, { signal: controller.signal }) : fetch(url);
+    // 即使底层 fetch 不响应 abort，也保证在超时后结束等待
+    return await Promise.race([req, timeout]);
+  } finally {
+    if (timer !== null) window.clearTimeout(timer);
+    try {
+      controller?.abort();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 export async function saveCurrentImage(url: string, btn: HTMLButtonElement): Promise<void> {
-  const orig = btn.textContent;
+  const prevReset = saveResetTimers.get(btn);
+  if (prevReset !== undefined) {
+    window.clearTimeout(prevReset);
+    saveResetTimers.delete(btn);
+  }
   btn.textContent = '保存中…';
   btn.disabled = true;
+  btn.removeAttribute('title');
   try {
     const bridge = (window as unknown as {
       __DA_ANDROID__?: {
@@ -417,7 +506,7 @@ export async function saveCurrentImage(url: string, btn: HTMLButtonElement): Pro
       let usedUrl = url;
       let lastStatus = 0;
       for (const candidate of candidates) {
-        const r = await fetch(candidate);
+        const r = await fetchWithTimeout(candidate);
         if (r.ok) {
           resp = r;
           usedUrl = candidate;
@@ -433,8 +522,8 @@ export async function saveCurrentImage(url: string, btn: HTMLButtonElement): Pro
       if (bridge?.saveDownload) {
         const bytes = new Uint8Array(await blob.arrayBuffer());
         let bin = '';
-        for (let i = 0; i < bytes.length; i += 0x8000) {
-          bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        for (let i = 0; i < bytes.length; i += 0x2000) {
+          bin += String.fromCharCode(...bytes.subarray(i, i + 0x2000));
         }
         bridge.saveDownload(filename, mime, btoa(bin));
       } else {
@@ -447,12 +536,21 @@ export async function saveCurrentImage(url: string, btn: HTMLButtonElement): Pro
       }
     }
     btn.textContent = '已保存';
-  } catch {
-    btn.textContent = '保存失败';
+  } catch (err) {
+    console.warn('[lightbox] 保存原图失败', err);
+    const msg = err instanceof Error ? err.message : String(err);
+    btn.title = msg;
+    btn.textContent = /超时|timeout/i.test(msg)
+      ? '保存超时'
+      : /HTTP (?:401|403|418)/.test(msg)
+        ? '图床拒绝（防盗链）'
+        : '保存失败';
   } finally {
-    window.setTimeout(() => {
-      btn.textContent = orig;
+    const timer = window.setTimeout(() => {
+      saveResetTimers.delete(btn);
+      btn.textContent = '保存原图';
       btn.disabled = false;
     }, 1500);
+    saveResetTimers.set(btn, timer);
   }
 }

@@ -390,7 +390,8 @@ export function installAppShim(role: ShimRole, bridgeInput?: AndroidBridgeApi): 
   }
 
   // 2. 存储监听与实现
-  const storageListeners: ((changes: Record<string, { newValue?: unknown }>, area: string) => void)[] = [];
+  type StorageChange = { newValue?: unknown; oldValue?: unknown };
+  const storageListeners: ((changes: Record<string, StorageChange>, area: string) => void)[] = [];
   const storageLocal = {
     async get(keys?: string | string[] | null): Promise<Record<string, unknown>> {
       const arg = keys === undefined || keys === null ? 'null' : JSON.stringify(keys);
@@ -402,7 +403,7 @@ export function installAppShim(role: ShimRole, bridgeInput?: AndroidBridgeApi): 
     },
     async set(items: Record<string, unknown>): Promise<void> {
       bridge.storageSet(JSON.stringify(items));
-      const changes: Record<string, { newValue?: unknown }> = {};
+      const changes: Record<string, StorageChange> = {};
       for (const [k, v] of Object.entries(items)) changes[k] = { newValue: v };
       for (const fn of storageListeners) {
         try {
@@ -414,7 +415,27 @@ export function installAppShim(role: ShimRole, bridgeInput?: AndroidBridgeApi): 
     },
     async remove(keys: string | string[]): Promise<void> {
       const list = Array.isArray(keys) ? keys : [keys];
+      // 真实 chrome.storage.local.remove 会派发只带 oldValue 的 onChanged；
+      // Android 垫片之前不派发，导致删除主题/位置键后监听者收不到通知
+      let old: Record<string, unknown> = {};
+      try {
+        old = JSON.parse(bridge.storageGet(JSON.stringify(list)) || '{}') as Record<string, unknown>;
+      } catch {
+        old = {};
+      }
       bridge.storageRemove(JSON.stringify(list));
+      const changes: Record<string, StorageChange> = {};
+      for (const k of list) {
+        if (k in old) changes[k] = { oldValue: old[k] };
+      }
+      if (Object.keys(changes).length === 0) return;
+      for (const fn of storageListeners) {
+        try {
+          fn(changes, 'local');
+        } catch {
+          /* 忽略 */
+        }
+      }
     },
   };
 
@@ -596,7 +617,15 @@ export function installAppShim(role: ShimRole, bridgeInput?: AndroidBridgeApi): 
     },
     storage: {
       local: storageLocal,
-      onChanged: { addListener: (fn: (c: Record<string, { newValue?: unknown }>, a: string) => void) => storageListeners.push(fn) },
+      onChanged: {
+        addListener: (fn: (c: Record<string, StorageChange>, a: string) => void) => {
+          storageListeners.push(fn);
+        },
+        removeListener: (fn: (c: Record<string, StorageChange>, a: string) => void) => {
+          const i = storageListeners.indexOf(fn);
+          if (i >= 0) storageListeners.splice(i, 1);
+        },
+      },
     },
     tabs: {
       query: async () => [{ id: 1, url: window.location.href }],

@@ -264,17 +264,41 @@ export type ConfigPatch = Omit<Partial<ConfigV2>, 'analysis'> & {
   analysis?: Partial<AnalysisSettings>;
 };
 
+/**
+ * 配置读-改-写串行队列（按存储实例隔离）。
+ *
+ * 面板切思考档位（config:set）与设置页保存供应商（provider:save）可能同时到达，
+ * 各自 loadConfig 读到同一份旧配置再写回，后写者会把先写者的字段覆盖掉。
+ * 这里把整个 load→merge→set 放进 Promise 链，保证同一存储上的写入串行执行。
+ */
+const configWriteQueues = new WeakMap<StorageLike, Promise<void>>();
+
+function enqueueConfigWrite<T>(storage: StorageLike, task: () => Promise<T>): Promise<T> {
+  const prev = configWriteQueues.get(storage) ?? Promise.resolve();
+  const run = prev.then(task, task);
+  configWriteQueues.set(
+    storage,
+    run.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
+  return run;
+}
+
 export async function saveConfig(
   patch: ConfigPatch,
   storage: StorageLike = chromeStorage(),
 ): Promise<ConfigV2> {
-  const current = await loadConfig(storage);
-  const analysis = patch.analysis
-    ? { ...DEFAULT_SETTINGS, ...current.analysis, ...patch.analysis }
-    : current.analysis;
-  const next = mergeConfig({ ...current, ...patch, analysis });
-  await storage.set({ [CONFIG_KEY]: next });
-  return next;
+  return enqueueConfigWrite(storage, async () => {
+    const current = await loadConfig(storage);
+    const analysis = patch.analysis
+      ? { ...DEFAULT_SETTINGS, ...current.analysis, ...patch.analysis }
+      : current.analysis;
+    const next = mergeConfig({ ...current, ...patch, analysis });
+    await storage.set({ [CONFIG_KEY]: next });
+    return next;
+  });
 }
 
 export async function getApiKey(
@@ -293,12 +317,14 @@ export async function setApiKey(
   storage: StorageLike = chromeStorage(),
   baseUrl = '',
 ): Promise<void> {
-  const config = await loadConfig(storage);
-  const keys = { ...config.keys };
-  const keyId = endpointKey(providerId, baseUrl);
-  if (apiKey) keys[keyId] = apiKey;
-  else delete keys[keyId];
-  await storage.set({ [CONFIG_KEY]: { ...config, keys } });
+  await enqueueConfigWrite(storage, async () => {
+    const config = await loadConfig(storage);
+    const keys = { ...config.keys };
+    const keyId = endpointKey(providerId, baseUrl);
+    if (apiKey) keys[keyId] = apiKey;
+    else delete keys[keyId];
+    await storage.set({ [CONFIG_KEY]: { ...config, keys } });
+  });
 }
 
 // ───────────────────────── v1 → v2 迁移 ─────────────────────────

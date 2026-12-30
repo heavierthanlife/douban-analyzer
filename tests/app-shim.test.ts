@@ -172,6 +172,34 @@ describe('App Shim：消息、Port、存储', () => {
     const got = await engineChrome.storage.local.get('apiKey');
     expect(got).toEqual({ apiKey: 'test-123' });
   });
+
+  it('storage.local.remove 会派发只带 oldValue 的 onChanged，并支持 removeListener', async () => {
+    const h = createPairHarness();
+    (globalThis as unknown as { window: unknown }).window = h.clientWin;
+    installAppShim('client', h.clientBridge);
+    const clientChrome = (globalThis as unknown as { chrome: typeof chrome }).chrome;
+    const events: Array<{ changes: Record<string, { newValue?: unknown; oldValue?: unknown }>; area: string }> = [];
+    const listener = (
+      changes: Record<string, { newValue?: unknown; oldValue?: unknown }>,
+      area: string,
+    ) => {
+      events.push({ changes, area });
+    };
+    clientChrome.storage.onChanged.addListener(listener);
+
+    await clientChrome.storage.local.set({ da_theme_v1: 'dark', keep: 1 });
+    events.length = 0;
+    await clientChrome.storage.local.remove('da_theme_v1');
+    expect(events).toHaveLength(1);
+    expect(events[0]?.area).toBe('local');
+    const change = events[0]?.changes['da_theme_v1'];
+    expect(change?.oldValue).toBe('dark');
+    expect(change && 'newValue' in change).toBe(false);
+
+    clientChrome.storage.onChanged.removeListener(listener);
+    await clientChrome.storage.local.remove('keep');
+    expect(events).toHaveLength(1);
+  });
 });
 
 describe('原生 OkHttp Fetch（SSE 流式分片与 Abort）', () => {

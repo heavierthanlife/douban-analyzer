@@ -50,6 +50,21 @@ describe('配置存储', () => {
     expect(cfg.analysis.temperature).toBe(0.55);
   });
 
+  it('并发保存不会丢字段：面板切思考档位与设置页改模型同时写入', async () => {
+    const store = memoryStorage();
+    await Promise.all([
+      saveConfig({ analysis: { thinking: 'high', maskNicknames: false } }, store),
+      saveConfig({ model: 'm-concurrent', providerId: 'moonshot' }, store),
+      setApiKey('moonshot', 'sk-concurrent', store),
+    ]);
+    const cfg = await loadConfig(store);
+    expect(cfg.model).toBe('m-concurrent');
+    expect(cfg.providerId).toBe('moonshot');
+    expect(cfg.analysis.thinking).toBe('high');
+    expect(cfg.analysis.maskNicknames).toBe(false);
+    expect(cfg.keys['moonshot']).toBe('sk-concurrent');
+  });
+
   it('key 增删独立', async () => {
     const store = memoryStorage();
     await setApiKey('deepseek', 'sk-1', store);

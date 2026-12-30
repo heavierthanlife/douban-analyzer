@@ -707,9 +707,8 @@ chrome.runtime.onConnect.addListener((port: Port) => {
         if (snap) safePost(port, { type: 'task', task: stripPayload(snap) });
       }
       const snap = batch.snapshot();
-      if (snap && watcher.batchWatch) safePost(port, { type: 'batch', batch: snap });
-      if (snap && msg.topicId) {
-        // 批量里的帖子页也能看到批量进度
+      // 批量里的帖子页也要看到批量进度；同一份快照只发一次，别让面板双跑 apply
+      if (snap && (watcher.batchWatch || msg.topicId)) {
         safePost(port, { type: 'batch', batch: snap });
       }
     }

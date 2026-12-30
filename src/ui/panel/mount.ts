@@ -538,8 +538,14 @@ export function mountPanel(opts: MountOptions): PanelHandle {
     }
     const cross =
       root.querySelector<HTMLInputElement>('[data-role="followup-cross"]')?.checked ?? false;
-    const answerEl = root.querySelector<HTMLElement>('[data-role="followup-answer"]');
-    const statusEl = root.querySelector<HTMLElement>('[data-role="followup-status"]');
+    // 流式期间如果其它状态变化触发 paint()，整个 body 会被重建：每次写入前重新取节点，
+    // 不能缓存旧引用，否则 token 会写进已脱离文档的节点，用户看到「跑完了但没内容」
+    const findAnswer = (): HTMLElement | null =>
+      root.querySelector<HTMLElement>('[data-role="followup-answer"]');
+    const findStatus = (): HTMLElement | null =>
+      root.querySelector<HTMLElement>('[data-role="followup-status"]');
+    const answerEl = findAnswer();
+    const statusEl = findStatus();
     followupPort?.disconnect();
     const port = chrome.runtime.connect({ name: 'followup' });
     followupPort = port;
@@ -566,26 +572,30 @@ export function mountPanel(opts: MountOptions): PanelHandle {
         answer?: string;
       }) => {
         if (msg?.type === 'status') {
-          if (statusEl) statusEl.textContent = msg.message ?? '';
+          const liveStatus = findStatus();
+          if (liveStatus) liveStatus.textContent = msg.message ?? '';
           return;
         }
         if (msg?.type === 'token') {
-          if (answerEl) answerEl.textContent += msg.text ?? '';
+          const liveAnswer = findAnswer();
+          if (liveAnswer) liveAnswer.textContent += msg.text ?? '';
           return;
         }
         if (msg?.type === 'done') {
           finished = true;
           setFollowupBusy(false);
-          if (statusEl) {
+          const liveStatus = findStatus();
+          if (liveStatus) {
             const scope = msg.scope ? `检索 ${msg.scope.threads} 个帖子 · ${msg.scope.floors} 层` : '';
             const notes = msg.notes && msg.notes.length > 0 ? ` · ${msg.notes.join('；')}` : '';
-            statusEl.textContent = `${scope}${notes}`;
+            liveStatus.textContent = `${scope}${notes}`;
           }
           // 流式期间是纯文本（避免半截 HTML），结束后按 Markdown 重渲染一次
           const floors = new Set((msg.citations ?? []).map((c) => c.floor));
-          const full = msg.answer ?? answerEl?.textContent ?? '';
-          if (answerEl) {
-            answerEl.innerHTML = renderFollowupMarkdown(full, {
+          const liveAnswer = findAnswer();
+          const full = msg.answer ?? liveAnswer?.textContent ?? '';
+          if (liveAnswer) {
+            liveAnswer.innerHTML = renderFollowupMarkdown(full, {
               floorLink: (floor) => floors.has(floor),
             });
           }
@@ -598,7 +608,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
             citations: msg.citations ?? [],
           }).catch(() => undefined);
           root.querySelector('[data-role="followup-cites"]')?.remove();
-          if (msg.citations && msg.citations.length > 0 && answerEl) {
+          if (msg.citations && msg.citations.length > 0 && liveAnswer) {
             const box = document.createElement('div');
             box.className = 'da-followup-cites';
             box.dataset['role'] = 'followup-cites';
@@ -611,14 +621,15 @@ export function mountPanel(opts: MountOptions): PanelHandle {
               chip.title = c.excerpt;
               box.appendChild(chip);
             }
-            answerEl.after(box);
+            liveAnswer.after(box);
           }
           return;
         }
         if (msg?.type === 'error') {
           finished = true;
           setFollowupBusy(false);
-          if (statusEl) statusEl.textContent = '追问没有执行';
+          const liveStatus = findStatus();
+          if (liveStatus) liveStatus.textContent = '追问没有执行';
           const box = root.querySelector<HTMLElement>('[data-role="followup-error"]');
           if (box) {
             const reason = msg.error ?? '未知错误';
@@ -635,8 +646,9 @@ export function mountPanel(opts: MountOptions): PanelHandle {
       void chrome.runtime.lastError;
       followupPort = null;
       setFollowupBusy(false);
-      if (!finished && statusEl?.textContent && !statusEl.textContent.startsWith('追问失败')) {
-        statusEl.textContent = '追问连接已断开';
+      const liveStatus = findStatus();
+      if (!finished && liveStatus?.textContent && !liveStatus.textContent.startsWith('追问失败')) {
+        liveStatus.textContent = '追问连接已断开';
       }
     });
     port.postMessage({
@@ -688,7 +700,10 @@ export function mountPanel(opts: MountOptions): PanelHandle {
     (window as unknown as { __daSetNativeDark?: (d: boolean) => void }).__daSetNativeDark?.(dark);
   });
 
-  chrome.storage.onChanged?.addListener((changes, area) => {
+  const onStorageChanged = (
+    changes: Record<string, { newValue?: unknown }>,
+    area: string,
+  ): void => {
     if (area !== 'local') return;
     const nextTheme = changes['da_theme_v1']?.newValue;
     if (typeof nextTheme === 'string') {
@@ -699,7 +714,8 @@ export function mountPanel(opts: MountOptions): PanelHandle {
       root.classList.toggle('dark', changes['darkMode']?.newValue === true);
       syncDarkIcon();
     }
-  });
+  };
+  chrome.storage.onChanged?.addListener(onStorageChanged);
 
   // v2 面板上的「🧠 思考/简单」即时切换，这里换成三档思考预算
   const THINKING_ORDER = ['off', 'low', 'high'] as const;
@@ -1201,7 +1217,6 @@ export function mountPanel(opts: MountOptions): PanelHandle {
   function openFromButton(): void {
     open();
     maybeAutoTour();
-    open();
     if (isGroup) {
       openBatch();
       return;
@@ -1289,8 +1304,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
         break;
       case 'close':
         // 跑着的时候"关闭"只是最小化：不做任何会杀任务的事
-        if (state.status === 'running') minimize();
-        else minimize();
+        minimize();
         break;
       case 'again':
         void startAnalysis();
@@ -1662,16 +1676,8 @@ export function mountPanel(opts: MountOptions): PanelHandle {
         void batch?.sync();
         return;
       }
-      if (state.status === 'idle') {
-        open();
-        void askHistory();
-      } else if (state.status === 'prompt-history') {
-        open();
-      } else if (state.status === 'result' || state.status === 'error') {
-        open();
-      } else {
-        open();
-      }
+      open();
+      if (state.status === 'idle') void askHistory();
     },
     open: (target) => {
       open();
@@ -1703,6 +1709,7 @@ export function mountPanel(opts: MountOptions): PanelHandle {
       digestDrawer?.close();
       watcher?.close();
       batch?.destroy();
+      chrome.storage.onChanged?.removeListener?.(onStorageChanged);
       host.remove();
     },
   };
