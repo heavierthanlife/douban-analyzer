@@ -200,7 +200,7 @@ export function readOriginalCommentLiked(cid: string, doc: Document = document):
   if (!el) return null;
   const cls = el.className;
   const text = normalizeText(el);
-  if (/voted|active|已赞|liked/.test(`${cls} ${text}`)) return true;
+  if (/voted|active|reacted|已赞|liked/.test(`${cls} ${text}`)) return true;
   if (/^(?:赞|投票)\s*[(（]?\d*[)）]?$/.test(text)) return false;
   return null;
 }

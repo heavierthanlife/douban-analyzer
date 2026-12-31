@@ -65,6 +65,15 @@ describe('帖子链接拆解（跳楼要用）', () => {
       cid: '6888888888',
       start: 0,
     });
+    expect(parseTopicLink('https://www.douban.com/group/topic/509999999/?start=100#comment-6888888888')).toEqual({
+      topicId: '509999999',
+      cid: '6888888888',
+      start: 100,
+    });
+    expect(parseTopicLink('https://www.douban.com/group/topic/509999999/?_spm_id=abc&cid=6888888888')).toEqual({
+      topicId: '509999999',
+      cid: '6888888888',
+    });
     expect(parseTopicLink('https://www.douban.com/group/')).toEqual({});
   });
 });

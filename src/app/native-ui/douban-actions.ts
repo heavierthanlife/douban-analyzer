@@ -776,6 +776,25 @@ export async function voteComment(
   if (after.reactionType !== null && after.reactionType > 0 === want) {
     return { ok: true, reason: '', voteCount: after.voteCount, liked: want };
   }
+  // 回读接口偶发缓存滞后或短暂限流时，若 POST 成功且响应体明确给出了目标 reaction_type 或变化后的 vote_count，也认作成功
+  if (post.ok && post.body) {
+    try {
+      const json = asRecord(JSON.parse(post.body));
+      const c = asRecord(json['comment'] ?? json);
+      const pReaction = Number(c['reaction_type'] ?? Number.NaN);
+      const pCount = Number(c['vote_count'] ?? c['likes'] ?? Number.NaN);
+      const countVal = Number.isFinite(pCount) ? pCount : (after.voteCount ?? before.voteCount);
+      if (Number.isFinite(pReaction) && pReaction > 0 === want) {
+        return { ok: true, reason: '', voteCount: countVal, liked: want };
+      }
+      if (Number.isFinite(pCount) && before.voteCount !== null) {
+        const delta = pCount - before.voteCount;
+        if (want ? delta > 0 : delta < 0) return { ok: true, reason: '', voteCount: pCount, liked: want };
+      }
+    } catch {
+      /* 非 JSON 响应忽略 */
+    }
+  }
   return {
     ok: false,
     reason: post.msg ? `豆瓣返回：${post.msg}` : '豆瓣没有确认这次点赞',

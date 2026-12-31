@@ -110,7 +110,7 @@ describe('最近看过（一周内）', () => {
     updateHistoryFloor('77', 42);
     const entry = recentTopics(NOW)[0]!;
     expect(entry.lastFloor).toBe(42);
-    expect(historyUrl(entry)).toBe('https://www.douban.com/group/topic/77/?da_floor=42');
+    expect(historyUrl(entry)).toBe('https://www.douban.com/group/topic/77/#da_floor=42');
     expect(historyUrl({ ...entry, lastFloor: 0 })).toBe('https://www.douban.com/group/topic/77/');
   });
 

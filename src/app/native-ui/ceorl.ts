@@ -15,6 +15,8 @@
  *  2. 投票传的是逗号分隔的 `option_ids`，ck 都要带。
  */
 
+import { readDoubanCk } from './topic-parser.js';
+
 const REXXAR = 'https://m.douban.com/rexxar/api/v2';
 
 export interface QuizState {
@@ -71,16 +73,9 @@ function rec(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
 }
 
-/** 页面里的 ck（防跨站令牌）：回复表单的隐藏域最可靠，其次看 URL 参数 */
+/** 页面里的 ck（防跨站令牌）：表单隐藏域 → cookie → 页面 ck 链接 → URL 参数 */
 export function readCk(doc?: Document): string {
-  const d = doc ?? (typeof document !== 'undefined' ? document : null);
-  const fromForm = d?.querySelector<HTMLInputElement>('form[name="comment_form"] input[name="ck"], input[name="ck"]')?.value;
-  if (fromForm) return fromForm.trim();
-  try {
-    return new URL(location.href).searchParams.get('ck') ?? '';
-  } catch {
-    return '';
-  }
+  return readDoubanCk(doc);
 }
 
 export function parseQuiz(json: unknown): QuizState | null {

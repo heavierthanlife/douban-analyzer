@@ -138,5 +138,6 @@ export function formatAgo(at: number, now: number): string {
 /** 历史条目的跳转地址：带上楼层，进楼后直接回到上次读到的地方 */
 export function historyUrl(entry: TopicHistoryEntry): string {
   const base = `https://www.douban.com/group/topic/${encodeURIComponent(entry.topicId)}/`;
-  return entry.lastFloor > 0 ? `${base}?da_floor=${entry.lastFloor}` : base;
+  // 放进 URL hash 而不是 query：避免把自定义参数发给豆瓣服务器
+  return entry.lastFloor > 0 ? `${base}#da_floor=${entry.lastFloor}` : base;
 }

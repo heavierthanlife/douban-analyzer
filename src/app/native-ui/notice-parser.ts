@@ -40,7 +40,8 @@ export function parseTopicLink(href: string): { topicId?: string; cid?: string; 
   const out: { topicId?: string; cid?: string; start?: number } = {};
   const t = /\/group\/topic\/(\d+)/.exec(href);
   if (t?.[1]) out.topicId = t[1];
-  const c = /#(\d+)/.exec(href);
+  const c =
+    /#(?:comment-|da_cid=)?(\d+)/.exec(href) ?? /[?&](?:da_cid|cid|comment_id)=(\d+)/.exec(href);
   if (c?.[1]) out.cid = c[1];
   const s = /[?&]start=(\d+)/.exec(href);
   if (s?.[1]) out.start = Number.parseInt(s[1], 10);

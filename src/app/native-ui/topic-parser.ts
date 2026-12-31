@@ -294,7 +294,12 @@ export function parseCommentsFromDoc(
 
     const voteEl = li.querySelector('.comment-vote, .lnk-fav, a[data-cid].comment-vote');
     const likes = parseIntSafe(voteEl?.textContent);
-    const isLiked = Boolean(voteEl?.classList.contains('voted') || voteEl?.classList.contains('active') || /已赞/.test(voteEl?.textContent ?? ''));
+    const isLiked = Boolean(
+      voteEl?.classList.contains('voted') ||
+        voteEl?.classList.contains('active') ||
+        voteEl?.classList.contains('reacted') ||
+        /已赞/.test(voteEl?.textContent ?? ''),
+    );
 
     // 折叠标记：类名 / 折叠提示文案都认（豆瓣折叠后内容仍在，只是默认收起）
   const folded =
@@ -378,6 +383,64 @@ export function readTopicPagination(doc: Document, currentUrl: string): TopicPag
   return { currentPage, totalPages, pageStart: start, pageSize, nextPageUrl, prevPageUrl };
 }
 
+/**
+ * 读取豆瓣防跨站令牌 ck（多路兜底）。
+ *
+ * 正常帖子有回复表单 `<input name="ck">`，但「管理员关闭回复」的帖子会被豆瓣移除回复表单，
+ * 仅查 `input[name="ck"]` 会得到空串，导致楼层点赞/主楼赞/收藏走接口时缺 ck 失败。
+ * 顺序：表单隐藏域 → `doc.cookie`（兼容带双引号的 `ck="xxxx"`）→ 页面带 `ck=` 的链接（如退出链接）→ URL 参数。
+ */
+export function readDoubanCk(doc?: Document | null, currentUrl = ''): string {
+  const d = doc ?? (typeof document !== 'undefined' ? document : null);
+  const fromForm = d
+    ?.querySelector<HTMLInputElement>(
+      'form[name="comment_form"] input[name="ck"], form[action*="add_comment"] input[name="ck"], input[name="ck"]',
+    )
+    ?.value?.trim();
+  if (fromForm) return fromForm;
+
+  const cookieStr = (() => {
+    try {
+      if (d?.cookie) return d.cookie;
+      if (typeof document !== 'undefined' && document.cookie) return document.cookie;
+    } catch {
+      /* ignore */
+    }
+    return '';
+  })();
+  if (cookieStr) {
+    const cm = /(?:^|;\s*)ck=(?:"([^"]+)"|'([^']+)'|([^;\s]+))/.exec(cookieStr);
+    const fromCookie = (cm?.[1] || cm?.[2] || cm?.[3] || '').trim();
+    if (fromCookie) return fromCookie;
+  }
+
+  if (d) {
+    for (const a of Array.from(d.querySelectorAll<HTMLAnchorElement>('a[href*="ck="]'))) {
+      const href = a.getAttribute('href') ?? '';
+      const lm = /[?&]ck=([^&#]+)/.exec(href);
+      if (lm?.[1]) {
+        try {
+          const decoded = decodeURIComponent(lm[1]).trim();
+          if (decoded) return decoded;
+        } catch {
+          const trimmed = lm[1].trim();
+          if (trimmed) return trimmed;
+        }
+      }
+    }
+  }
+
+  const rawUrl = currentUrl || (typeof location !== 'undefined' ? location.href : '');
+  if (rawUrl) {
+    try {
+      return (new URL(rawUrl).searchParams.get('ck') ?? '').trim();
+    } catch {
+      /* ignore */
+    }
+  }
+  return '';
+}
+
 export function parseTopicFromDoc(doc: Document, currentUrl: string): ParsedTopicPage | null {
   const topicMatch = currentUrl.match(/\/group\/topic\/(\d+)/);
   const topicId = topicMatch?.[1] ?? '';
@@ -426,10 +489,7 @@ export function parseTopicFromDoc(doc: Document, currentUrl: string): ParsedTopi
   }
 
   const replyForm = doc.querySelector<HTMLFormElement>(REPLY_FORM_SELECTOR);
-  const ckInput =
-    replyForm?.querySelector<HTMLInputElement>('input[name="ck"]') ??
-    doc.querySelector<HTMLInputElement>('input[name="ck"]');
-  const ck = ckInput?.value ?? '';
+  const ck = readDoubanCk(doc, currentUrl);
   const replyAction = replyForm?.getAttribute('action')
     ? new URL(replyForm.getAttribute('action')!, currentUrl).toString()
     : `https://www.douban.com/group/topic/${topicId}/add_comment`;

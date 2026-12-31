@@ -388,7 +388,18 @@ class MainActivity : AppCompatActivity() {
     private fun loadDoubanUrl(view: WebView, url: String) {
         val full = DoubanRouter.toFullDoubanUrl(url)
         setUa(view, desiredUaFor(full))
-        view.loadUrl(full)
+        // 从「我的」或站内桥直接 loadUrl 进入小组/帖子页时，WebView 默认不带 Referer；
+        // 补上豆瓣小组站内 Referer（与 AppBridge OkHttp 保持一致），登录/认证页不加。
+        if (DoubanRouter.isDoubanHost(full) && !DoubanRouter.isLoginPage(full) && full.contains("/group/")) {
+            val referer = if (view === detailWebView && detailOriginLayer == "mine") {
+                DoubanRouter.NOTICE_HOME
+            } else {
+                "https://www.douban.com/group/"
+            }
+            view.loadUrl(full, mapOf("Referer" to referer))
+        } else {
+            view.loadUrl(full)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -185,16 +185,20 @@ describe('「我的」页：三段 + 列表 + 跳转', () => {
     expect(opened).toEqual(['https://www.douban.com/doulist/20000001/']);
   });
 
-  it('获赞段：点条目跳到那一条回复（用 da_cid，不带 #hash 与 _spm_id）', () => {
-    const { shadow, opened } = boot();
+  it('获赞段：点条目走客户端 #da_cid 跳楼（不把 da_cid / _spm_id 发进 query），并写本地兜底', () => {
+    const { dom, shadow, opened } = boot();
     shadow.querySelector<HTMLElement>('[data-mine="tab"][data-tab="likes"]')!.click();
     expect(shadow.textContent).toContain('赞了我的回应');
     shadow.querySelector<HTMLElement>('[data-mine="open-notice"][data-i="0"]')!.click();
     expect(opened).toHaveLength(1);
-    expect(opened[0]).toContain('da_cid=6874719914');
     const url = new URL(opened[0]!);
-    expect(url.hash).toBe('');
+    expect(url.pathname).toBe('/group/topic/508297693/');
+    expect(url.hash).toBe('#da_cid=6874719914');
+    expect(url.searchParams.get('da_cid')).toBeNull();
     expect(url.searchParams.get('_spm_id')).toBeNull();
+    const pending = JSON.parse(dom.window.localStorage.getItem('da_pending_jump_v1') || '{}');
+    expect(pending.topicId).toBe('508297693');
+    expect(pending.cid).toBe('6874719914');
   });
 
   it('回复段：作者与摘要都显示，带双问号的 start=1000 链接能正确保留页码', () => {
@@ -236,7 +240,8 @@ describe('「我的」页：三段 + 列表 + 跳转', () => {
     expect(opened).toHaveLength(1);
     const url = new URL(opened[0]!);
     expect(url.searchParams.get('start')).toBe('1000');
-    expect(url.searchParams.get('da_cid')).toBe('6875990360');
+    expect(url.searchParams.get('da_cid')).toBeNull();
+    expect(url.hash).toBe('#da_cid=6875990360');
     expect(url.searchParams.get('_spm_id')).toBeNull();
   });
 });
@@ -286,6 +291,38 @@ describe('「我的」页：我发的 / 我回过的 / 账号设置', () => {
 
     shadow.querySelector<HTMLElement>('[data-mine="open-topic"]')!.click();
     expect(opened).toEqual(['https://www.douban.com/group/topic/300273307/']);
+  });
+
+  it('我回过的帖：点条目带 #da_find_mine=1（不带 query）并写本地定位兜底', () => {
+    const { dom, opened } = boot(false);
+    dom.window.localStorage.setItem(
+      MINE_KEYS.reply,
+      JSON.stringify({
+        v: 1,
+        updatedAt: 1000,
+        items: [
+          {
+            topicId: '508297693',
+            title: '我回过的讨论帖',
+            url: 'https://www.douban.com/group/topic/508297693/',
+            replies: 120,
+            lastReply: '2026-12-31',
+            groupName: '我离不开音综',
+          },
+        ],
+      }),
+    );
+    dom.window.document.getElementById('da-native-root')!.remove();
+    installNativeViews();
+    const again = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
+    again.querySelector<HTMLElement>('[data-mine="tab"][data-tab="reply"]')!.click();
+    again.querySelector<HTMLElement>('[data-mine="open-topic"]')!.click();
+    expect(opened).toEqual(['https://www.douban.com/group/topic/508297693/#da_find_mine=1']);
+    const url = new URL(opened[0]!);
+    expect(url.search).toBe('');
+    const pending = JSON.parse(dom.window.localStorage.getItem('da_pending_jump_v1') || '{}');
+    expect(pending.topicId).toBe('508297693');
+    expect(pending.findMine).toBe(true);
   });
 
   it('账号设置入口打开豆瓣账号页（套壳会接管）', () => {

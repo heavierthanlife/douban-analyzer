@@ -133,6 +133,7 @@ import { searchGroups, type GroupSearchHit } from './group-search.js';
 import {
   parseCommentsFromDoc,
   parseTopicFromDoc,
+  readDoubanCk,
   readTopicPagination,
   REPLY_FORM_SELECTOR,
   type ParsedTopicComment,
@@ -2445,6 +2446,86 @@ export function isMinePageUrl(url: string): boolean {
   }
 }
 
+/**
+ * 跨 WebView 定位跳转兜底（mine → detail 同源共享 localStorage）。
+ *
+ * 定位参数不再塞进 HTTP query（会发给豆瓣服务器，可能触发「无权限查看」），
+ * 改走客户端 URL hash（#da_cid=... / #da_find_mine=1 / #da_floor=...）；
+ * 同时把同一次跳转意图暂存 30 秒，防止豆瓣 302 重定向偶发丢 hash。
+ */
+const PENDING_JUMP_KEY = 'da_pending_jump_v1';
+const PENDING_JUMP_TTL_MS = 30_000;
+
+interface PendingTopicJump {
+  topicId: string;
+  cid?: string;
+  findMine?: boolean;
+  floor?: number;
+  at: number;
+}
+
+function writePendingTopicJump(jump: Omit<PendingTopicJump, 'at'>): void {
+  if (!jump.topicId) return;
+  try {
+    window.localStorage?.setItem(PENDING_JUMP_KEY, JSON.stringify({ ...jump, at: Date.now() }));
+  } catch {
+    /* ignore */
+  }
+}
+
+function consumePendingTopicJump(topicId: string): PendingTopicJump | null {
+  if (!topicId) return null;
+  try {
+    const raw = window.localStorage?.getItem(PENDING_JUMP_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingTopicJump>;
+    const at = typeof parsed.at === 'number' ? parsed.at : 0;
+    const expired = !at || Date.now() - at > PENDING_JUMP_TTL_MS;
+    if (expired || parsed.topicId === topicId) {
+      window.localStorage?.removeItem(PENDING_JUMP_KEY);
+    }
+    if (expired || parsed.topicId !== topicId) return null;
+    return {
+      topicId,
+      ...(parsed.cid ? { cid: String(parsed.cid) } : {}),
+      ...(parsed.findMine ? { findMine: true } : {}),
+      ...(typeof parsed.floor === 'number' && parsed.floor > 0 ? { floor: parsed.floor } : {}),
+      at,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 解析楼内定位意图：优先读客户端 hash，兼容旧链接里的 query 参数与裸 #<cid> 锚点 */
+function parseTopicJumpParams(urlStr: string): {
+  cid: string;
+  findMine: boolean;
+  floor: number;
+  jump: boolean;
+} {
+  let cid = '';
+  let findMine = false;
+  let floor = 0;
+  let jump = false;
+  try {
+    const u = new URL(urlStr);
+    const hashRaw = u.hash.replace(/^#/, '');
+    const hashParams = new URLSearchParams(hashRaw);
+    const readParam = (k: string): string => hashParams.get(k) ?? u.searchParams.get(k) ?? '';
+    cid = readParam('da_cid').replace(/^comment-/, '');
+    if (!cid && /^(?:comment-)?\d+$/.test(hashRaw)) {
+      cid = hashRaw.replace(/^comment-/, '');
+    }
+    findMine = readParam('da_find_mine') === '1';
+    floor = Number(readParam('da_floor') || '') || 0;
+    jump = readParam('da_jump') === '1';
+  } catch {
+    /* ignore */
+  }
+  return { cid, findMine, floor, jump };
+}
+
 function isDarkPreferred(): boolean {
   const bridge = (window as unknown as { __DA_ANDROID__?: { getDarkMode?: () => boolean } }).__DA_ANDROID__;
   if (bridge?.getDarkMode) return bridge.getDarkMode();
@@ -2569,6 +2650,8 @@ function renderTopicShell(
 
   let destroyed = false;
   const post = { ...initial.post };
+  /** 动作执行时再兜底读一次 ck：管理员关闭回复的帖子没有回复表单，要从 cookie / 页面链接取 */
+  const activeCk = (): string => post.ck || readDoubanCk(document, post.url);
   const pageSize = Math.max(1, initial.pageSize || DEFAULT_PAGE_SIZE);
   let totalPages = Math.max(1, initial.totalPages || 1);
   /** start → 该页楼层。允许「中间有洞」：用户可能跳着看过几页 */
@@ -2757,15 +2840,12 @@ function renderTopicShell(
    * 所以这一次进楼：不写列表读态（seenReplies）、不写阅读位置（readFloor）、
    * 不动历史楼层层数。用户想正常记录，从列表/历史正常进楼即可。
    */
-  const jumpParams = (() => {
-    try {
-      return new URL(post.url).searchParams;
-    } catch {
-      return null;
-    }
-  })();
-  const jumpCid = (jumpParams?.get('da_cid') ?? '').replace(/^comment-/, '');
-  const jumpMode = Boolean(jumpCid) || jumpParams?.get('da_jump') === '1';
+  const urlJump = parseTopicJumpParams(post.url);
+  const pendingJump = consumePendingTopicJump(post.topicId);
+  const jumpCid = (urlJump.cid || pendingJump?.cid || '').replace(/^comment-/, '');
+  const jumpMine = !jumpCid && (urlJump.findMine || Boolean(pendingJump?.findMine));
+  const jumpFloor = urlJump.floor || pendingJump?.floor || 0;
+  const jumpMode = Boolean(jumpCid) || jumpMine || urlJump.jump;
 
   /** 把「这栋楼读到第几层」同步到列表读态（只进不退；进楼、翻页、刷新、离开都复用） */
   let lastSyncedSeen = -1;
@@ -2968,12 +3048,12 @@ function renderTopicShell(
       refreshEntity(id);
     };
     if (meta.type === 'question') {
-      void fetchQuiz(id, post.ck).then((state) => {
+      void fetchQuiz(id, activeCk()).then((state) => {
         if (state) quizStates.set(id, state);
         done(Boolean(state));
       });
     } else {
-      void fetchPoll(id, post.ck).then((state) => {
+      void fetchPoll(id, activeCk()).then((state) => {
         if (state) pollStates.set(id, state);
         done(Boolean(state));
       });
@@ -3006,7 +3086,7 @@ function renderTopicShell(
     }
     entityBusy.add(id);
     refreshEntity(id);
-    void submitQuiz(id, answer, post.ck)
+    void submitQuiz(id, answer, activeCk())
       .then((res) => {
         if (res.ok && res.state) {
           quizStates.set(id, res.state);
@@ -3028,7 +3108,7 @@ function renderTopicShell(
     if (picks.length === 0) return;
     entityBusy.add(id);
     refreshEntity(id);
-    void submitPoll(id, picks, post.ck)
+    void submitPoll(id, picks, activeCk())
       .then((res) => {
         if (res.ok && res.state) {
           pollStates.set(id, res.state);
@@ -3683,6 +3763,12 @@ function renderTopicShell(
   // ---------- 抓页 ----------
   const pageUrlOf = (start: number): string => {
     const u = new URL(post.url);
+    // 翻页发给豆瓣的 URL 必须干净：剥离一切客户端定位参数与 hash
+    u.hash = '';
+    u.searchParams.delete('da_cid');
+    u.searchParams.delete('da_find_mine');
+    u.searchParams.delete('da_floor');
+    u.searchParams.delete('da_jump');
     if (start > 0) u.searchParams.set('start', String(start));
     else u.searchParams.delete('start');
     return u.toString();
@@ -3737,6 +3823,14 @@ function renderTopicShell(
       throw new Error('登录状态已失效，请重新登录');
     }
     const doc = parseHtml(html);
+    // 防止异常页/无权限页把 totalPages 覆写成 1 并污染 emptyPages
+    const hasTopicDom = Boolean(doc.querySelector('.topic-content, .topic-doc, #comments, ul.topic-reply'));
+    if (!hasTopicDom) {
+      if (/没有访问权限|无权限查看|你没有权限访问/.test(html)) {
+        throw new Error('当前页面无权限访问');
+      }
+      throw new Error('未能读取到帖子楼层');
+    }
     const list = parseCommentsFromDoc(doc, start, post.authorId, post.authorName, url);
     const pag = readTopicPagination(doc, url);
     if (Number.isFinite(pag.totalPages) && pag.totalPages > 0) totalPages = pag.totalPages;
@@ -4222,7 +4316,8 @@ function renderTopicShell(
         /* 表单不可枚举时退回手工字段 */
       }
     }
-    if (!fields.has('ck') && post.ck) fields.set('ck', post.ck);
+    const ck = activeCk();
+    if (!fields.has('ck') && ck) fields.set('ck', ck);
     fields.set('rv_comment', payload.text);
     if (!fields.has('start')) fields.set('start', '0');
     if (!fields.has('submit_btn')) fields.set('submit_btn', '发送');
@@ -5288,8 +5383,12 @@ function renderTopicShell(
         };
         const countOf = (el: HTMLElement | null): number | null => {
           if (!el) return null;
-          const m = (el.textContent ?? '').match(/(\d+)/);
-          return m?.[1] ? Number.parseInt(m[1], 10) : null;
+          const text = (el.textContent ?? '').trim();
+          const m = text.match(/(\d+)/);
+          if (m?.[1]) return Number.parseInt(m[1], 10);
+          // 0 赞时豆瓣按钮文字是裸「赞」（没有数字），返回 0 而不是 null，否则 0→1 / 1→0 永远判失败
+          if (/赞|投票/.test(text)) return 0;
+          return null;
         };
 
         void (async () => {
@@ -5301,6 +5400,7 @@ function renderTopicShell(
           }
           if (origBtn) {
             const beforeCount = countOf(origBtn);
+            const beforeLiked = readOriginalCommentLiked(cid);
             realClick(origBtn);
             await new Promise((r) => window.setTimeout(r, 700));
 
@@ -5310,29 +5410,36 @@ function renderTopicShell(
             // 只记计数变化，不再记录「页面发了什么请求」（侦察器已移除，省掉每个请求一次 localStorage 写）
             recordAction(
               `vote-dom ${cid}`,
-              `before=${beforeCount ?? '-'} after=${afterCount ?? '-'} liked=${String(likesNow)}`,
+              `before=${beforeCount ?? '-'} after=${afterCount ?? '-'} liked=${String(beforeLiked)}->${String(likesNow)}`,
             );
 
-            if (afterCount !== null && beforeCount !== null && afterCount !== beforeCount) {
+            if (
+              afterCount !== null &&
+              beforeCount !== null &&
+              (nextLiked ? afterCount > beforeCount : afterCount < beforeCount)
+            ) {
               applyVote(nextLiked, afterCount);
               return;
             }
-            // 只认「计数真的变了」；只看类名容易把页面没反应当成成功
-            if (likesNow === nextLiked && afterCount !== null && beforeCount !== null && afterCount !== beforeCount) {
-              applyVote(nextLiked);
+            if (likesNow === nextLiked && beforeLiked !== nextLiked) {
+              applyVote(nextLiked, afterCount ?? undefined);
               return;
             }
           }
 
-          // 最后才试移动接口（实测部分版本可用）
-          const res = await voteComment(post.topicId, cid, post.ck, nextLiked);
+          // 兜底走移动接口（多页楼层 & 管理员关闭回复的帖子都靠这条路，ck 需从 cookie/页面兜底取）
+          const res = await voteComment(post.topicId, cid, activeCk(), nextLiked);
           if (res.ok) {
             applyVote(nextLiked, res.voteCount);
             return;
           }
           showMiniToast(
             shadow,
-            origBtn ? '豆瓣页面没有响应这次点赞（可在「🗄️ 缓存 → 动作日志」看详情）' : '这一层在原页面里找不到按钮',
+            res.reason
+              ? `点赞没成功：${res.reason}`
+              : origBtn
+                ? '豆瓣页面没有响应这次点赞（可在「🗄️ 缓存 → 动作日志」看详情）'
+                : '点赞没成功，请稍后再试',
           );
         })()
           .catch((err: unknown) => {
@@ -5379,7 +5486,7 @@ function renderTopicShell(
             }
           }
           // 2) 原页面没反应 → 接口探测（几种 body 依次试，仍然靠回读校验）
-          const res = await likeTopic(post.topicId, post.ck, nextLiked);
+          const res = await likeTopic(post.topicId, activeCk(), nextLiked);
           if (res.ok) {
             applyLike(nextLiked, res.state?.reactionCount ?? undefined);
             return;
@@ -5413,7 +5520,7 @@ function renderTopicShell(
         void (async () => {
           // 取消收藏：直接走 /uncollect
           if (!nextCollected) {
-            const res = await collectTopic(post.topicId, post.ck, false);
+            const res = await collectTopic(post.topicId, activeCk(), false);
             if (res.ok) {
               applyCollected(res.state?.isCollected ?? false, res.reason);
               return;
@@ -5445,7 +5552,7 @@ function renderTopicShell(
             return out;
           };
 
-          let doulists: DoulistEntry[] = await fetchAvailableDoulists(post.topicId, post.ck);
+          let doulists: DoulistEntry[] = await fetchAvailableDoulists(post.topicId, activeCk());
           if (doulists.length === 0) doulists = await loadCachedDoulists();
 
           // 接口只给公开豆列时，再从当前页面自己的数据里补私密豆列（纯 DOM 解析，不发请求）
@@ -5473,7 +5580,7 @@ function renderTopicShell(
           } catch {
             /* ignore */
           }
-          const res = await collectTopic(post.topicId, post.ck, true, picked);
+          const res = await collectTopic(post.topicId, activeCk(), true, picked);
           if (res.ok) {
             applyCollected(true, res.reason);
             return;
@@ -5655,7 +5762,7 @@ function renderTopicShell(
       } else if (act === 'delete') {
         const target = el.closest<HTMLElement>('[data-cid]')?.dataset['cid'] ?? '';
         close();
-        void deleteOwnComment(post.topicId, target, post.ck).then((res) => {
+        void deleteOwnComment(post.topicId, target, activeCk()).then((res) => {
           if (res.ok) {
             // 立刻从本地列表摘掉并重绘：不等服务端缓存，界面马上就有反馈
             for (const [start, list] of pages) {
@@ -5943,36 +6050,16 @@ function renderTopicShell(
     }
   });
 
-  // 历史条目会带 ?da_floor=N：这一层优先于缓存里的阅读位置
-  const urlFloor = (() => {
-    try {
-      return Number(new URL(post.url).searchParams.get('da_floor') ?? '') || 0;
-    } catch {
-      return 0;
-    }
-  })();
-  if (urlFloor > 0) restoreFloor = urlFloor;
+  // 历史条目会带 #da_floor=N（兼容旧 ?da_floor=N）：这一层优先于缓存里的阅读位置
+  if (jumpFloor > 0) restoreFloor = jumpFloor;
 
   /**
-   * 从「我的 → 获赞 / 回复」点进来的楼层。
-   *
-   * 豆瓣通知里的链接带的是 `#<cid>`（回复 id），不是楼层号 —— 楼层号是我们自己按
-   * 页起点算出来的，删楼会让它漂移，所以这里优先按 cid 找，找到了就直接闪一下定位。
+   * 从「我的 → 获赞 / 我被回复 / 我回过的」点进来的楼层定位：
+   *  - 获赞 / 我被回复：带 cid，按 cid 定位（不依赖会漂移的楼层号）；
+   *  - 我回过的：豆瓣列表不给 cid，按当前账号 uid 从末页往前找最新一条自己的回复并高亮定位。
    */
-  /**
-   * 定位到某条回复。
-   *
-   * 通知里只有 cid，没有楼层号；目标楼层可能还没加载（缓存里只有第 1 页）。
-   * 这里先往后翻（新回复在后面的页），找不到再往前翻，最多各 8 页 ——
-   * 「翻页让它显示出来」就是这一步。定位到之后滚到屏幕第一条的位置并高亮。
-   */
-  if (jumpCid) {
-    showMiniToast(shadow, '只看这一条：这次进楼不记阅读进度');
-    const findEl = (): HTMLElement | null => {
-      const hit = flatComments().find((c) => c.cid.replace(/^comment-/, '') === jumpCid);
-      if (!hit) return null;
-      return wrap.querySelector<HTMLElement>(`.nu-comment[data-cid="${hit.cid}"]`);
-    };
+  if (jumpCid || jumpMine) {
+    showMiniToast(shadow, jumpMine ? '定位你的回复：这次进楼不记阅读进度' : '只看这一条：这次进楼不记阅读进度');
     const reveal = (el: HTMLElement): void => {
       const targetCid = el.dataset['cid'] ?? '';
       alignBelowSticky(el, 88);
@@ -5986,7 +6073,7 @@ function renderTopicShell(
       wrap.addEventListener('touchstart', onTouch, { once: true, passive: true });
       window.setTimeout(() => {
         wrap.removeEventListener('touchstart', onTouch);
-        if (userTouched || !wrap.isConnected || wrap.ownerDocument !== document) return;
+        if (userTouched || destroyed || !wrap.isConnected || wrap.ownerDocument !== document) return;
         const freshEl = targetCid ? wrap.querySelector<HTMLElement>(`.nu-comment[data-cid="${targetCid}"]`) : el;
         if (!freshEl) return;
         const rect = freshEl.getBoundingClientRect();
@@ -5999,42 +6086,137 @@ function renderTopicShell(
         }
       }, 260);
     };
-    const revealIfFound = (): boolean => {
-      const el = findEl();
+
+    const revealComment = (hit: ParsedTopicComment | null | undefined): boolean => {
+      if (!hit) return false;
+      const el = wrap.querySelector<HTMLElement>(`.nu-comment[data-cid="${hit.cid}"]`);
       if (!el) return false;
       reveal(el);
       return true;
     };
-    const jumpToCid = async (): Promise<void> => {
-      if (revealIfFound()) return;
 
-      /*
-       * 长楼（几十上百页）里从第 1 页往后翻是找不到的 —— 获赞/回复几乎都发生在
-       * **近期回复**上。所以先直接跳到最后一页找，找不到再以那里为起点前后各翻 12 页。
-       */
-      const lastStart = Math.max(0, (totalPages - 1) * pageSize);
-      if (!pages.has(lastStart)) {
-        const ok = await loadPageAt(lastStart, 'next');
-        if (ok && revealIfFound()) return;
-      } else if (revealIfFound()) {
+    const jumpToCid = async (): Promise<void> => {
+      const findByCid = (): ParsedTopicComment | undefined =>
+        flatComments().find((c) => c.cid.replace(/^comment-/, '') === jumpCid);
+      if (revealComment(findByCid())) return;
+
+      // 以前用 minStart() - pageSize 往前找，只要缓存里有第 1 页（start=0），minStart() 就是 0，
+      // hasPrevPage() 直接返回 false 导致根本不往回翻！这里改成显式候选页队列：
+      //  1) 若入口带 start > 0（删楼可能让目标漂移 1~2 页），先探邻近页；
+      //  2) 再从末页逐页往前扫，最多发 16 次网络请求。
+      const attempted = new Set<number>();
+      let budget = 16;
+      const probeStart = async (s: number): Promise<'found' | 'miss' | 'stop'> => {
+        if (destroyed) return 'stop';
+        if (s < 0 || attempted.has(s)) return 'miss';
+        attempted.add(s);
+        if (pages.has(s)) return revealComment(findByCid()) ? 'found' : 'miss';
+        if (emptyPages.has(s) || budget <= 0) return 'miss';
+        budget -= 1;
+        const ok = await loadPageAt(s, s < minStart() ? 'prev' : 'next');
+        if (destroyed) return 'stop';
+        if (!ok) return 'stop';
+        return revealComment(findByCid()) ? 'found' : 'miss';
+      };
+
+      if (entryStart > 0) {
+        const maxS = Math.max(0, (totalPages - 1) * pageSize);
+        for (const s of [
+          entryStart - pageSize,
+          entryStart + pageSize,
+          entryStart - 2 * pageSize,
+          entryStart + 2 * pageSize,
+        ]) {
+          if (s < 0 || s > maxS) continue;
+          const r = await probeStart(s);
+          if (r === 'found' || r === 'stop') return;
+        }
+      }
+
+      let tail = Math.max(0, (totalPages - 1) * pageSize);
+      const tailRes = await probeStart(tail);
+      if (tailRes === 'found' || tailRes === 'stop') return;
+      // 拉完末页后 totalPages 可能增长，先把新长出来的真正末页扫掉
+      const refreshedTail = Math.max(0, (totalPages - 1) * pageSize);
+      if (refreshedTail > tail) {
+        for (let s = refreshedTail; s > tail && budget > 0; s -= pageSize) {
+          const r = await probeStart(s);
+          if (r === 'found' || r === 'stop') return;
+        }
+        tail = refreshedTail;
+      }
+      for (let s = tail - pageSize; s >= 0 && budget > 0; s -= pageSize) {
+        const r = await probeStart(s);
+        if (r === 'found' || r === 'stop') return;
+      }
+      if (!destroyed) showMiniToast(shadow, '没找到这条回复，可能已被删除，或楼层太靠前');
+    };
+
+    const jumpToMine = async (): Promise<void> => {
+      if (!myUid) {
+        const resolved = await resolveMyUid(document);
+        if (destroyed) return;
+        if (resolved) {
+          myUid = resolved;
+          paint();
+        }
+      }
+      if (!myUid) {
+        if (!destroyed) showMiniToast(shadow, '未能识别当前账号，无法定位你的回复');
         return;
       }
-      for (let i = 0; i < 12 && hasNextPage(); i += 1) {
-        const ok = await loadPageAt(maxStart() + pageSize, 'next');
-        if (!ok) break;
-        if (revealIfFound()) return;
+      const latestMineIn = (start: number): ParsedTopicComment | null => {
+        const list = pages.get(start) ?? [];
+        for (let i = list.length - 1; i >= 0; i -= 1) {
+          const c = list[i];
+          if (c && c.authorId === myUid) return c;
+        }
+        return null;
+      };
+      if (totalPages <= 1) {
+        if (revealComment(latestMineIn(entryStart))) return;
       }
-      for (let i = 0; i < 12 && hasPrevPage(); i += 1) {
-        const ok = await loadPageAt(minStart() - pageSize, 'prev');
-        if (!ok) break;
-        if (revealIfFound()) return;
+      const attempted = new Set<number>();
+      let budget = 16;
+      const probePageForMine = async (s: number): Promise<'found' | 'miss' | 'stop'> => {
+        if (destroyed) return 'stop';
+        if (s < 0 || attempted.has(s)) return 'miss';
+        attempted.add(s);
+        if (!pages.has(s)) {
+          if (emptyPages.has(s) || budget <= 0) return 'miss';
+          budget -= 1;
+          const ok = await loadPageAt(s, s < minStart() ? 'prev' : 'next');
+          if (destroyed) return 'stop';
+          if (!ok) return 'stop';
+        }
+        return revealComment(latestMineIn(s)) ? 'found' : 'miss';
+      };
+      let tail = Math.max(0, (totalPages - 1) * pageSize);
+      const tailRes = await probePageForMine(tail);
+      if (tailRes === 'found' || tailRes === 'stop') return;
+      const refreshedTail = Math.max(0, (totalPages - 1) * pageSize);
+      if (refreshedTail > tail) {
+        for (let s = refreshedTail; s > tail && budget > 0; s -= pageSize) {
+          const r = await probePageForMine(s);
+          if (r === 'found' || r === 'stop') return;
+        }
+        tail = refreshedTail;
       }
-      showMiniToast(shadow, '没找到这条回复，可能已被删除，或楼层太靠前');
+      for (let s = tail - pageSize; s >= 0 && budget > 0; s -= pageSize) {
+        const r = await probePageForMine(s);
+        if (r === 'found' || r === 'stop') return;
+      }
+      // 兜底：若楼很长超过 16 页，但更早的已缓存/首屏页里有我的回复，至少跳到其中最新的一层
+      for (const s of [...sortedStarts()].reverse()) {
+        if (revealComment(latestMineIn(s))) return;
+      }
+      if (!destroyed) showMiniToast(shadow, '没找到你的回复，可能已被删除，或楼层太靠前');
     };
+
     const raf2 =
       window.requestAnimationFrame ?? ((cb: FrameRequestCallback) => window.setTimeout(cb, 16));
     raf2(() => {
-      void jumpToCid();
+      void (jumpCid ? jumpToCid() : jumpToMine());
     });
   }
 
@@ -7786,22 +7968,26 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): Native
     try {
       // 豆瓣通知链接经常出现两个问号（?_spm_id=xxx?start=1000#6875990360），
       // 用 URL.searchParams.delete('_spm_id') 会把后面的 start=1000 一并删掉！
-      // 这里改用 parseTopicLink 拆出 topicId / cid / start，再拼回干净 URL。
+      // 这里改用 parseTopicLink 拆出 topicId / cid / start，再拼回干净 URL；
+      // 定位参数放进客户端 hash（#da_cid=...）并写短时 localStorage 兜底，绝不把自定义 query 发给豆瓣服务器。
       const parsed = n.url ? parseTopicLink(n.url) : {};
       const tid = n.topicId || parsed.topicId || '';
-      const cid = n.cid || parsed.cid || '';
+      const cid = (n.cid || parsed.cid || '').replace(/^comment-/, '');
       const start = parsed.start;
       if (tid) {
         const u = new URL(`https://www.douban.com/group/topic/${tid}/`);
         if (typeof start === 'number' && start > 0) u.searchParams.set('start', String(start));
-        if (cid) u.searchParams.set('da_cid', cid);
+        if (cid) {
+          u.hash = `da_cid=${encodeURIComponent(cid)}`;
+          writePendingTopicJump({ topicId: tid, cid });
+        }
         openInApp(u.toString());
         return;
       }
       const u = new URL(n.url ?? '');
       u.hash = '';
       u.searchParams.delete('_spm_id');
-      if (cid) u.searchParams.set('da_cid', cid);
+      if (cid) u.hash = `da_cid=${encodeURIComponent(cid)}`;
       openInApp(u.toString());
     } catch {
       openInApp(n.url ?? '');
@@ -7923,7 +8109,7 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): Native
       }
       return rows
         .map(
-          (t) => `<button class="nu-mine-row" data-mine="open-topic" data-url="${escapeHtml(t.url)}">
+          (t) => `<button class="nu-mine-row" data-mine="open-topic" data-tab="${tab}" data-url="${escapeHtml(t.url)}">
             <div class="nu-mine-main">
               <div class="nu-mine-title">${escapeHtml(t.title)}</div>
               <div class="nu-mine-sub">${escapeHtml(
@@ -8076,7 +8262,21 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): Native
       openInApp('https://www.douban.com/accounts/');
     } else if (act === 'open-topic') {
       const url = el.dataset['url'] ?? '';
-      if (url) openInApp(url);
+      if (!url) return;
+      if (el.dataset['tab'] === 'reply') {
+        try {
+          const parsed = parseTopicLink(url);
+          const tid = parsed.topicId || '';
+          const u = new URL(tid ? `https://www.douban.com/group/topic/${tid}/` : url);
+          u.hash = 'da_find_mine=1';
+          if (tid) writePendingTopicJump({ topicId: tid, findMine: true });
+          openInApp(u.toString());
+          return;
+        } catch {
+          /* 回退原 URL */
+        }
+      }
+      openInApp(url);
     } else if (act === 'open-dm') {
       const id = el.dataset['id'] ?? '';
       if (id) openInApp(`https://www.douban.com/doumail/${id}/`);
