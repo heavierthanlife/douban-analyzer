@@ -75,7 +75,7 @@ function boot(seedCaches = true, theme = 'light'): Booted {
         cid: '6874719914',
         at: 0,
         discoveredAt: 1000,
-        url: 'https://www.douban.com/group/topic/508297693/?start=0#6874719914',
+        url: 'https://www.douban.com/group/topic/508297693/?_spm_id=MTg5NzQzNjMz?start=0#6874719914',
       },
     ]);
     writeMineCache(MINE_KEYS.publish, [
@@ -185,7 +185,7 @@ describe('「我的」页：三段 + 列表 + 跳转', () => {
     expect(opened).toEqual(['https://www.douban.com/doulist/20000001/']);
   });
 
-  it('获赞段：点条目走客户端 #da_cid 跳楼（不把 da_cid / _spm_id 发进 query），并写本地兜底', () => {
+  it('获赞段：点条目保留 _spm_id 且走客户端 #da_cid 跳楼（不把 da_cid 发进 query），并写本地兜底', () => {
     const { dom, shadow, opened } = boot();
     shadow.querySelector<HTMLElement>('[data-mine="tab"][data-tab="likes"]')!.click();
     expect(shadow.textContent).toContain('赞了我的回应');
@@ -193,9 +193,9 @@ describe('「我的」页：三段 + 列表 + 跳转', () => {
     expect(opened).toHaveLength(1);
     const url = new URL(opened[0]!);
     expect(url.pathname).toBe('/group/topic/508297693/');
+    expect(url.searchParams.get('_spm_id')).toBe('MTg5NzQzNjMz');
     expect(url.hash).toBe('#da_cid=6874719914');
     expect(url.searchParams.get('da_cid')).toBeNull();
-    expect(url.searchParams.get('_spm_id')).toBeNull();
     const pending = JSON.parse(dom.window.localStorage.getItem('da_pending_jump_v1') || '{}');
     expect(pending.topicId).toBe('508297693');
     expect(pending.cid).toBe('6874719914');
@@ -239,10 +239,10 @@ describe('「我的」页：三段 + 列表 + 跳转', () => {
     again.querySelector<HTMLElement>('[data-mine="open-notice"][data-i="0"]')!.click();
     expect(opened).toHaveLength(1);
     const url = new URL(opened[0]!);
+    expect(url.searchParams.get('_spm_id')).toBe('MTg5NzQzNjMz');
     expect(url.searchParams.get('start')).toBe('1000');
     expect(url.searchParams.get('da_cid')).toBeNull();
     expect(url.hash).toBe('#da_cid=6875990360');
-    expect(url.searchParams.get('_spm_id')).toBeNull();
   });
 });
 
@@ -293,7 +293,7 @@ describe('「我的」页：我发的 / 我回过的 / 账号设置', () => {
     expect(opened).toEqual(['https://www.douban.com/group/topic/300273307/']);
   });
 
-  it('我回过的帖：点条目带 #da_find_mine=1（不带 query）并写本地定位兜底', () => {
+  it('我回过的帖：点条目保留原 _spm_id 并带 #da_find_mine=1 与本地定位兜底', () => {
     const { dom, opened } = boot(false);
     dom.window.localStorage.setItem(
       MINE_KEYS.reply,
@@ -304,7 +304,7 @@ describe('「我的」页：我发的 / 我回过的 / 账号设置', () => {
           {
             topicId: '508297693',
             title: '我回过的讨论帖',
-            url: 'https://www.douban.com/group/topic/508297693/',
+            url: 'https://www.douban.com/group/topic/508297693/?_spm_id=MjUzMjE0NDk5',
             replies: 120,
             lastReply: '2026-12-31',
             groupName: '我离不开音综',
@@ -317,9 +317,9 @@ describe('「我的」页：我发的 / 我回过的 / 账号设置', () => {
     const again = dom.window.document.getElementById('da-native-root')!.shadowRoot!;
     again.querySelector<HTMLElement>('[data-mine="tab"][data-tab="reply"]')!.click();
     again.querySelector<HTMLElement>('[data-mine="open-topic"]')!.click();
-    expect(opened).toEqual(['https://www.douban.com/group/topic/508297693/#da_find_mine=1']);
+    expect(opened).toEqual(['https://www.douban.com/group/topic/508297693/?_spm_id=MjUzMjE0NDk5#da_find_mine=1']);
     const url = new URL(opened[0]!);
-    expect(url.search).toBe('');
+    expect(url.searchParams.get('_spm_id')).toBe('MjUzMjE0NDk5');
     const pending = JSON.parse(dom.window.localStorage.getItem('da_pending_jump_v1') || '{}');
     expect(pending.topicId).toBe('508297693');
     expect(pending.findMine).toBe(true);

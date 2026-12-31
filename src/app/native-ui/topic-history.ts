@@ -13,6 +13,8 @@ export interface TopicHistoryEntry {
   title: string;
   groupName: string;
   groupUrl: string;
+  /** 豆瓣小组帖访问参数 _spm_id（部分小组缺它会被豆瓣拒访） */
+  spmId?: string;
   /** 进入时间（毫秒） */
   at: number;
   /** 上次读到的楼层（0 = 没记录） */
@@ -38,11 +40,13 @@ function parse(raw: unknown): TopicHistoryEntry | null {
   const r = raw as Record<string, unknown>;
   const topicId = typeof r['topicId'] === 'string' ? r['topicId'] : '';
   if (!topicId) return null;
+  const spmId = typeof r['spmId'] === 'string' ? r['spmId'].trim() : '';
   return {
     topicId,
     title: typeof r['title'] === 'string' ? r['title'] : '',
     groupName: typeof r['groupName'] === 'string' ? r['groupName'] : '',
     groupUrl: typeof r['groupUrl'] === 'string' ? r['groupUrl'] : '',
+    ...(spmId ? { spmId } : {}),
     at: Number(r['at']) || 0,
     lastFloor: Math.max(0, Number(r['lastFloor']) || 0),
   };
@@ -86,12 +90,16 @@ export function recordTopicVisit(
   now = Date.now(),
 ): void {
   if (!entry.topicId) return;
-  const list = loadTopicHistory().filter((x) => x.topicId !== entry.topicId);
+  const prevAll = loadTopicHistory();
+  const existing = prevAll.find((x) => x.topicId === entry.topicId);
+  const spmId = (entry.spmId || existing?.spmId || '').trim();
+  const list = prevAll.filter((x) => x.topicId !== entry.topicId);
   list.unshift({
     topicId: entry.topicId,
     title: entry.title,
     groupName: entry.groupName,
     groupUrl: entry.groupUrl,
+    ...(spmId ? { spmId } : {}),
     at: entry.at ?? now,
     lastFloor: Math.max(0, entry.lastFloor || 0),
   });
@@ -138,6 +146,7 @@ export function formatAgo(at: number, now: number): string {
 /** 历史条目的跳转地址：带上楼层，进楼后直接回到上次读到的地方 */
 export function historyUrl(entry: TopicHistoryEntry): string {
   const base = `https://www.douban.com/group/topic/${encodeURIComponent(entry.topicId)}/`;
+  const withSpm = entry.spmId ? `${base}?_spm_id=${encodeURIComponent(entry.spmId)}` : base;
   // 放进 URL hash 而不是 query：避免把自定义参数发给豆瓣服务器
-  return entry.lastFloor > 0 ? `${base}#da_floor=${entry.lastFloor}` : base;
+  return entry.lastFloor > 0 ? `${withSpm}#da_floor=${entry.lastFloor}` : withSpm;
 }

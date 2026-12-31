@@ -3769,6 +3769,9 @@ function renderTopicShell(
     u.searchParams.delete('da_find_mine');
     u.searchParams.delete('da_floor');
     u.searchParams.delete('da_jump');
+    // 容错：若原始 URL 带有豆瓣双问号（?_spm_id=xxx?start=0），把 _spm_id 里的残余问号截干净
+    const rawSpm = u.searchParams.get('_spm_id');
+    if (rawSpm && rawSpm.includes('?')) u.searchParams.set('_spm_id', rawSpm.split('?')[0]!);
     if (start > 0) u.searchParams.set('start', String(start));
     else u.searchParams.delete('start');
     return u.toString();
@@ -7967,15 +7970,17 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): Native
     }
     try {
       // 豆瓣通知链接经常出现两个问号（?_spm_id=xxx?start=1000#6875990360），
-      // 用 URL.searchParams.delete('_spm_id') 会把后面的 start=1000 一并删掉！
-      // 这里改用 parseTopicLink 拆出 topicId / cid / start，再拼回干净 URL；
-      // 定位参数放进客户端 hash（#da_cid=...）并写短时 localStorage 兜底，绝不把自定义 query 发给豆瓣服务器。
+      // 并且实测豆瓣小组帖缺少 `_spm_id` 会直接返回「没有访问权限」！
+      // 这里用 parseTopicLink 拆出 topicId / spmId / start / cid 后规范拼成单问号 URL（保留 _spm_id 与 start），
+      // 定位参数放进客户端 hash（#da_cid=...）并写短时 localStorage 兜底。
       const parsed = n.url ? parseTopicLink(n.url) : {};
       const tid = n.topicId || parsed.topicId || '';
       const cid = (n.cid || parsed.cid || '').replace(/^comment-/, '');
       const start = parsed.start;
+      const spmId = parsed.spmId || '';
       if (tid) {
         const u = new URL(`https://www.douban.com/group/topic/${tid}/`);
+        if (spmId) u.searchParams.set('_spm_id', spmId);
         if (typeof start === 'number' && start > 0) u.searchParams.set('start', String(start));
         if (cid) {
           u.hash = `da_cid=${encodeURIComponent(cid)}`;
@@ -7986,7 +7991,6 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): Native
       }
       const u = new URL(n.url ?? '');
       u.hash = '';
-      u.searchParams.delete('_spm_id');
       if (cid) u.hash = `da_cid=${encodeURIComponent(cid)}`;
       openInApp(u.toString());
     } catch {
@@ -8268,6 +8272,8 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): Native
           const parsed = parseTopicLink(url);
           const tid = parsed.topicId || '';
           const u = new URL(tid ? `https://www.douban.com/group/topic/${tid}/` : url);
+          // 必须保留原链接里的 _spm_id，否则受限小组帖会直接返回「没有访问权限」
+          if (parsed.spmId) u.searchParams.set('_spm_id', parsed.spmId);
           u.hash = 'da_find_mine=1';
           if (tid) writePendingTopicJump({ topicId: tid, findMine: true });
           openInApp(u.toString());
@@ -8922,12 +8928,14 @@ export function installNativeViews(): NativeUiController {
     }
 
     if (topicData) {
+      const spmId = parseTopicLink(topicData.post.url).spmId;
       // 记一条「最近看过」：优先读 ~35B 轻量进度微键，避免首屏挂载前重复反序列化数 MB 整帖缓存
       recordTopicVisit({
         topicId: topicData.post.topicId,
         title: topicData.post.title,
         groupName: topicData.post.groupName,
         groupUrl: topicData.post.groupUrl,
+        ...(spmId ? { spmId } : {}),
         lastFloor: readCachedTopicFloor(topicData.post.topicId),
       });
     }

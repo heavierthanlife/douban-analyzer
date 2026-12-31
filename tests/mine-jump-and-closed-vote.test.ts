@@ -88,14 +88,16 @@ describe('获赞 / 我被回复：hash 定位、本地兜底与缓存存在时�
       return new Response(page1, { status: 200 });
     }) as typeof fetch;
 
-    const { shadow } = boot(page1, 'https://www.douban.com/group/topic/951/#da_cid=202');
+    const { shadow } = boot(page1, 'https://www.douban.com/group/topic/951/?_spm_id=MTg5NzQzNjMz#da_cid=202');
     await new Promise((r) => setTimeout(r, 150));
 
     expect(focusCids(shadow)).toEqual(['202']);
-    // 翻页请求必须干净，绝不把 da_cid 或 #hash 发给豆瓣
-    expect(fetched.some((u) => u.includes('start=200'))).toBe(true);
-    expect(fetched.some((u) => u.includes('start=100'))).toBe(true);
-    for (const u of fetched) {
+    // 翻页请求必须保留 _spm_id 且绝不把 da_cid 或 #hash 发给豆瓣
+    const pageFetches = fetched.filter((u) => u.includes('/group/topic/951/'));
+    expect(pageFetches.some((u) => u.includes('start=200'))).toBe(true);
+    expect(pageFetches.some((u) => u.includes('start=100'))).toBe(true);
+    for (const u of pageFetches) {
+      expect(u).toContain('_spm_id=MTg5NzQzNjMz');
       expect(u).not.toContain('da_cid');
       expect(u).not.toContain('#');
     }

@@ -59,7 +59,7 @@ describe('帖子链接拆解（跳楼要用）', () => {
   it('从通知里的链接拆出 topicId 与楼层锚点 cid', () => {
     expect(
       parseTopicLink('https://www.douban.com/group/topic/508297693/?_spm_id=MTg5NzQzNjMz?start=200#6870022207'),
-    ).toEqual({ topicId: '508297693', cid: '6870022207', start: 200 });
+    ).toEqual({ topicId: '508297693', cid: '6870022207', start: 200, spmId: 'MTg5NzQzNjMz' });
     expect(parseTopicLink('/group/topic/509999999/?start=0#6888888888')).toEqual({
       topicId: '509999999',
       cid: '6888888888',
@@ -73,6 +73,7 @@ describe('帖子链接拆解（跳楼要用）', () => {
     expect(parseTopicLink('https://www.douban.com/group/topic/509999999/?_spm_id=abc&cid=6888888888')).toEqual({
       topicId: '509999999',
       cid: '6888888888',
+      spmId: 'abc',
     });
     expect(parseTopicLink('https://www.douban.com/group/')).toEqual({});
   });

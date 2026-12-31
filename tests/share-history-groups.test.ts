@@ -106,12 +106,13 @@ describe('最近看过（一周内）', () => {
   });
 
   it('记「读到第几层」，跳转链接带 da_floor', () => {
-    recordTopicVisit({ topicId: '77', title: '楼', groupName: '', groupUrl: '', lastFloor: 0 }, NOW);
+    recordTopicVisit({ topicId: '77', title: '楼', groupName: '', groupUrl: '', spmId: 'MTg5NzQzNjMz', lastFloor: 0 }, NOW);
     updateHistoryFloor('77', 42);
     const entry = recentTopics(NOW)[0]!;
     expect(entry.lastFloor).toBe(42);
-    expect(historyUrl(entry)).toBe('https://www.douban.com/group/topic/77/#da_floor=42');
-    expect(historyUrl({ ...entry, lastFloor: 0 })).toBe('https://www.douban.com/group/topic/77/');
+    expect(historyUrl(entry)).toBe('https://www.douban.com/group/topic/77/?_spm_id=MTg5NzQzNjMz#da_floor=42');
+    expect(historyUrl({ ...entry, lastFloor: 0 })).toBe('https://www.douban.com/group/topic/77/?_spm_id=MTg5NzQzNjMz');
+    expect(historyUrl({ ...entry, spmId: undefined, lastFloor: 0 })).toBe('https://www.douban.com/group/topic/77/');
   });
 
   it('超过 200 条会截断，formatAgo 说人话', () => {

@@ -35,9 +35,9 @@ function abs(href: string, base: string): string {
   }
 }
 
-/** 从帖子链接里拆出 topicId / cid / start */
-export function parseTopicLink(href: string): { topicId?: string; cid?: string; start?: number } {
-  const out: { topicId?: string; cid?: string; start?: number } = {};
+/** 从帖子链接里拆出 topicId / cid / start / _spm_id（兼容豆瓣双问号链接 ?_spm_id=xxx?start=100#cid） */
+export function parseTopicLink(href: string): { topicId?: string; cid?: string; start?: number; spmId?: string } {
+  const out: { topicId?: string; cid?: string; start?: number; spmId?: string } = {};
   const t = /\/group\/topic\/(\d+)/.exec(href);
   if (t?.[1]) out.topicId = t[1];
   const c =
@@ -45,6 +45,9 @@ export function parseTopicLink(href: string): { topicId?: string; cid?: string; 
   if (c?.[1]) out.cid = c[1];
   const s = /[?&]start=(\d+)/.exec(href);
   if (s?.[1]) out.start = Number.parseInt(s[1], 10);
+  // 受限小组帖要求携带发帖人 _spm_id，否则豆瓣直接返回「没有访问权限」；用 [^?&#]+ 截断双问号
+  const spm = /[?&]_spm_id=([^?&#]+)/.exec(href);
+  if (spm?.[1]) out.spmId = spm[1];
   return out;
 }
 
