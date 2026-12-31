@@ -10,6 +10,12 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# 有本地构建环境时先重新生成根目录产物，避免打到旧代码；没有 node_modules 时
+# 退回仓库里已提交的根目录产物（CI 会检查它们与源码同步）。
+if [ -x node_modules/.bin/esbuild ] && command -v npm >/dev/null 2>&1; then
+    npm run build >/dev/null
+fi
+
 VERSION=$(python3 -c "import json;print(json.load(open('manifest.json'))['version'])")
 OUT="${1:-.tmp/douban-ai-analyzer-v$VERSION.zip}"
 mkdir -p "$(dirname "$OUT")"

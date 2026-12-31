@@ -12,6 +12,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'esbuild.mjs'
+      - 'manifest.template.json'
       - 'tests/**'
       - 'tsconfig.json'
       - '.github/workflows/build-apk.yml'
@@ -40,6 +41,15 @@ jobs:
           npx tsc --noEmit
           npx vitest run
 
+      - name: Check root extension artifacts are in sync
+        run: |
+          npm run build
+          if ! git diff --exit-code --quiet -- background.js content.js manifest.json options.html options.js panel.css popup.html popup.js; then
+            git diff --stat -- background.js content.js manifest.json options.html options.js panel.css popup.html popup.js
+            echo "::error::根目录扩展产物与源码不一致：请运行 npm run build，并把根目录产物一起提交"
+            exit 1
+          fi
+
       - name: Build WebView assets
         run: npm run build:app
 
@@ -53,6 +63,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7
+
+      - name: Run Android unit tests
+        run: gradle --project-dir android testFullDebugUnitTest testReaderDebugUnitTest --no-daemon
 
       - name: Assemble Release APKs (full + reader)
         run: gradle --project-dir android assembleFullRelease assembleReaderRelease --no-daemon
