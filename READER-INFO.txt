@@ -1,0 +1,5 @@
+sha256=05bbcc1c902c56d3e9423e766d26d31c61c92ce2ee71f0da350f7a2054d5f658
+versionCode=201
+flavor=reader
+commit=f4abedb18efdb3256231dd921634930c82a3700f
+built=2026-12-31T08:45:51Z
