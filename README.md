@@ -4,6 +4,24 @@
 >
 > v3.1 的目标：**v2 有的一个都不能少，并且每个都更可靠**。
 
+## 近期变更速览（v197/v198，给协作者）
+
+如果你上次看这个项目还是 v196，Android 侧主要变了下面这些；**扩展的加载/构建方式没有变**。
+
+- **原生桥从 `addJavascriptInterface` 迁到消息桥（v197）**：
+  - 5 个 WebView 不再注册同步 JS 接口；改为 `WebViewCompat.addWebMessageListener`，对象名 `__DA_NATIVE__`。
+  - 允许的 origin 只有 `https://*.douban.com`、`https://douban.com`、`https://appassets.androidplatform.net`；原生回调还会校验 `isMainFrame` 和 `sourceOrigin`，iframe 调不动宿主。
+  - 页面里的 `window.__DA_ANDROID__` 现在是 `src/app/shim.ts` 建的 JS 门面（`ensureAndroidBridge()` / `createBridgeFacade()`）：同步 getter 读宿主注入的 `window.__DA_HOST_STATE__` 缓存，存储/请求类走消息，其余动作是单向 `postMessage`。
+  - 消息格式：页面发 `JSON.stringify({ id?, m, a })` → `MainActivity` 注册的监听器 → `JsBridgeEndpoint.handleMessage()` → `BridgeHost`；带 `id` 的回复 `{ id, ok, v | error }` 经 `replyProxy` 回页面，不带 `id` 是单向通知。
+  - 宿主到页面的既有回调（`window.__daAppCallbacks`）没变。
+  - 旧 WebView 不支持 `WEB_MESSAGE_LISTENER` 时会提示更新，并降级为纯网页浏览（不注入页面脚本）。
+  - 相关测试：`tests/bridge-contract.test.ts`（源码契约：无 `addJavascriptInterface`、白名单/主 frame 校验、方法覆盖）和 `tests/android-bridge-message.test.ts`（消息协议）。
+- **生命周期收尾（v198）**：详情层 `detailEntryCleared` 竞态修复；`KeepAliveService` 覆盖 Android 14/15 的 `onTimeout` 并立即 `stopSelf()`；`BridgeHost` 的 IO 提交统一走 `submitIo`（Activity 释放后不抛 `RejectedExecutionException`）；背景追问按 `runId` 隔离旧轮消息。
+- **测试/CI**：
+  - 新增 `android/app/src/test/...` 原生单测（JUnit + Robolectric，只在 JVM 跑，不会打进 APK）：`JsBridgeEndpoint` 消息协议、`BridgeHost.release()` 后再调用不崩、`KeepAliveService.onTimeout` 自停。
+  - CI 新增两步：根目录扩展产物同步检查（`npm run build` 后 `git diff --exit-code` 那 8 个文件；不一致会失败并提示运行 `npm run build`）、Android 单测（`testFullDebugUnitTest` + `testReaderDebugUnitTest`）。
+- **没有变的**：扩展版本仍是 `3.8.0`；Android `versionCode = 198`；根目录产物仍然提交到 Git，仍然可以 `npm run build` 后加载根目录或 `dist/` 解压扩展。
+
 ## 手机端的出口（v3.8.0 修复）
 
 真机点检发现一个问题：从「历史记录」点开某条记录后，手机上**退不出来**，只能退浏览器。
@@ -300,7 +318,13 @@ npm install
 npm run build      # 构建到 dist/
 npm run watch      # 边改边构建
 npm run typecheck  # tsc --noEmit
-npm test           # 992 个测试
+npm test           # 1034 个测试（87 files）
+```
+
+Android 原生测试（JVM + Robolectric，需要 JDK 17）：
+
+```bash
+cd android && gradle testFullDebugUnitTest testReaderDebugUnitTest
 ```
 
 活体自检（只读，不调用模型）：
