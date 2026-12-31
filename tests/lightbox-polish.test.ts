@@ -72,6 +72,33 @@ describe('灯箱交互打磨', () => {
     expect(doc.getElementById('da-lightbox-host')).toBeNull();
   });
 
+  it('保存中翻到下一张：旧图完成回调不会把下一张按钮标成「已保存」', async () => {
+    const { dom, doc } = setup();
+    let reqId = '';
+    const cb: { onDownloadDone?: (id: string, ok: boolean, error: string) => void } = {};
+    (dom.window as unknown as { __daAppCallbacks?: unknown }).__daAppCallbacks = cb;
+    (dom.window as unknown as { __DA_ANDROID__?: unknown }).__DA_ANDROID__ = {
+      downloadImage: (id: string) => {
+        reqId = id;
+      },
+    };
+    openLightbox(['https://img.example/1.jpg', 'https://img.example/2.jpg'], 0);
+    const sr = doc.getElementById('da-lightbox-host')!.shadowRoot!;
+    const saveBtn = sr.querySelector<HTMLButtonElement>('[data-act="save"]')!;
+    saveBtn.click();
+    expect(saveBtn.textContent).toBe('保存中…');
+
+    sr.querySelector<HTMLElement>('[data-act="next"]')!.click();
+    expect(saveBtn.textContent).toBe('保存原图');
+    expect(saveBtn.disabled).toBe(false);
+
+    // 旧图（第 1 张）的保存现在才完成
+    cb.onDownloadDone?.(reqId, true, '');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(saveBtn.textContent).toBe('保存原图');
+  });
+
   it('非原生 fetch 挂起时 12 秒超时结束等待并恢复按钮，错误文案可区分', async () => {
     vi.useFakeTimers();
     const { doc } = setup();

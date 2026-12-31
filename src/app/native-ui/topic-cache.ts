@@ -326,10 +326,8 @@ function persist(topic: CachedTopic, maxBytes: number): CachedTopic {
   return topic;
 }
 
-/** 写入 / 合并一页缓存（同一 start 以最新抓到的为准） */
-export function writeCachedTopicPage(input: MergePageInput): CachedTopic {
-  const at = input.at ?? Date.now();
-  const base: CachedTopic = readCachedTopic(input.topicId) ?? {
+function emptyCachedTopic(input: MergePageInput, at: number): CachedTopic {
+  return {
     v: 1,
     topicId: input.topicId,
     url: input.url,
@@ -341,10 +339,13 @@ export function writeCachedTopicPage(input: MergePageInput): CachedTopic {
     readAt: 0,
     updatedAt: at,
   };
+}
+
+function mergePage(base: CachedTopic, input: MergePageInput, at: number): CachedTopic {
   const comments = input.comments
     .map(sanitizeComment)
     .filter((c): c is ParsedTopicComment => c !== null);
-  const next: CachedTopic = {
+  return {
     ...base,
     url: input.url || base.url,
     title: input.title || base.title,
@@ -356,7 +357,26 @@ export function writeCachedTopicPage(input: MergePageInput): CachedTopic {
     },
     updatedAt: at,
   };
-  return persist(next, getCacheCap());
+}
+
+/** 写入 / 合并一页缓存（同一 start 以最新抓到的为准） */
+export function writeCachedTopicPage(input: MergePageInput): CachedTopic {
+  const at = input.at ?? Date.now();
+  const base: CachedTopic = readCachedTopic(input.topicId) ?? emptyCachedTopic(input, at);
+  return persist(mergePage(base, input, at), getCacheCap());
+}
+
+/** 批量合并多页（一次读、一次写回）：补全/刷新多页时避免逐页全量 parse + stringify */
+export function writeCachedTopicPages(inputs: MergePageInput[]): CachedTopic | null {
+  if (inputs.length === 0) return null;
+  const first = inputs[0]!;
+  const at = first.at ?? Date.now();
+  let base: CachedTopic = readCachedTopic(first.topicId) ?? emptyCachedTopic(first, at);
+  for (const input of inputs) {
+    if (input.topicId !== first.topicId) continue;
+    base = mergePage(base, input, input.at ?? at);
+  }
+  return persist(base, getCacheCap());
 }
 
 /**

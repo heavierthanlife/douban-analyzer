@@ -4,7 +4,7 @@
 >
 > v3.1 的目标：**v2 有的一个都不能少，并且每个都更可靠**。
 
-## 近期变更速览（v197/v198，给协作者）
+## 近期变更速览（v197–v199，给协作者）
 
 如果你上次看这个项目还是 v196，Android 侧主要变了下面这些；**扩展的加载/构建方式没有变**。
 
@@ -17,10 +17,11 @@
   - 旧 WebView 不支持 `WEB_MESSAGE_LISTENER` 时会提示更新，并降级为纯网页浏览（不注入页面脚本）。
   - 相关测试：`tests/bridge-contract.test.ts`（源码契约：无 `addJavascriptInterface`、白名单/主 frame 校验、方法覆盖）和 `tests/android-bridge-message.test.ts`（消息协议）。
 - **生命周期收尾（v198）**：详情层 `detailEntryCleared` 竞态修复；`KeepAliveService` 覆盖 Android 14/15 的 `onTimeout` 并立即 `stopSelf()`；`BridgeHost` 的 IO 提交统一走 `submitIo`（Activity 释放后不抛 `RejectedExecutionException`）；背景追问按 `runId` 隔离旧轮消息。
+- **准原生壳审计修复（v199）**：按只读审计报告修掉一批高/中/低问题 —— 解析失败不再落入小组壳抛异常、卸载时清理 `__daLoadAllCached`/全局监听/主题钩子/puller/overlay 锁并支持本页「恢复准原生界面」、账号表单重绘保留输入、回帖/刷新/缓存/点赞收藏并发与竞态（runId、single-flight、缓存代次）、详情页空页/登录失效/页数回缩、小组自动翻页 observer 重挂与加载失败保留重试、`我的`按需加载状态和切回自动刷新、灯箱换图保存状态；不再细列全部条目，详见审计报告（工作区 `AUDIT-native-views-20261231.md`）。
 - **测试/CI**：
   - 新增 `android/app/src/test/...` 原生单测（JUnit + Robolectric，只在 JVM 跑，不会打进 APK）：`JsBridgeEndpoint` 消息协议、`BridgeHost.release()` 后再调用不崩、`KeepAliveService.onTimeout` 自停。
   - CI 新增两步：根目录扩展产物同步检查（`npm run build` 后 `git diff --exit-code` 那 8 个文件；不一致会失败并提示运行 `npm run build`）、Android 单测（`testFullDebugUnitTest` + `testReaderDebugUnitTest`）。
-- **没有变的**：扩展版本仍是 `3.8.0`；Android `versionCode = 198`；根目录产物仍然提交到 Git，仍然可以 `npm run build` 后加载根目录或 `dist/` 解压扩展。
+- **没有变的**：扩展版本仍是 `3.8.0`；Android `versionCode = 199`；根目录产物仍然提交到 Git，仍然可以 `npm run build` 后加载根目录或 `dist/` 解压扩展。
 
 ## 手机端的出口（v3.8.0 修复）
 
@@ -318,7 +319,7 @@ npm install
 npm run build      # 构建到 dist/
 npm run watch      # 边改边构建
 npm run typecheck  # tsc --noEmit
-npm test           # 1034 个测试（87 files）
+npm test           # 1041 个测试（88 files）
 ```
 
 Android 原生测试（JVM + Robolectric，需要 JDK 17）：
@@ -336,7 +337,7 @@ node .tmp/live-check.mjs 506773403
 
 会打印真实楼层的抓取结果、统计、类型判别与分段数。
 
-Android 独立 App（WebView 壳，当前 **v198**；与扩展 v3.8.0 是两套版本号）：
+Android 独立 App（WebView 壳，当前 **v199**；与扩展 v3.8.0 是两套版本号）：
 
 ```bash
 npm run build:app     # full + reader，产物分别进 android/app/src/full/assets/web/、android/app/src/reader/assets/web/
@@ -375,8 +376,14 @@ scripts/fetch-apk.sh --reader # 取 reader APK -> .tmp_apk/app-reader.apk
   覆盖 Android 14/15 的 `onTimeout` 回调并立即 `stopSelf`，避免 `dataSync` 6 小时上限触发
   `RemoteServiceException`；`BridgeHost` 的 IO 任务统一走 `submitIo`，Activity 释放后并发提交
   不再抛 `RejectedExecutionException`。
-- 版本状态：`main` 与 `build-apk` 当前都是 v198；已有 tag/Release 为
-  `v0.1-beta.189`、`v0.1-beta.191`、`v0.1-beta.193-reader`，尚无 v194–v198 tag/Release。
+- v199 审计修复：`native-views.ts` 准原生壳高/中/低问题集中修复（详见工作区
+  `AUDIT-native-views-20261231.md`）——解析失败退回原网页不再抛异常；卸载清理全局入口、
+  监听器、主题钩子、puller 与 overlay 锁（局部原网页提供「恢复准原生界面」）；账号表单
+  重绘保留输入；回复抽屉/刷新/缓存写入竞态与并发请求合并、空页/登录失效终态、点赞收藏
+  single-flight；小组 observer 重挂、精华筛选刷新、失败保留重试；我的按需加载与切回刷新；
+  `MainActivity` 模式切换补上 `mineWebView`；灯箱换图保存状态隔离。
+- 版本状态：`main` 与 `build-apk` 当前都是 v199；已有 tag/Release 为
+  `v0.1-beta.189`、`v0.1-beta.191`、`v0.1-beta.193-reader`，尚无 v194–v199 tag/Release。
 - 签名：release 目前仍使用仓库内 `android/app/debug-signing.p12`（debug 签名）；
   迁移私有 Release keystore 尚未完成。
 

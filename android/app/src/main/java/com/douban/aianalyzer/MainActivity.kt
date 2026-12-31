@@ -1368,6 +1368,7 @@ class MainActivity : AppCompatActivity() {
             pushHostState(mainWebView, detailWebView, mineWebView)
             mainWebView.evaluateJavascript("window.__daSetNativeUi?.($isNativeUiMode);", null)
             detailWebView.evaluateJavascript("window.__daSetNativeUi?.($isNativeUiMode);", null)
+            mineWebView.evaluateJavascript("window.__daSetNativeUi?.($isNativeUiMode);", null)
             Toast.makeText(
                 this,
                 if (isNativeUiMode) "已切回准原生界面" else "已切到原网页（支持完整表单/传图）",
@@ -1480,6 +1481,7 @@ class MainActivity : AppCompatActivity() {
         }
         applyShellTheme(currentTheme)
         mineWebView.evaluateJavascript("window.__daApplyTheme&&window.__daApplyTheme();", null)
+        mineWebView.evaluateJavascript("window.__daMineResume?.();", null)
     }
 
 

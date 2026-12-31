@@ -194,10 +194,10 @@ export function openLightbox(images: string[], startIndex = 0): void {
       window.clearTimeout(pendingReset);
       saveResetTimers.delete(saveBtn);
     }
-    if (saveBtn.textContent !== '保存中…') {
-      saveBtn.textContent = '保存原图';
-      saveBtn.disabled = false;
-    }
+    // 每张图各自管理保存状态：翻页时一律复位，旧图的保存完成回调不会再写这个按钮
+    saveBtn.textContent = '保存原图';
+    saveBtn.disabled = false;
+    saveBtn.removeAttribute('title');
   };
 
   /*
@@ -376,7 +376,8 @@ export function openLightbox(images: string[], startIndex = 0): void {
       fallbackCursor = 0;
       imgEl.src = fallbackCandidates[0] ?? list[index]!;
     } else if (act === 'save') {
-      void saveCurrentImage(list[index]!, saveBtn);
+      const url = list[index]!;
+      void saveCurrentImage(url, saveBtn, () => list[index] === url);
     }
   });
 
@@ -481,7 +482,11 @@ async function fetchWithTimeout(url: string, timeoutMs = 12_000): Promise<Respon
   }
 }
 
-export async function saveCurrentImage(url: string, btn: HTMLButtonElement): Promise<void> {
+export async function saveCurrentImage(
+  url: string,
+  btn: HTMLButtonElement,
+  isCurrent: () => boolean = () => true,
+): Promise<void> {
   const prevReset = saveResetTimers.get(btn);
   if (prevReset !== undefined) {
     window.clearTimeout(prevReset);
@@ -535,9 +540,10 @@ export async function saveCurrentImage(url: string, btn: HTMLButtonElement): Pro
         window.setTimeout(() => URL.revokeObjectURL?.(objUrl), 5000);
       }
     }
-    btn.textContent = '已保存';
+    if (isCurrent()) btn.textContent = '已保存';
   } catch (err) {
     console.warn('[lightbox] 保存原图失败', err);
+    if (!isCurrent()) return;
     const msg = err instanceof Error ? err.message : String(err);
     btn.title = msg;
     btn.textContent = /超时|timeout/i.test(msg)
@@ -546,11 +552,13 @@ export async function saveCurrentImage(url: string, btn: HTMLButtonElement): Pro
         ? '图床拒绝（防盗链）'
         : '保存失败';
   } finally {
-    const timer = window.setTimeout(() => {
-      saveResetTimers.delete(btn);
-      btn.textContent = '保存原图';
-      btn.disabled = false;
-    }, 1500);
-    saveResetTimers.set(btn, timer);
+    if (isCurrent()) {
+      const timer = window.setTimeout(() => {
+        saveResetTimers.delete(btn);
+        btn.textContent = '保存原图';
+        btn.disabled = false;
+      }, 1500);
+      saveResetTimers.set(btn, timer);
+    }
   }
 }

@@ -21,7 +21,7 @@ import {
   exportTopicHtml,
   exportTopicMarkdown,
 } from './topic-export.js';
-import { setNativeOverlayLock, setNativePullGesture } from '../overlay-lock.js';
+import { hasOpenOverlay, resetOverlayLocks, setNativeOverlayLock, setNativePullGesture } from '../overlay-lock.js';
 import { attachPullToPrev } from '../pull-pager.js';
 import {
   clearActionLog,
@@ -159,6 +159,7 @@ import {
   topicCacheStats,
   writeCachedReadFloor,
   writeCachedTopicPage,
+  writeCachedTopicPages,
 } from './topic-cache.js';
 import {
   applyGroupVisit,
@@ -177,6 +178,7 @@ import {
 } from './my-groups.js';
 
 const NATIVE_HOST_ID = 'da-native-root';
+const RESTORE_ID = 'da-native-restore';
 const HIDE_ORIG_STYLE_ID = 'da-native-hide-orig';
 
 const HIDE_ORIG_CSS = `
@@ -2212,6 +2214,11 @@ export interface NativeUiController {
   setDark: (dark: boolean) => void;
 }
 
+interface NativeShellHandle {
+  setDark: (d: boolean) => void;
+  destroy?: () => void;
+}
+
 let activeController: NativeUiController | null = null;
 
 /**
@@ -2545,7 +2552,7 @@ function renderTopicShell(
   shadow: ShadowRoot,
   initial: ParsedTopicPage,
   switchOriginal: () => void,
-): { setDark: (d: boolean) => void } {
+): NativeShellHandle {
   const style = document.createElement('style');
   style.textContent = NATIVE_UI_CSS;
   shadow.appendChild(style);
@@ -2560,6 +2567,7 @@ function renderTopicShell(
   pullHint.textContent = '下拉加载上一页';
   shadow.appendChild(pullHint);
 
+  let destroyed = false;
   const post = { ...initial.post };
   const pageSize = Math.max(1, initial.pageSize || DEFAULT_PAGE_SIZE);
   let totalPages = Math.max(1, initial.totalPages || 1);
@@ -2574,6 +2582,8 @@ function renderTopicShell(
   setPage(entryStart, [...initial.comments]);
   /** 本次会话里已经向豆瓣实拉核实过的页（区分「旧缓存残页」和「豆瓣真少了楼层」） */
   const verifiedPages = new Set<number>([entryStart]);
+  /** 向豆瓣核实过、确实没有楼层的页：避免滚动/自动续页反复请求 */
+  const emptyPages = new Set<number>();
   /** 正在补拉的残页 start（防并发重复请求） */
   const reloadingPages = new Set<number>();
 
@@ -2586,9 +2596,18 @@ function renderTopicShell(
     | { kind: 'author'; authorKey: string; authorName: string };
   let filter: TopicFilter = 'all';
   let replyTo: ParsedTopicComment | null = null;
+  let currentReplyClose: (() => void) | null = null;
   let loadingNext = false;
   let loadingPrev = false;
   let restoreFloor = 0;
+  let actionTouched = false;
+  let likeBusy = false;
+  let favBusy = false;
+  const voteBusyCids = new Set<string>();
+  let cacheEpoch = 0;
+  let cacheCleared = false;
+  let initialCacheTimer: number | null = null;
+  let staleRefreshTimer: number | null = null;
   let savedFloorTimer: number | null = null;
   /**
    * 豆瓣把某些回复标成「已折叠」，但默认**照样展示**——
@@ -2677,7 +2696,12 @@ function renderTopicShell(
         start: entryStart,
         comments: initial.comments,
       };
-      window.setTimeout(() => writeCachedTopicPage(payload), 400);
+      const writeEpoch = cacheEpoch;
+      initialCacheTimer = window.setTimeout(() => {
+        initialCacheTimer = null;
+        if (destroyed || cacheCleared || writeEpoch !== cacheEpoch) return;
+        writeCachedTopicPage(payload);
+      }, 400);
     }
   }
 
@@ -2716,7 +2740,10 @@ function renderTopicShell(
     return starts.length > 0 ? starts[starts.length - 1]! : entryStart;
   };
   const hasPrevPage = (): boolean => minStart() > 0;
-  const hasNextPage = (): boolean => maxStart() + pageSize < totalPages * pageSize;
+  const hasNextPage = (): boolean => {
+    const next = maxStart() + pageSize;
+    return next < totalPages * pageSize && !emptyPages.has(next);
+  };
 
   const flatComments = (): ParsedTopicComment[] => getFlatState().flat;
   const commentByCid = (cid: string): ParsedTopicComment | undefined => getFlatState().byCid.get(cid);
@@ -3033,6 +3060,8 @@ function renderTopicShell(
     }
     let lastStart = Math.max(0, (totalPages - 1) * pageSize);
     let added = 0;
+    const epoch = cacheEpoch;
+    const fetchedPages: Array<{ start: number; list: ParsedTopicComment[] }> = [];
     try {
       /** 把某一页的最新内容拉回来并替换，返回新增条数 */
       const mergePage = async (start: number): Promise<number> => {
@@ -3042,15 +3071,7 @@ function renderTopicShell(
         const seen = new Set(before.map((c) => c.cid));
         const gains = fresh.filter((c) => !seen.has(c.cid)).length;
         setPage(start, fresh);
-        writeCachedTopicPage({
-          topicId: post.topicId,
-          url: post.url,
-          title: post.title,
-          pageSize,
-          totalPages,
-          start,
-          comments: fresh,
-        });
+        fetchedPages.push({ start, list: fresh });
         return gains;
       };
 
@@ -3059,7 +3080,11 @@ function renderTopicShell(
         (s) => s < lastStart && (pages.get(s)?.length ?? 0) < pageSize,
       );
       for (const s of staleShortStarts) {
-        added += await mergePage(s);
+        try {
+          added += await mergePage(s);
+        } catch {
+          // 旧残页补抓失败不应阻断主末页刷新
+        }
       }
 
       added += await mergePage(lastStart);
@@ -3078,6 +3103,7 @@ function renderTopicShell(
     } catch (err) {
       showMiniToast(shadow, `刷新失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
+      persistFetchedPages(fetchedPages, epoch);
       refreshingLatest = false;
       lastRefreshAt = Date.now();
       paint();
@@ -3192,6 +3218,7 @@ function renderTopicShell(
   };
 
   const paint = (): void => {
+    if (destroyed) return;
     const ownerDoc = wrap.ownerDocument;
     if (!ownerDoc) return;
     syncPageBackdrop(themeName);
@@ -3661,28 +3688,75 @@ function renderTopicShell(
     return u.toString();
   };
 
-  const fetchPage = async (start: number): Promise<ParsedTopicComment[]> => {
+  const pageCacheInput = (start: number, list: ParsedTopicComment[]) => ({
+    topicId: post.topicId,
+    url: post.url,
+    title: post.title,
+    pageSize,
+    totalPages,
+    start,
+    comments: list,
+  });
+
+  /** 批量/单页写缓存：卸载后、删过缓存后、或跨越了删缓存代次的结果一律不落盘 */
+  const persistFetchedPages = (
+    entries: Array<{ start: number; list: ParsedTopicComment[] }>,
+    epoch = cacheEpoch,
+  ): void => {
+    if (destroyed || cacheCleared || epoch !== cacheEpoch) return;
+    const inputs = entries.filter((e) => e.list.length > 0).map((e) => pageCacheInput(e.start, e.list));
+    if (inputs.length === 0) return;
+    if (inputs.length === 1) writeCachedTopicPage(inputs[0]!);
+    else writeCachedTopicPages(inputs);
+  };
+
+  const sameComments = (a: ParsedTopicComment[], b: ParsedTopicComment[]): boolean =>
+    a.length === b.length &&
+    a.every(
+      (c, i) =>
+        c.cid === b[i]?.cid &&
+        c.floor === b[i]?.floor &&
+        c.contentHtml === b[i]?.contentHtml &&
+        c.likes === b[i]?.likes &&
+        c.authorId === b[i]?.authorId,
+    );
+
+  const pageRequests = new Map<number, Promise<ParsedTopicComment[]>>();
+  const fetchPageOnce = async (start: number): Promise<ParsedTopicComment[]> => {
+    if (destroyed) throw new Error('页面已卸载');
     const url = pageUrlOf(start);
     const resp = await fetch(url, { credentials: 'include' });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const html = await resp.text();
+    const finalUrl = resp.url || url;
+    // 会话过期时豆瓣会 200 返回登录页 HTML，不能当成「这一页 0 层」
+    if (
+      /accounts\.douban\.com|\/passport\/login/i.test(finalUrl) ||
+      /<title[^>]*>\s*(?:登录豆瓣|豆瓣\s*-\s*登录)/i.test(html)
+    ) {
+      throw new Error('登录状态已失效，请重新登录');
+    }
     const doc = parseHtml(html);
     const list = parseCommentsFromDoc(doc, start, post.authorId, post.authorName, url);
     const pag = readTopicPagination(doc, url);
-    if (pag.totalPages > totalPages) totalPages = pag.totalPages;
-    if (list.length > 0) {
-      verifiedPages.add(start);
-      writeCachedTopicPage({
-        topicId: post.topicId,
-        url: post.url,
-        title: post.title,
-        pageSize,
-        totalPages,
-        start,
-        comments: list,
-      });
-    }
+    if (Number.isFinite(pag.totalPages) && pag.totalPages > 0) totalPages = pag.totalPages;
+    verifiedPages.add(start);
+    if (list.length > 0) emptyPages.delete(start);
+    else emptyPages.add(start);
     return list;
+  };
+
+  /** 同一页并发请求合并成一次网络抓取；不同入口（刷新/补页/缓存全楼）共享结果 */
+  const fetchPage = (start: number): Promise<ParsedTopicComment[]> => {
+    const pending = pageRequests.get(start);
+    if (pending) return pending;
+    const req = fetchPageOnce(start);
+    pageRequests.set(start, req);
+    const clear = (): void => {
+      if (pageRequests.get(start) === req) pageRequests.delete(start);
+    };
+    req.then(clear, clear);
+    return req;
   };
 
   /** 找出缓存中「已不再是末页、条数不足一整页、且本轮尚未向豆瓣核实过」的残页 */
@@ -3696,20 +3770,24 @@ function renderTopicShell(
     );
 
   /** 重新拉取某一页并落盘（用于自动补全旧缓存残页，或用户点击残页条手动重试） */
-  const reloadShortPage = async (start: number, manual = false): Promise<boolean> => {
+  const reloadShortPage = async (
+    start: number,
+    manual = false,
+    batch?: Array<{ start: number; list: ParsedTopicComment[] }>,
+  ): Promise<boolean> => {
     if (start < 0 || reloadingPages.has(start)) return false;
     reloadingPages.add(start);
     const pageNo = Math.floor(start / pageSize) + 1;
     if (manual) paint();
     let changed = false;
+    const epoch = cacheEpoch;
     try {
       const before = pages.get(start) ?? [];
       const fresh = await fetchPage(start);
       if (fresh.length > 0) {
-        const sameShape =
-          before.length === fresh.length &&
-          before[before.length - 1]?.cid === fresh[fresh.length - 1]?.cid &&
-          before[0]?.floor === fresh[0]?.floor;
+        const sameShape = sameComments(before, fresh);
+        if (batch) batch.push({ start, list: fresh });
+        else persistFetchedPages([{ start, list: fresh }], epoch);
         if (!sameShape) {
           setPage(start, fresh);
           syncTopicRead();
@@ -3739,6 +3817,10 @@ function renderTopicShell(
 
   const loadPageAt = async (start: number, dir: 'next' | 'prev'): Promise<boolean> => {
     if (start < 0 || pages.has(start)) return false;
+    if (emptyPages.has(start)) {
+      showMiniToast(shadow, '这一页没有楼层了');
+      return false;
+    }
     if (dir === 'prev') {
       if (loadingPrev) return false;
       loadingPrev = true;
@@ -3766,27 +3848,41 @@ function renderTopicShell(
       }
     }
     let ok = false;
+    const epoch = cacheEpoch;
     try {
       const list = await fetchPage(start);
+      if (destroyed) return false;
       if (list.length > 0) {
         setPage(start, list);
+        persistFetchedPages([{ start, list }], epoch);
         syncTopicRead();
         ok = true;
       } else {
         showMiniToast(shadow, '这一页没有楼层了');
       }
-    } catch {
-      showMiniToast(shadow, dir === 'prev' ? '加载上一页失败，请稍后再试' : '加载下一页失败，请稍后再试');
+    } catch (err) {
+      if (destroyed) return false;
+      const loginLost = err instanceof Error && /登录/.test(err.message);
+      showMiniToast(
+        shadow,
+        loginLost
+          ? err.message
+          : dir === 'prev'
+            ? '加载上一页失败，请稍后再试'
+            : '加载下一页失败，请稍后再试',
+      );
     } finally {
       if (dir === 'prev') loadingPrev = false;
       else loadingNext = false;
-      paint();
-      if (anchor) restoreAnchor(anchor);
-      syncPullGestureMode();
-      // 加载到新页（或 totalPages 涨了）后，顺手把前面已缓存但不足一整页的旧末页残页补全
-      if (ok) {
-        for (const s of shortUnverifiedStarts()) {
-          void reloadShortPage(s, false);
+      if (!destroyed) {
+        paint();
+        if (anchor) restoreAnchor(anchor);
+        syncPullGestureMode();
+        // 加载到新页（或 totalPages 涨了）后，顺手把前面已缓存但不足一整页的旧末页残页补全
+        if (ok) {
+          for (const s of shortUnverifiedStarts()) {
+            void reloadShortPage(s, false);
+          }
         }
       }
     }
@@ -3808,7 +3904,7 @@ function renderTopicShell(
   };
 
   const puller = attachPullToPrev({
-    canPull: () => hasPrevPage() && !loadingPrev,
+    canPull: () => hasPrevPage() && !loadingPrev && !hasOpenOverlay(),
     onProgress: (ratio, active) => syncPullHint(ratio, active),
     onPull: () => {
       const prev = minStart() - pageSize;
@@ -3819,12 +3915,15 @@ function renderTopicShell(
 
   // ---------- 回复抽屉（支持 App 内传图 + 验证码，不再需要切原网页） ----------
   const openReplyDrawer = (): void => {
-    shadow.querySelector('.nu-reply-backdrop')?.remove();
+    const previousClose = currentReplyClose;
+    currentReplyClose = null;
+    previousClose?.();
     if (!post.canReply) {
       showMiniToast(shadow, '这帖不能回复（未登录或已被禁止回应），刷一下页面再试');
       return;
     }
 
+    const targetReply = replyTo;
     const backdrop = document.createElement('div');
     backdrop.className = 'nu-reply-backdrop';
     let draft = '';
@@ -3835,6 +3934,7 @@ function renderTopicShell(
     let captchaValue = '';
     let sending = false;
     let errorText = '';
+    let closed = false;
 
     const renderSheet = (): void => {
       const liveText = backdrop.querySelector<HTMLTextAreaElement>('.nu-reply-textarea');
@@ -3845,7 +3945,7 @@ function renderTopicShell(
       backdrop.innerHTML = `
       <div class="nu-reply-sheet">
         <div class="nu-reply-head">
-          <span>${replyTo ? `回复 #${replyTo.floor} ${escapeHtml(replyTo.authorName)}` : '发表评论'}</span>
+          <span>${targetReply ? `回复 #${targetReply.floor} ${escapeHtml(targetReply.authorName)}` : '发表评论'}</span>
           <button class="nu-act-btn" data-r="cancel">关闭</button>
         </div>
         <textarea class="nu-reply-textarea" placeholder="${
@@ -3892,6 +3992,9 @@ function renderTopicShell(
     };
 
     const closeReply = (): void => {
+      if (closed) return;
+      closed = true;
+      if (currentReplyClose === closeReply) currentReplyClose = null;
       setNativeOverlayLock('reply', false);
       pullerStateRestore();
       backdrop.remove();
@@ -3927,13 +4030,16 @@ function renderTopicShell(
           files: imageState === 'attached' ? files : [],
           captcha,
           captchaSolution: captcha ? captchaValue.trim() : '',
-          refCid: replyTo?.cid ?? '',
+          refCid: targetReply?.cid ?? '',
         });
+        if (closed || destroyed) return;
         sending = false;
 
         if (res.ok) {
           closeReply();
-          replyTo = null;
+          if (replyTo === targetReply) replyTo = null;
+          post.captchaImage = '';
+          post.captchaId = '';
           showMiniToast(
             shadow,
             imageState === 'attached'
@@ -3947,6 +4053,8 @@ function renderTopicShell(
         }
         if (res.kind === 'captcha') {
           captcha = res.captcha;
+          post.captchaImage = res.captcha.image;
+          post.captchaId = res.captcha.id;
           captchaValue = '';
           errorText = '豆瓣要求输入验证码';
           renderSheet();
@@ -3975,15 +4083,23 @@ function renderTopicShell(
         if (Number.isFinite(idx)) files = files.filter((_, i) => i !== idx);
         renderSheet();
       } else if (act === 'reload-captcha') {
+        const previousCaptcha = captcha;
         captcha = null;
         captchaValue = '';
         renderSheet();
         void refreshCaptcha().then((next) => {
+          if (closed || destroyed) return;
           if (next) {
             captcha = next;
+            post.captchaImage = next.image;
+            post.captchaId = next.id;
             captchaValue = '';
             renderSheet();
             focusCaptchaInput();
+          } else {
+            captcha = previousCaptcha;
+            renderSheet();
+            showMiniToast(shadow, '验证码刷新失败，请稍后重试');
           }
         });
       } else if (act === 'send') {
@@ -4015,6 +4131,7 @@ function renderTopicShell(
     shadow.appendChild(backdrop);
     renderSheet();
     setNativeOverlayLock('reply', true, closeReply);
+    currentReplyClose = closeReply;
     backdrop.querySelector<HTMLTextAreaElement>('.nu-reply-textarea')?.focus();
   };
 
@@ -4023,11 +4140,30 @@ function renderTopicShell(
    * 顺便核对新楼层里到底有没有图 —— 有图才敢说图发出去了。
    */
   const refreshAfterPost = async (postedText = '', expectImage = false): Promise<void> => {
+    if (destroyed) return;
     const target = maxStart();
+    const epoch = cacheEpoch;
     try {
-      const list = await fetchPage(target);
+      let list = await fetchPage(target);
+      if (destroyed) return;
+      const fetchedPages: Array<{ start: number; list: ParsedTopicComment[] }> = [];
       if (list.length > 0) {
         setPage(target, list);
+        fetchedPages.push({ start: target, list });
+      }
+      // 回复可能把末页撑满并多出新的一页：新回复在新末页，必须再抓一次
+      const latestStart = Math.max(0, (totalPages - 1) * pageSize);
+      if (latestStart !== target) {
+        const latest = await fetchPage(latestStart);
+        if (destroyed) return;
+        if (latest.length > 0) {
+          setPage(latestStart, latest);
+          fetchedPages.push({ start: latestStart, list: latest });
+          list = latest;
+        }
+      }
+      persistFetchedPages(fetchedPages, epoch);
+      if (fetchedPages.length > 0) {
         syncTopicRead();
         paint();
       }
@@ -4167,7 +4303,13 @@ function renderTopicShell(
     if (chip.textContent !== next) chip.textContent = next;
   };
 
+  let activeDoulistPicker: ((value: string | null) => void) | null = null;
   const closeSheets = (): void => {
+    if (activeDoulistPicker) {
+      const finish = activeDoulistPicker;
+      activeDoulistPicker = null;
+      finish(null);
+    }
     shadow.querySelector('.nu-sheet-backdrop')?.remove();
     setNativeOverlayLock('sheet', false);
   };
@@ -4241,6 +4383,7 @@ function renderTopicShell(
           const kind = btn.dataset['share'];
           const textAll = shareText(post.title, appUrl, post.groupName);
           const done = (label: string): void => {
+            if (!body.isConnected) return;
             closeSheets();
             showMiniToast(shadow, label);
           };
@@ -4252,45 +4395,63 @@ function renderTopicShell(
             void copyText(textAll).then((ok) => done(ok ? '已复制标题 + 链接' : '复制失败'));
           } else if (kind === 'system') {
             if (shareViaSystem(post.title, textAll)) done('已打开系统分享');
-            else void copyText(textAll).then(() => done('没有系统分享，已复制到剪贴板'));
+            else {
+              void copyText(textAll).then((ok) =>
+                done(ok ? '没有系统分享，已复制到剪贴板' : '没有系统分享，复制也失败了'),
+              );
+            }
           }
         });
   };
 
   /** 一键把本楼尚未缓存的页补全（用于统计仪表盘与离线导出前拉全楼） */
-  let cachingAll = false;
-  const cacheAllMissingPages = async (onProgress?: (done: number, total: number) => void): Promise<number> => {
-    if (cachingAll) return 0;
-    cachingAll = true;
-    let fetched = 0;
-    try {
+  let cacheAllTask: Promise<{ fetched: number; failed: number }> | null = null;
+  const cacheAllMissingPages = (
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<{ fetched: number; failed: number }> => {
+    // 已在补全时复用同一个任务，避免第二次点击立即返回 0、把抽屉误重开
+    if (cacheAllTask) return cacheAllTask;
+    const task = (async () => {
+      const epoch = cacheEpoch;
+      let fetched = 0;
+      let failed = 0;
       const missing: number[] = [];
       for (let s = 0; s < totalPages * pageSize; s += pageSize) {
-        if (!pages.has(s)) missing.push(s);
+        if (!pages.has(s) && !emptyPages.has(s)) missing.push(s);
       }
-      if (missing.length === 0) return 0;
-      for (let i = 0; i < missing.length; i += 1) {
-        const s = missing[i]!;
-        onProgress?.(i, missing.length);
-        try {
-          const list = await fetchPage(s);
-          if (list.length > 0) {
-            setPage(s, list);
-            fetched += 1;
+      if (missing.length === 0) return { fetched, failed };
+      const entries: Array<{ start: number; list: ParsedTopicComment[] }> = [];
+      try {
+        for (let i = 0; i < missing.length; i += 1) {
+          if (destroyed) break;
+          const s = missing[i]!;
+          onProgress?.(i, missing.length);
+          try {
+            const list = await fetchPage(s);
+            if (list.length > 0) {
+              setPage(s, list);
+              entries.push({ start: s, list });
+              fetched += 1;
+            } else {
+              failed += 1;
+            }
+          } catch {
+            failed += 1;
           }
-        } catch {
-          /* 单页失败跳过继续 */
         }
+        onProgress?.(missing.length, missing.length);
+        persistFetchedPages(entries, epoch);
+        if (fetched > 0 && !destroyed) {
+          syncTopicRead();
+          paint();
+        }
+      } finally {
+        cacheAllTask = null;
       }
-      onProgress?.(missing.length, missing.length);
-      if (fetched > 0) {
-        syncTopicRead();
-        paint();
-      }
-    } finally {
-      cachingAll = false;
-    }
-    return fetched;
+      return { fetched, failed };
+    })();
+    cacheAllTask = task;
+    return task;
   };
 
   /** 跳到指定楼层号（若该层所在页未加载则自动拉取） */
@@ -4434,7 +4595,8 @@ function renderTopicShell(
         cacheBtn.disabled = true;
         void cacheAllMissingPages((done, total) => {
           cacheBtn.textContent = `缓存中 ${done}/${total}…`;
-        }).then(() => {
+        }).then((res) => {
+          if (res.failed > 0) showMiniToast(shadow, `有 ${res.failed} 页没缓存成功，可稍后重试`);
           // 用户中途关掉抽屉时不要把抽屉又弹回来
           if (body.isConnected) openStatsSheet();
         });
@@ -4462,22 +4624,37 @@ function renderTopicShell(
       return;
     }
     const srcs = items.map((i) => i.src);
-    const grid = items
-      .map(
-        (it, idx) => `<div class="nu-gallery-tile">
+    const tileHtml = (it: (typeof items)[number], idx: number): string => `<div class="nu-gallery-tile">
           <img src="${escapeHtml(it.src)}" data-gal-idx="${idx}" alt="" loading="lazy" decoding="async" />
           <button class="nu-gallery-floor" data-gal-floor="${it.floor}" data-gal-cid="${escapeHtml(it.cid)}">${
             it.floor === 0 ? '主楼' : `#${it.floor}`
           }</button>
-        </div>`,
-      )
-      .join('');
+        </div>`;
+    // 大图墙先渲染第一批，剩余按需追加，避免一次生成几百个节点/字符串
+    const GALLERY_BATCH = 60;
+    let rendered = Math.min(GALLERY_BATCH, items.length);
     const body = openSheet(
       `🖼️ 本楼图墙（共 ${items.length} 张）`,
-      `<div class="nu-gallery-grid">${grid}</div>`,
+      `<div class="nu-gallery-grid">${items.slice(0, rendered).map(tileHtml).join('')}</div>
+       ${
+         rendered < items.length
+           ? `<button class="nu-act-btn" data-gal-more style="margin-top:10px">加载更多图片（剩余 ${items.length - rendered} 张）</button>`
+           : ''
+       }`,
     );
     body.addEventListener('click', (ev) => {
       const target = ev.target as HTMLElement;
+      const moreBtn = target.closest<HTMLElement>('[data-gal-more]');
+      if (moreBtn) {
+        const gridEl = body.querySelector('.nu-gallery-grid');
+        if (gridEl) {
+          gridEl.insertAdjacentHTML('beforeend', items.slice(rendered, rendered + GALLERY_BATCH).map(tileHtml).join(''));
+        }
+        rendered = Math.min(items.length, rendered + GALLERY_BATCH);
+        if (rendered >= items.length) moreBtn.remove();
+        else moreBtn.textContent = `加载更多图片（剩余 ${items.length - rendered} 张）`;
+        return;
+      }
       const floorBtn = target.closest<HTMLElement>('[data-gal-floor]');
       if (floorBtn) {
         const floor = Number.parseInt(floorBtn.dataset['galFloor'] ?? '0', 10) || 0;
@@ -4525,7 +4702,8 @@ function renderTopicShell(
         btn.disabled = true;
         void cacheAllMissingPages((done, total) => {
           btn.textContent = `⚡ 正在缓存全楼 ${done}/${total}…`;
-        }).then(() => {
+        }).then((res) => {
+          if (res.failed > 0) showMiniToast(shadow, `有 ${res.failed} 页没缓存成功，可稍后重试`);
           if (body.isConnected) openExportSheet();
         });
         return;
@@ -4543,7 +4721,7 @@ function renderTopicShell(
       } else if (kind === 'copy-md') {
         const md = exportTopicMarkdown(post, flat, opts);
         void copyText(md).then((ok) => {
-          closeSheets();
+          if (body.isConnected) closeSheets();
           showMiniToast(shadow, ok ? `已复制整楼 Markdown（${flat.length} 层）` : '复制失败，可改用导出 .md 文件');
         });
       }
@@ -4750,7 +4928,10 @@ function renderTopicShell(
   const DOULIST_KEY = 'da_fav_doulist_v1';
   const pickDoulist = (list: DoulistEntry[], remembered: string): Promise<string | null> =>
     new Promise((resolve) => {
-      shadow.querySelector('.nu-reply-backdrop[data-role="doulist"]')?.remove();
+      const previousPicker = activeDoulistPicker;
+      activeDoulistPicker = null;
+      previousPicker?.(null);
+      shadow.querySelector('.nu-sheet-backdrop[data-role="doulist"]')?.remove();
       const backdrop = document.createElement('div');
       backdrop.className = 'nu-sheet-backdrop';
       backdrop.dataset['role'] = 'doulist';
@@ -4758,10 +4939,12 @@ function renderTopicShell(
       const done = (value: string | null): void => {
         if (settled) return;
         settled = true;
+        if (activeDoulistPicker === done) activeDoulistPicker = null;
         setNativeOverlayLock('sheet', false);
         backdrop.remove();
         resolve(value);
       };
+      activeDoulistPicker = done;
       backdrop.innerHTML = `
         <div class="nu-sheet">
           <div class="nu-sheet-head">
@@ -4842,6 +5025,13 @@ function renderTopicShell(
       const target = ev.target as HTMLElement;
       if (target.closest('[data-sheet="drop-cache"]')) {
         clearTopicCache(post.topicId);
+        // 让在途/延迟的缓存写入全部失效，并取消尚未落盘的初始写入
+        cacheEpoch += 1;
+        cacheCleared = true;
+        if (initialCacheTimer !== null) {
+          window.clearTimeout(initialCacheTimer);
+          initialCacheTimer = null;
+        }
         closeSheets();
         showMiniToast(shadow, '已删掉本楼缓存（当前已读的楼层仍在页面上）');
         return;
@@ -5033,8 +5223,10 @@ function renderTopicShell(
         const quotedText = box?.querySelector<HTMLElement>('.nu-quote-text');
         const qcid = box?.dataset['qcid'] ?? '';
         const target = qcid ? commentByCid(qcid) : undefined;
-        if (box && quotedText && target) {
-          const full = commentTextOf(target);
+        // 被引用楼层还没加载时用发帖时抓到的 quoteText 展开；否则按钮点了没反应
+        const owner = commentByCid(key);
+        const full = target ? commentTextOf(target) : owner?.quoteText || '';
+        if (box && quotedText && full) {
           const open = quoteExpanded.has(key);
           const author = box.dataset['qauthor'] ?? '';
           quotedText.innerHTML = `${author && full ? `<strong>${escapeHtml(author)}：</strong>` : ''}${escapeHtml(
@@ -5076,6 +5268,9 @@ function renderTopicShell(
         const cid = actEl.dataset['cid'] ?? '';
         const item = commentByCid(cid);
         if (!item) break;
+        if (voteBusyCids.has(cid)) break;
+        voteBusyCids.add(cid);
+        actionTouched = true;
         const nextLiked = !item.isLiked;
         const applyVote = (liked: boolean, count?: number | null): void => {
           item.isLiked = liked;
@@ -5139,13 +5334,20 @@ function renderTopicShell(
             shadow,
             origBtn ? '豆瓣页面没有响应这次点赞（可在「🗄️ 缓存 → 动作日志」看详情）' : '这一层在原页面里找不到按钮',
           );
-        })().catch((err: unknown) => {
-          showMiniToast(shadow, `点赞出错：${err instanceof Error ? err.message : String(err)}`);
-        });
+        })()
+          .catch((err: unknown) => {
+            showMiniToast(shadow, `点赞出错：${err instanceof Error ? err.message : String(err)}`);
+          })
+          .finally(() => {
+            voteBusyCids.delete(cid);
+          });
         break;
       }
       case 'like-post': {
         const nextLiked = !post.isLiked;
+        if (likeBusy) break;
+        likeBusy = true;
+        actionTouched = true;
         const applyLike = (liked: boolean, count?: number): void => {
           post.isLiked = liked;
           post.likeCount = count ?? Math.max(0, post.likeCount + (liked ? 1 : -1));
@@ -5183,14 +5385,21 @@ function renderTopicShell(
             return;
           }
           showMiniToast(shadow, `点赞没成功：${res.reason}`);
-        })().catch((err: unknown) => {
-          // 任何意外都要让用户看见，不能静默失败
-          showMiniToast(shadow, `点赞出错：${err instanceof Error ? err.message : String(err)}`);
-        });
+        })()
+          .catch((err: unknown) => {
+            // 任何意外都要让用户看见，不能静默失败
+            showMiniToast(shadow, `点赞出错：${err instanceof Error ? err.message : String(err)}`);
+          })
+          .finally(() => {
+            likeBusy = false;
+          });
         break;
       }
       case 'fav-post': {
         const nextCollected = !post.isCollected;
+        if (favBusy) break;
+        favBusy = true;
+        actionTouched = true;
         const syncFavButton = (): void => {
           const btn = wrap.querySelector<HTMLElement>('[data-act="fav-post"]');
           if (btn) btn.textContent = post.isCollected ? '⭐ 已藏' : '☆ 收藏';
@@ -5278,9 +5487,13 @@ function renderTopicShell(
             }
           }
           showMiniToast(shadow, `收藏没成功：${res.reason}`);
-        })().catch((err: unknown) => {
-          showMiniToast(shadow, `收藏出错：${err instanceof Error ? err.message : String(err)}`);
-        });
+        })()
+          .catch((err: unknown) => {
+            showMiniToast(shadow, `收藏出错：${err instanceof Error ? err.message : String(err)}`);
+          })
+          .finally(() => {
+            favBusy = false;
+          });
         break;
       }
       case 'jump-quote': {
@@ -5501,7 +5714,6 @@ function renderTopicShell(
   );
   wrap.addEventListener('touchend', cancelPress, { passive: true });
   wrap.addEventListener('touchcancel', cancelPress, { passive: true });
-  window.addEventListener('pagehide', cancelPress);
 
   // 点链接离开本楼前先把「读到第几层」落到缓存里，回来直接跳回这一层
   wrap.addEventListener(
@@ -5515,7 +5727,7 @@ function renderTopicShell(
   let lastSavedFloor = 0;
   const saveReadFloor = (): void => {
     // 定位阅读（从通知点进来）不写进度，也不动「上次看到这里」的分界位置
-    if (jumpMode) return;
+    if (jumpMode || destroyed || cacheCleared) return;
     const floor = detectTopFloor();
     if (floor > 0 && floor !== lastSavedFloor) {
       lastSavedFloor = floor;
@@ -5579,13 +5791,17 @@ function renderTopicShell(
   };
   document.addEventListener('visibilitychange', onTopicVisibilityChange);
 
-  window.addEventListener('pagehide', () => {
+  const onTopicPageHide = (ev: PageTransitionEvent): void => {
+    cancelPress();
+    if (destroyed) return;
+    saveReadFloor();
+    if (ev.persisted) return;
     window.removeEventListener('scroll', onTopicScroll);
     document.removeEventListener('visibilitychange', onTopicVisibilityChange);
-    saveReadFloor();
     puller.detach();
     setNativePullGesture('topic', false);
-  });
+  };
+  window.addEventListener('pagehide', onTopicPageHide);
 
   registerThemeApplier(() => {
     themeName = readTheme();
@@ -5597,6 +5813,7 @@ function renderTopicShell(
   for (const e of postEntities) loadEntity(e.id);
   // 设置页可能刚换过主题：进楼时对齐一次
   void readSharedTheme().then((shared) => {
+    if (destroyed) return;
     if (!shared || shared === themeName) return;
     themeName = shared;
     writeTheme(shared);
@@ -5613,13 +5830,17 @@ function renderTopicShell(
   const lastStart = Math.max(0, (totalPages - 1) * pageSize);
   if (lastStart !== entryStart && pages.has(lastStart)) {
     void (async () => {
+      const epoch = cacheEpoch;
       try {
         const fresh = await fetchPage(lastStart);
+        if (destroyed) return;
         if (fresh.length === 0) return;
-        const had = pages.get(lastStart)?.length ?? 0;
+        const before = pages.get(lastStart) ?? [];
+        const changed = fresh.length !== before.length;
         setPage(lastStart, fresh);
+        persistFetchedPages([{ start: lastStart, list: fresh }], epoch);
         syncTopicRead();
-        if (fresh.length !== had) {
+        if (changed) {
           const anchor = captureAnchor();
           paint();
           restoreAnchor(anchor);
@@ -5641,9 +5862,13 @@ function renderTopicShell(
   const shortStarts = shortUnverifiedStarts();
   if (shortStarts.length > 0) {
     void (async () => {
+      const batch: Array<{ start: number; list: ParsedTopicComment[] }> = [];
+      const batchEpoch = cacheEpoch;
       for (const start of shortStarts) {
-        await reloadShortPage(start, false);
+        if (destroyed) break;
+        await reloadShortPage(start, false, batch);
       }
+      persistFetchedPages(batch, batchEpoch);
     })();
   }
 
@@ -5654,16 +5879,22 @@ function renderTopicShell(
     .slice(0, 2);
   if (staleTargets.length > 0) {
     // 延后 1.2s 再补：先把首屏渲染完，别和首屏抢带宽
-    window.setTimeout(() => {
+    staleRefreshTimer = window.setTimeout(() => {
+      staleRefreshTimer = null;
     void (async () => {
+      if (destroyed) return;
+      const epoch = cacheEpoch;
       let changed = false;
+      const fetchedPages: Array<{ start: number; list: ParsedTopicComment[] }> = [];
       for (const start of staleTargets) {
+        if (destroyed) break;
         try {
           const fresh = await fetchPage(start);
+          if (destroyed) return;
           if (fresh.length === 0) continue;
+          fetchedPages.push({ start, list: fresh });
           const before = pages.get(start) ?? [];
-          const sameShape =
-            before.length === fresh.length && before[before.length - 1]?.cid === fresh[fresh.length - 1]?.cid;
+          const sameShape = sameComments(before, fresh);
           if (sameShape) continue;
           setPage(start, fresh);
           changed = true;
@@ -5671,7 +5902,8 @@ function renderTopicShell(
           /* 单页失败不影响其它页，用户下拉即可重试 */
         }
       }
-      if (!changed) return;
+      persistFetchedPages(fetchedPages, epoch);
+      if (!changed || destroyed) return;
       syncTopicRead();
       const anchor = captureAnchor();
       paint();
@@ -5687,7 +5919,7 @@ function renderTopicShell(
    * 所以进楼时拉一次真值，只就地改按钮，不做整页重绘（免得打断阅读位置）。
    */
   void readTopicActionState(post.topicId).then((state) => {
-    if (!state) return;
+    if (!state || actionTouched || destroyed || !wrap.isConnected) return;
     let changed = false;
     if (state.isCollected !== post.isCollected) {
       post.isCollected = state.isCollected;
@@ -5809,12 +6041,30 @@ function renderTopicShell(
   // ---------- 恢复上次阅读位置（必要时先把那一页补下来） ----------
   // 注意：从「我的 → 获赞 / 回复」点进来时（jumpCid）**不能**跳回上次阅读位置，
   // 否则那个定位会把用户拽回老地方，看起来就像「跳转没生效」。
-  if (restoreFloor > 0 && !jumpCid) {
+  if (restoreFloor > 0 && !jumpMode) {
     const targetFloor = restoreFloor;
     const jump = (): boolean => {
       const el = wrap.querySelector<HTMLElement>(`.nu-comment[data-floor="${targetFloor}"]`);
       if (!el) return false;
       alignBelowSticky(el, 52);
+      return true;
+    };
+    const scheduleRealign = (): void => {
+      window.setTimeout(() => {
+        if (destroyed || !wrap.isConnected) return;
+        const el = wrap.querySelector<HTMLElement>(`.nu-comment[data-floor="${targetFloor}"]`);
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        const stickyEl = wrap.querySelector<HTMLElement>('.nu-topic-sticky');
+        const stickyBottom = stickyEl ? Math.max(0, stickyEl.getBoundingClientRect().bottom) : 0;
+        const minTop = stickyBottom > 0 ? stickyBottom + 6 : 52;
+        const viewH = window.innerHeight || 0;
+        if (rect.top < minTop - 12 || (viewH > 0 && rect.top > viewH - 120)) alignBelowSticky(el, 52);
+      }, 260);
+    };
+    const jumpAndAlign = (): boolean => {
+      if (!jump()) return false;
+      scheduleRealign();
       return true;
     };
     const showResumeBar = (): void => {
@@ -5826,24 +6076,40 @@ function renderTopicShell(
     };
     const raf = window.requestAnimationFrame ?? ((cb: FrameRequestCallback) => window.setTimeout(cb, 16));
     raf(() => {
-      if (jump()) {
+      if (jumpAndAlign()) {
         showResumeBar();
         showMiniToast(shadow, `已回到上次阅读位置 #${targetFloor}`);
         return;
       }
-      // 目标楼层所在的页没缓存：顺序往下补几页再跳
+      // 目标楼层所在页可能没缓存，也可能入口页在目标页之后：直接按楼层算目标页，
+      // 缺页时向后/向前补齐（不再只往后补 4 页）
       void (async () => {
-        for (let i = 0; i < 4 && hasNextPage(); i += 1) {
-          const ok = await loadPageAt(maxStart() + pageSize, 'next');
-          if (!ok) break;
-          if (jump()) {
+        const targetStart = Math.max(0, Math.floor((targetFloor - 1) / pageSize) * pageSize);
+        for (let i = 0; i < 8; i += 1) {
+          if (destroyed) return;
+          if (jumpAndAlign()) {
             showResumeBar();
             showMiniToast(shadow, `已回到上次阅读位置 #${targetFloor}`);
             return;
           }
-          if (maxStart() + pageSize > targetFloor) break;
+          if (!pages.has(targetStart) && !emptyPages.has(targetStart)) {
+            const ok = await loadPageAt(targetStart, targetStart < minStart() ? 'prev' : 'next');
+            if (!ok) break;
+            continue;
+          }
+          if (maxLoadedFloor() < targetFloor && hasNextPage()) {
+            const ok = await loadPageAt(maxStart() + pageSize, 'next');
+            if (!ok) break;
+            continue;
+          }
+          if (minStart() > 0) {
+            const ok = await loadPageAt(minStart() - pageSize, 'prev');
+            if (!ok) break;
+            continue;
+          }
+          break;
         }
-        showMiniToast(shadow, `上次读到 #${targetFloor}，往下翻可继续`);
+        if (!destroyed) showMiniToast(shadow, `上次读到 #${targetFloor}，往下翻可继续`);
       })();
     });
   }
@@ -5882,12 +6148,49 @@ function renderTopicShell(
   };
   (window as unknown as { __daLoadAllCached?: () => void }).__daLoadAllCached = loadAllCached;
 
+  const destroy = (): void => {
+    if (destroyed) return;
+    destroyed = true;
+    try {
+      currentReplyClose?.();
+    } catch {
+      /* ignore */
+    }
+    currentReplyClose = null;
+    if (activeDoulistPicker) {
+      const finishPicker = activeDoulistPicker;
+      activeDoulistPicker = null;
+      try {
+        finishPicker(null);
+      } catch {
+        /* ignore */
+      }
+    }
+    window.removeEventListener('scroll', onTopicScroll);
+    document.removeEventListener('visibilitychange', onTopicVisibilityChange);
+    window.removeEventListener('pagehide', onTopicPageHide);
+    puller.detach();
+    setNativePullGesture('topic', false);
+    for (const t of [savedFloorTimer, autoLoadTimer, pressTimer, initialCacheTimer, staleRefreshTimer]) {
+      if (t !== null) window.clearTimeout(t);
+    }
+    savedFloorTimer = null;
+    autoLoadTimer = null;
+    pressTimer = null;
+    initialCacheTimer = null;
+    staleRefreshTimer = null;
+    delete (window as unknown as { __daLoadAllCached?: () => void }).__daLoadAllCached;
+    delete (window as unknown as { __daApplyTheme?: () => void }).__daApplyTheme;
+    delete (window as unknown as { __daGroupResume?: () => void }).__daGroupResume;
+  };
+
   return {
     setDark: (dark: boolean) => {
       wrap.classList.toggle('dark', dark);
       pullHint.classList.toggle('dark', dark);
       paint();
     },
+    destroy,
   };
 }
 
@@ -5896,7 +6199,7 @@ function renderGroupShell(
   shadow: ShadowRoot,
   initial: ParsedGroupPage,
   switchOriginal: () => void,
-): { setDark: (d: boolean) => void } {
+): NativeShellHandle {
   const style = document.createElement('style');
   style.textContent = NATIVE_UI_CSS;
   shadow.appendChild(style);
@@ -5905,6 +6208,7 @@ function renderGroupShell(
   wrap.className = isDarkPreferred() ? 'nu-wrap nu-theme-scope dark' : 'nu-wrap nu-theme-scope';
   shadow.appendChild(wrap);
 
+  let destroyed = false;
   const threads: ParsedGroupThread[] = [...initial.threads];
   let nextPageUrl = initial.nextPageUrl;
   let loadingMore = false;
@@ -5970,14 +6274,30 @@ function renderGroupShell(
    * 往后翻一页。豆丁页脚只给数字页码、不给 next 链接，
    * 早期实现因此永远停在第一页（每页 30 条之后再也翻不到）。
    */
-  const loadMore = (): void => {
-    if (!nextPageUrl || loadingMore) return;
+  const loadMore = async (): Promise<void> => {
+    if (!nextPageUrl || loadingMore || destroyed) return;
     loadingMore = true;
     refreshFoot();
-    const targetUrl = nextPageUrl;
-    void fetch(targetUrl, { credentials: 'include' })
-      .then((r) => r.text())
-      .then((html) => {
+    try {
+      // 空页（整页都是重复置顶帖）时接着翻下一页；用循环而不是递归，loadingMore 只在最外层复位
+      let guard = 0;
+      while (nextPageUrl && guard < 4 && !destroyed) {
+        guard += 1;
+        const targetUrl = nextPageUrl;
+        let resp: Response;
+        try {
+          resp = await fetch(targetUrl, { credentials: 'include' });
+        } catch {
+          showMiniToast(shadow, '加载更多失败，稍后再试');
+          return;
+        }
+        if (!resp.ok) {
+          // 保留 nextPageUrl，让用户/自动翻页可重试
+          showMiniToast(shadow, `加载更多失败（HTTP ${resp.status}），稍后再试`);
+          return;
+        }
+        const html = await resp.text();
+        if (destroyed) return;
         const doc = parseHtml(html);
         const page = parseGroupFromDoc(doc, targetUrl);
         const more = page?.threads ?? parseGroupThreadsFromDoc(doc, targetUrl);
@@ -5987,29 +6307,30 @@ function renderGroupShell(
         if (fresh.length > 0) hasLoadedExtraPages = true;
         nextPageUrl = page ? page.nextPageUrl : null;
         appendCards(fresh);
-        // 这一页全是置顶老帖（没有新内容）时，接着翻下一页，但别无限翻
         if (fresh.length === 0 && nextPageUrl) {
           emptyPages += 1;
-          loadingMore = false;
-          if (emptyPages <= 3) loadMore();
-          return;
+          if (emptyPages > 3) {
+            nextPageUrl = null;
+            return;
+          }
+          continue;
         }
         emptyPages = 0;
-      })
-      .catch(() => {
-        nextPageUrl = null;
-        showMiniToast(shadow, '加载更多失败，稍后再试');
-      })
-      .finally(() => {
-        loadingMore = false;
+        return;
+      }
+    } finally {
+      loadingMore = false;
+      if (!destroyed) {
         refreshFoot();
         armAutoLoad();
-      });
+      }
+    }
   };
 
   /** 滚到列表底部就自动翻页；不支持 IntersectionObserver 时保留按钮手动点 */
   let observer: IntersectionObserver | null = null;
   const armAutoLoad = (): void => {
+    if (destroyed) return;
     if (typeof IntersectionObserver === 'undefined') return;
     observer?.disconnect();
     const btn = wrap.querySelector<HTMLElement>('[data-gact="load-more"]');
@@ -6026,6 +6347,7 @@ function renderGroupShell(
   let themeName: ThemeName = readTheme();
 
   const paint = (): void => {
+    if (destroyed) return;
     syncPageBackdrop(themeName);
     wrap.dataset['theme'] = themeName;
     wrap.classList.toggle('dark', themeIsDark(themeName));
@@ -6085,6 +6407,7 @@ function renderGroupShell(
       <div class="nu-thread-list">${shownThreads().map(cardHtml).join('')}</div>
       <div class="nu-list-foot">${footHtml()}</div>
     `;
+    armAutoLoad();
   };
 
   wrap.addEventListener('click', (ev) => {
@@ -6227,6 +6550,7 @@ function renderGroupShell(
       ...freshPage.threads,
       ...threads.filter((t) => !freshIds.has(t.topicId)),
     ];
+    const visibleNext = eliteOnly ? nextThreads.filter((t) => t.isElite) : nextThreads;
 
     const domById = new Map<string, HTMLElement>();
     for (const el of Array.from(list.querySelectorAll<HTMLElement>('.nu-thread-card[data-tid]'))) {
@@ -6235,7 +6559,7 @@ function renderGroupShell(
     }
 
     let cursor: ChildNode | null = list.firstChild;
-    for (const t of nextThreads) {
+    for (const t of visibleNext) {
       const prev = prevById.get(t.topicId);
       const existingEl = domById.get(t.topicId);
       const unchanged =
@@ -6280,7 +6604,7 @@ function renderGroupShell(
       }
     }
 
-    const keepSet = new Set(nextThreads.map((t) => t.topicId));
+    const keepSet = new Set(visibleNext.map((t) => t.topicId));
     for (const [tid, el] of domById) {
       if (!keepSet.has(tid) && el.parentElement === list) el.remove();
     }
@@ -6290,11 +6614,9 @@ function renderGroupShell(
     if (grown > 0) showUpdateNote(grown);
     if (!hasLoadedExtraPages) {
       nextPageUrl = freshPage.nextPageUrl;
-      refreshFoot();
-      armAutoLoad();
-    } else {
-      refreshFoot();
     }
+    refreshFoot();
+    armAutoLoad();
     restoreGroupAnchor(anchors);
   };
 
@@ -6303,7 +6625,7 @@ function renderGroupShell(
   let resumePending: number | null = null;
 
   const scheduleGroupRefresh = (): void => {
-    if (!wrap.isConnected) return;
+    if (destroyed || !wrap.isConnected) return;
     syncReadPills();
     if (resumePending !== null) return;
     resumePending = window.setTimeout(() => {
@@ -6316,7 +6638,7 @@ function renderGroupShell(
   };
 
   const refreshGroupOnResume = async (): Promise<void> => {
-    if (!wrap.isConnected) return;
+    if (destroyed || !wrap.isConnected) return;
     syncReadPills();
     const now = Date.now();
     if (!shouldRefreshGroupOnResume(lastGroupRefreshAt, now, refreshingGroup)) return;
@@ -6347,6 +6669,7 @@ function renderGroupShell(
   armAutoLoad();
   syncChromeTheme(themeName);
   void readSharedTheme().then((shared) => {
+    if (destroyed) return;
     if (!shared || shared === themeName) return;
     themeName = shared;
     writeTheme(shared);
@@ -6373,11 +6696,26 @@ function renderGroupShell(
   document.addEventListener('visibilitychange', onGroupVisibility);
   window.addEventListener('pageshow', onGroupPageShow);
 
+  const destroy = (): void => {
+    if (destroyed) return;
+    destroyed = true;
+    observer?.disconnect();
+    observer = null;
+    if (resumePending !== null) {
+      window.clearTimeout(resumePending);
+      resumePending = null;
+    }
+    document.removeEventListener('visibilitychange', onGroupVisibility);
+    window.removeEventListener('pageshow', onGroupPageShow);
+    delete (window as unknown as { __daGroupResume?: () => void }).__daGroupResume;
+  };
+
   return {
     setDark: (dark: boolean) => {
       wrap.classList.toggle('dark', dark);
       paint();
     },
+    destroy,
   };
 }
 
@@ -6387,7 +6725,7 @@ function renderMyGroupsShell(
   initialGroups: DirectoryGroup[],
   currentUrl: string,
   switchOriginal: () => void,
-): { setDark: (d: boolean) => void } {
+): NativeShellHandle {
   const style = document.createElement('style');
   style.textContent = NATIVE_UI_CSS;
   shadow.appendChild(style);
@@ -6396,9 +6734,11 @@ function renderMyGroupsShell(
   wrap.className = isDarkPreferred() ? 'nu-wrap nu-theme-scope dark' : 'nu-wrap nu-theme-scope';
   shadow.appendChild(wrap);
 
+  let destroyed = false;
   const isOnJoins = isGroupJoinsUrl(currentUrl);
   let groups: DirectoryGroup[] = isOnJoins ? [...initialGroups] : [];
   let meta: GroupDirectoryMeta = emptyDirectoryMeta();
+  let metaDirty = false;
   let query = '';
   let loadingMine = !isOnJoins || Boolean(document.querySelector('.paginator .next a[href]'));
 
@@ -6454,6 +6794,7 @@ function renderMyGroupsShell(
   };
 
   const paint = (): void => {
+    if (destroyed) return;
     const ownerDoc = wrap.ownerDocument;
     if (!ownerDoc) return;
     syncPageBackdrop(themeName);
@@ -6578,6 +6919,7 @@ function renderMyGroupsShell(
       const gid = actEl.dataset['gid'] ?? '';
       if (!gid) return;
       meta = toggleDirectoryPin(meta, gid, groups);
+      metaDirty = true;
       void saveDirectoryMeta(meta);
       paint();
     } else if (act === 'remove') {
@@ -6589,6 +6931,7 @@ function renderMyGroupsShell(
         return;
       }
       meta = removeDirectoryGroup(meta, gid);
+      metaDirty = true;
       void saveDirectoryMeta(meta);
       paint();
       showMiniToast(shadow, '已从列表移除（豆瓣上的加入状态没变）');
@@ -6669,6 +7012,7 @@ function renderMyGroupsShell(
       dragMoveRaf = null;
     }
     dragGid = '';
+    metaDirty = true;
     void saveDirectoryMeta(meta);
     repaintKeepScroll();
   };
@@ -6783,6 +7127,7 @@ function renderMyGroupsShell(
           icon: hit.icon,
           membersText: hit.membersText,
         });
+        metaDirty = true;
         void saveDirectoryMeta(meta);
         paint();
         close();
@@ -6950,6 +7295,7 @@ function renderMyGroupsShell(
   paint();
 
   void readSharedTheme().then((shared) => {
+    if (destroyed) return;
     if (!shared || shared === themeName) return;
     themeName = shared;
     writeTheme(shared);
@@ -6959,9 +7305,14 @@ function renderMyGroupsShell(
   syncChromeTheme(themeName);
 
   const metaPromise = loadDirectoryMeta().then((loaded) => {
-    meta = loaded;
-    if (!isOnJoins && groups.length === 0 && loaded.cachedGroups?.length) {
-      groups = [...loaded.cachedGroups];
+    if (destroyed) return loaded;
+    if (!metaDirty) {
+      meta = loaded;
+      if (!isOnJoins && groups.length === 0 && loaded.cachedGroups?.length) {
+        groups = [...loaded.cachedGroups];
+      }
+    } else if (!meta.cachedGroups?.length && loaded.cachedGroups?.length) {
+      meta = { ...meta, cachedGroups: loaded.cachedGroups };
     }
     paint();
     return loaded;
@@ -6997,17 +7348,21 @@ function renderMyGroupsShell(
 
           if (!joinsUrl) {
             const mineResp = await fetch('https://www.douban.com/group/mine', { credentials: 'include' });
+            if (destroyed) return;
             minePageUrl = mineResp.url || 'https://www.douban.com/group/mine';
             mineDoc = new ParserCtor().parseFromString(await mineResp.text(), 'text/html');
+            if (destroyed) return;
             joinsUrl = findJoinsUrlFromDoc(mineDoc, minePageUrl);
           }
 
           if (joinsUrl) {
             visitedUrls.add(joinsUrl);
             const jr = await fetch(joinsUrl, { credentials: 'include' });
+            if (destroyed) return;
             pageUrl = jr.url || joinsUrl;
             visitedUrls.add(pageUrl);
             doc = new ParserCtor().parseFromString(await jr.text(), 'text/html');
+            if (destroyed) return;
             addMany(parseJoinedGroupsFromDoc(doc, pageUrl));
           }
 
@@ -7020,6 +7375,7 @@ function renderMyGroupsShell(
 
         // 最多跟 10 页，覆盖 200+ 已加入小组
         for (let p = 0; p < 10; p += 1) {
+          if (destroyed) return;
           const nextHref = doc
             .querySelector<HTMLAnchorElement>('.paginator .next a[href], link[rel="next"][href]')
             ?.getAttribute('href');
@@ -7028,16 +7384,20 @@ function renderMyGroupsShell(
           if (visitedUrls.has(nextUrl)) break;
           visitedUrls.add(nextUrl);
           const nr = await fetch(nextUrl, { credentials: 'include' });
+          if (destroyed) return;
           pageUrl = nr.url || nextUrl;
           doc = new ParserCtor().parseFromString(await nr.text(), 'text/html');
+          if (destroyed) return;
           const before = collected.length;
           addMany(parseJoinedGroupsFromDoc(doc, pageUrl));
           if (collected.length === before) break;
         }
 
         if (collected.length > 0) {
+          if (destroyed) return;
           groups = collected;
           await metaPromise;
+          if (destroyed) return;
           meta = { ...meta, cachedGroups: collected };
           void saveDirectoryMeta(meta);
         } else if (groups.length === 0 && initialGroups.length > 0) {
@@ -7049,13 +7409,14 @@ function renderMyGroupsShell(
         }
       } finally {
         loadingMine = false;
-        paint();
+        if (!destroyed) paint();
       }
     })();
   } else {
     void metaPromise.then((loaded) => {
+      if (destroyed) return;
       if (groups.length > 0) {
-        meta = { ...loaded, cachedGroups: groups };
+        meta = { ...(metaDirty ? meta : loaded), cachedGroups: groups };
         void saveDirectoryMeta(meta);
       }
     });
@@ -7065,6 +7426,9 @@ function renderMyGroupsShell(
     setDark: (dark: boolean) => {
       wrap.classList.toggle('dark', dark);
       paint();
+    },
+    destroy: () => {
+      destroyed = true;
     },
   };
 }
@@ -7097,7 +7461,7 @@ function toBase64Utf8(text: string): string {
  *  - 豆列：从页面「已创建 N」链接拿到 uid，iframe 抓 /people/<uid>/doulists/all。
  *  - 通知页没有时间字段 → 用「本机第一次抓到的时刻」当排序/清理依据。
  */
-function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setDark: (d: boolean) => void } {
+function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): NativeShellHandle {
   const style = document.createElement('style');
   style.textContent = NATIVE_UI_CSS;
   shadow.appendChild(style);
@@ -7106,6 +7470,7 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
   wrap.className = 'nu-wrap nu-theme-scope';
   shadow.appendChild(wrap);
 
+  let destroyed = false;
   let tab: MineTab = 'doulists';
   let doulists: MyDoulist[] = readMineCache<MyDoulist>(MINE_KEYS.doulists)?.items ?? [];
   let likes: NoticeEntry[] = readMineCache<NoticeEntry>(MINE_KEYS.likes)?.items ?? [];
@@ -7136,7 +7501,7 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
   let replyRows: MyTopicRow[] = readMineCache<MyTopicRow>(MINE_KEYS.reply)?.items ?? [];
   let publishLoaded = publishRows.length > 0;
   let replyLoaded = replyRows.length > 0;
-  let topicsBusy = false;
+  const topicsBusyKinds = new Set<'publish' | 'reply'>();
   const syncedAt: Partial<Record<MineTab, number>> = {
     doulists: readMineCache(MINE_KEYS.doulists)?.updatedAt || 0,
     likes: readMineCache(MINE_KEYS.likes)?.updatedAt || 0,
@@ -7145,6 +7510,7 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
   let busy = false;
   let status = '';
   let themeName: ThemeName = readTheme();
+  let lastSync = 0;
 
   const noticeAt = (n: NoticeEntry): number => n.discoveredAt || n.at || 0;
 
@@ -7231,16 +7597,17 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
 
   /** 私信段按需加载：第一次切到这段才去抓，进「我的」时不白跑一个请求 */
   const loadDm = async (manual = false): Promise<void> => {
-    if (dmBusy) return;
+    if (dmBusy || destroyed) return;
     dmBusy = true;
     paint();
     const now = Date.now();
     try {
       const fresh = await readDoumail();
+      if (destroyed) return;
+      dmLoaded = true; // 空列表也算读过了，避免每次切 Tab 都重复请求
       if (fresh.length > 0) {
         // 私信是完整快照且顺序由豆瓣给定，不合并去重，直接替换
         dms = fresh.slice(0, MINE_CACHE_MAX);
-        dmLoaded = true;
         syncedAt.dm = now;
         writeMineCache(MINE_KEYS.dm, dms, now);
       }
@@ -7251,7 +7618,7 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
       if (manual) showMiniToast(shadow, status);
     } finally {
       dmBusy = false;
-      paint();
+      if (!destroyed) paint();
     }
   };
 
@@ -7278,22 +7645,23 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
 
   /** 这两段按需加载：第一次切过去才抓 */
   const loadTopics = async (kind: 'publish' | 'reply', manual = false): Promise<void> => {
-    if (topicsBusy) return;
-    topicsBusy = true;
+    if (topicsBusyKinds.has(kind) || destroyed) return;
+    topicsBusyKinds.add(kind);
     paint();
     const now = Date.now();
     try {
       const rows = await readMyTopics(kind);
+      if (destroyed) return;
+      if (kind === 'publish') publishLoaded = true;
+      else replyLoaded = true; // 空列表也算读过
       if (rows.length > 0) {
         const trimmed = rows.slice(0, MINE_CACHE_MAX);
         if (kind === 'publish') {
           publishRows = trimmed;
-          publishLoaded = true;
           writeMineCache(MINE_KEYS.publish, publishRows, now);
           syncedAt.publish = now;
         } else {
           replyRows = trimmed;
-          replyLoaded = true;
           writeMineCache(MINE_KEYS.reply, replyRows, now);
           syncedAt.reply = now;
         }
@@ -7307,19 +7675,20 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
       status = `读取失败：${err instanceof Error ? err.message : String(err)}`;
       if (manual) showMiniToast(shadow, status);
     } finally {
-      topicsBusy = false;
-      paint();
+      topicsBusyKinds.delete(kind);
+      if (!destroyed) paint();
     }
   };
 
   const refresh = async (manual = false): Promise<void> => {
-    if (busy) return;
+    if (busy || destroyed) return;
     busy = true;
     status = '正在读取…';
     paint();
     const now = Date.now();
     try {
       const notices = await readNotices();
+      if (destroyed) return;
       const freshLikes = notices.filter((n) => n.kind === 'like');
       const freshReplies = notices.filter((n) => n.kind === 'reply');
       if (notices.length > 0) {
@@ -7334,8 +7703,10 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
       if (tab === 'dm') await loadDm();
       if (tab === 'publish') await loadTopics('publish');
       if (tab === 'reply') await loadTopics('reply');
+      if (destroyed) return;
 
       const freshDoulists = await readDoulists();
+      if (destroyed) return;
       if (freshDoulists.length > 0) {
         // 豆列是完整清单：以这次抓到的为准，旧缓存里已删除的豆列自然消失
         doulists = freshDoulists;
@@ -7345,6 +7716,7 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
 
       try {
         window.localStorage?.setItem(MINE_SYNC_AT_KEY, String(now));
+        lastSync = now;
       } catch {
         /* ignore */
       }
@@ -7361,7 +7733,9 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
       busy = false;
       // 原地重绘：保住滚动位置，不整页重载
       const y = window.scrollY || 0;
-      paint();
+      if (!destroyed) {
+        paint();
+      }
       try {
         window.scrollTo?.(0, y);
       } catch {
@@ -7544,7 +7918,7 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
       const rows = tab === 'publish' ? publishRows : replyRows;
       if (rows.length === 0) {
         return `<div class="nu-mine-empty">${
-          topicsBusy ? '正在读取…' : `还没有读到${tab === 'publish' ? '你发起的帖子' : '你回复过的帖子'}。`
+          topicsBusyKinds.has(tab) ? '正在读取…' : `还没有读到${tab === 'publish' ? '你发起的帖子' : '你回复过的帖子'}。`
         }<br />点上面的「↻ 刷新」可以再读一次。</div>`;
       }
       return rows
@@ -7589,6 +7963,7 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
   };
 
   const paint = (): void => {
+    if (destroyed) return;
     syncPageBackdrop(themeName);
     wrap.dataset['theme'] = themeName;
     wrap.classList.toggle('dark', themeIsDark(themeName));
@@ -7631,8 +8006,8 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
           }</button>
         </div>
         <div class="nu-mine-side">
-          <button class="nu-mine-icon" data-mine="refresh" ${busy || topicsBusy || dmBusy ? 'disabled' : ''} title="${
-            busy || topicsBusy || dmBusy ? '刷新中…' : '重新读取'
+          <button class="nu-mine-icon" data-mine="refresh" ${busy || topicsBusyKinds.size > 0 || dmBusy ? 'disabled' : ''} title="${
+            busy || topicsBusyKinds.size > 0 || dmBusy ? '刷新中…' : '重新读取'
           }">↻</button>
           <div class="nu-mine-side-row">
             <button class="nu-mine-icon" data-mine="account" title="账号设置">⚙</button>
@@ -7720,6 +8095,7 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
   paint();
   syncChromeTheme(themeName);
   void readSharedTheme().then((shared) => {
+    if (destroyed) return;
     if (!shared || shared === themeName) return;
     themeName = shared;
     writeTheme(shared);
@@ -7729,6 +8105,7 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
   // 兜底：抓不到「我创建的豆列」时，至少把收藏时记下的收藏夹列出来（和 AI 设置页同一份）
   if (doulists.length === 0) {
     void loadCachedDoulists().then((cached) => {
+      if (destroyed) return;
       if (doulists.length > 0 || cached.length === 0) return;
       doulists = cached.map((d) => ({
         id: d.id,
@@ -7741,7 +8118,6 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
   }
 
   // 进「我的」时自动刷一次（冷却 60s，来回切 Tab 不重复请求）
-  let lastSync = 0;
   try {
     lastSync = Number(window.localStorage?.getItem(MINE_SYNC_AT_KEY) ?? '0') || 0;
   } catch {
@@ -7750,10 +8126,21 @@ function renderMineShell(shadow: ShadowRoot, switchOriginal: () => void): { setD
   if (Date.now() - lastSync >= MINE_SYNC_COOLDOWN_MS) void refresh(false);
   else status = '刚同步过，下拉或点「↻ 刷新」可再读一次。';
 
+  // 宿主每次切回「我的」Tab 调一次（冷却由 lastSync 控制，避免来回切重复请求）
+  (window as unknown as { __daMineResume?: () => void }).__daMineResume = () => {
+    if (destroyed) return;
+    if (Date.now() - lastSync >= MINE_SYNC_COOLDOWN_MS) void refresh(false);
+  };
+
   return {
     setDark: (dark: boolean) => {
       wrap.classList.toggle('dark', dark);
       paint();
+    },
+    destroy: () => {
+      destroyed = true;
+      delete (window as unknown as { __daMineResume?: () => void }).__daMineResume;
+      delete (window as unknown as { __daApplyTheme?: () => void }).__daApplyTheme;
     },
   };
 }
@@ -7772,7 +8159,7 @@ function renderDoulistShell(
   shadow: ShadowRoot,
   detail: DoulistDetail,
   switchOriginal: () => void,
-): { setDark: (d: boolean) => void } {
+): NativeShellHandle {
   const style = document.createElement('style');
   style.textContent = NATIVE_UI_CSS;
   shadow.appendChild(style);
@@ -7782,6 +8169,7 @@ function renderDoulistShell(
   shadow.appendChild(wrap);
 
   let themeName: ThemeName = readTheme();
+  let destroyed = false;
   /** 展开过摘要的条目（按 url 记，重绘不丢） */
   const expanded = new Set<string>();
 
@@ -7799,7 +8187,7 @@ function renderDoulistShell(
     const open = expanded.has(it.url);
     const shown = long && !open ? `${(it.abstract ?? '').slice(0, 120)}…` : (it.abstract ?? '');
     const meta = [it.source, it.authorName].filter(Boolean).join(' · ');
-    return `<button class="nu-mine-row nu-dl-item" data-dl="open" data-url="${escapeHtml(it.url)}">
+    return `<div class="nu-mine-row nu-dl-item" data-dl="open" data-url="${escapeHtml(it.url)}" role="button" tabindex="0">
       ${
         it.cover
           ? `<img class="nu-mine-thumb" src="${escapeHtml(it.cover)}" alt="" loading="lazy" />`
@@ -7821,10 +8209,11 @@ function renderDoulistShell(
         }
       </div>
       <span class="nu-mine-go">去读 ›</span>
-    </button>`;
+    </div>`;
   };
 
   const paint = (): void => {
+    if (destroyed) return;
     syncPageBackdrop(themeName);
     wrap.dataset['theme'] = themeName;
     wrap.classList.toggle('dark', themeIsDark(themeName));
@@ -7892,6 +8281,7 @@ function renderDoulistShell(
   paint();
   syncChromeTheme(themeName);
   void readSharedTheme().then((shared) => {
+    if (destroyed) return;
     if (!shared || shared === themeName) return;
     themeName = shared;
     writeTheme(shared);
@@ -7902,6 +8292,10 @@ function renderDoulistShell(
     setDark: (dark: boolean) => {
       wrap.classList.toggle('dark', dark);
       paint();
+    },
+    destroy: () => {
+      destroyed = true;
+      delete (window as unknown as { __daApplyTheme?: () => void }).__daApplyTheme;
     },
   };
 }
@@ -7919,7 +8313,7 @@ function renderAccountShell(
   shadow: ShadowRoot,
   page: AccountPage,
   switchOriginal: () => void,
-): { setDark: (d: boolean) => void } {
+): NativeShellHandle {
   const style = document.createElement('style');
   style.textContent = NATIVE_UI_CSS;
   shadow.appendChild(style);
@@ -7929,6 +8323,7 @@ function renderAccountShell(
   shadow.appendChild(wrap);
 
   let themeName: ThemeName = readTheme();
+  let destroyed = false;
 
   const openInApp = (url: string): void => {
     const bridge = (window as unknown as { __DA_ANDROID__?: { openInApp?: (u: string) => void } }).__DA_ANDROID__;
@@ -7955,6 +8350,7 @@ function renderAccountShell(
   };
 
   const paint = (): void => {
+    if (destroyed) return;
     syncPageBackdrop(themeName);
     wrap.dataset['theme'] = themeName;
     wrap.classList.toggle('dark', themeIsDark(themeName));
@@ -8006,6 +8402,7 @@ function renderAccountShell(
   paint();
   syncChromeTheme(themeName);
   void readSharedTheme().then((shared) => {
+    if (destroyed) return;
     if (!shared || shared === themeName) return;
     themeName = shared;
     writeTheme(shared);
@@ -8016,6 +8413,10 @@ function renderAccountShell(
     setDark: (dark: boolean) => {
       wrap.classList.toggle('dark', dark);
       paint();
+    },
+    destroy: () => {
+      destroyed = true;
+      delete (window as unknown as { __daApplyTheme?: () => void }).__daApplyTheme;
     },
   };
 }
@@ -8033,7 +8434,7 @@ function renderAccountFormShell(
   shadow: ShadowRoot,
   page: AccountFormPage,
   backToSettings: () => void,
-): { setDark: (d: boolean) => void } {
+): NativeShellHandle {
   const style = document.createElement('style');
   style.textContent = NATIVE_UI_CSS;
   shadow.appendChild(style);
@@ -8045,6 +8446,9 @@ function renderAccountFormShell(
   let themeName: ThemeName = readTheme();
   let busy = false;
   let note = '';
+  let destroyed = false;
+  let submitTimer: number | null = null;
+  const fieldValues = new Map<string, string>();
 
   /** 用「页面自己的」Event 构造器：跨环境用 Node 的 Event 会抛类型错误 */
   const fireEvent = (target: HTMLElement, type: string): void => {
@@ -8056,13 +8460,21 @@ function renderAccountFormShell(
     }
   };
 
+  const captureValues = (): void => {
+    for (const input of Array.from(wrap.querySelectorAll<HTMLInputElement>('[data-field]'))) {
+      const name = input.dataset['field'];
+      if (name) fieldValues.set(name, input.value);
+    }
+  };
+
   const applyValues = (): void => {
+    captureValues();
     let applied = 0;
     for (const field of page.fields) {
       const input = wrap.querySelector<HTMLInputElement>(`[data-field="${field.name}"]`);
       const target = document.querySelector<HTMLInputElement>(`input[name="${field.name}"]`);
       if (!input || !target) continue;
-      target.value = input.value;
+      target.value = fieldValues.get(field.name) ?? input.value;
       fireEvent(target, 'input');
       fireEvent(target, 'change');
       applied += 1;
@@ -8084,7 +8496,9 @@ function renderAccountFormShell(
     paint();
     btn.click();
     // 提交后看页面自己给出的结果
-    window.setTimeout(() => {
+    submitTimer = window.setTimeout(() => {
+      submitTimer = null;
+      if (destroyed) return;
       busy = false;
       const bodyText = (document.body?.innerText ?? '').replace(/\s+/g, ' ');
       const bad = /(错误|失败|不正确|不能|请输入|无效|已锁定|too many)/.exec(bodyText);
@@ -8096,6 +8510,8 @@ function renderAccountFormShell(
   };
 
   const paint = (): void => {
+    if (destroyed) return;
+    captureValues();
     syncPageBackdrop(themeName);
     wrap.dataset['theme'] = themeName;
     wrap.classList.toggle('dark', themeIsDark(themeName));
@@ -8123,7 +8539,18 @@ function renderAccountFormShell(
         )}</button>
       </article>
     `;
+    // 重绘后按本地状态回填，校验失败/主题切换不该清空用户已输入的内容
+    for (const field of page.fields) {
+      const input = wrap.querySelector<HTMLInputElement>(`[data-field="${field.name}"]`);
+      if (input) input.value = fieldValues.get(field.name) ?? '';
+    }
   };
+
+  wrap.addEventListener('input', (ev) => {
+    const el = ev.target as HTMLInputElement;
+    const name = el?.dataset?.['field'];
+    if (name) fieldValues.set(name, el.value);
+  });
 
   wrap.addEventListener('click', (ev) => {
     const el = (ev.target as HTMLElement).closest<HTMLElement>('[data-af]');
@@ -8139,6 +8566,7 @@ function renderAccountFormShell(
   paint();
   syncChromeTheme(themeName);
   void readSharedTheme().then((shared) => {
+    if (destroyed) return;
     if (!shared || shared === themeName) return;
     themeName = shared;
     writeTheme(shared);
@@ -8149,6 +8577,14 @@ function renderAccountFormShell(
     setDark: (dark: boolean) => {
       wrap.classList.toggle('dark', dark);
       paint();
+    },
+    destroy: () => {
+      destroyed = true;
+      if (submitTimer !== null) {
+        window.clearTimeout(submitTimer);
+        submitTimer = null;
+      }
+      delete (window as unknown as { __daApplyTheme?: () => void }).__daApplyTheme;
     },
   };
 }
@@ -8172,10 +8608,33 @@ export function installNativeViews(): NativeUiController {
     return bridge?.getNativeUiMode ? bridge.getNativeUiMode() : true;
   })();
 
-  let viewShell: { setDark: (d: boolean) => void; destroy?: () => void } | null = null;
+  let viewShell: NativeShellHandle | null = null;
+  /** 用户在本页点过「原网页」：只有这一页暂停准原生，不切全局模式 */
+  let localOriginalUrl = '';
 
-  const unmount = (): void => {
-    const had = Boolean(document.getElementById(NATIVE_HOST_ID)) || Boolean(viewShell);
+  const removeRestoreButton = (): void => {
+    document.getElementById(RESTORE_ID)?.remove();
+  };
+
+  const showRestoreButton = (): void => {
+    removeRestoreButton();
+    const btn = document.createElement('button');
+    btn.id = RESTORE_ID;
+    btn.type = 'button';
+    btn.textContent = '恢复准原生界面';
+    btn.style.cssText =
+      'position:fixed;right:12px;bottom:18px;z-index:2147483000;padding:8px 12px;border-radius:999px;' +
+      'border:1px solid rgba(0,0,0,.15);background:#fff;color:#1f2328;' +
+      'font:600 13px/1.2 system-ui,-apple-system,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.18);';
+    btn.addEventListener('click', () => {
+      btn.remove();
+      localOriginalUrl = '';
+      mountIfMatch();
+    });
+    document.body.appendChild(btn);
+  };
+
+  const teardownShell = (): void => {
     viewShell?.destroy?.();
     document.getElementById(NATIVE_HOST_ID)?.remove();
     setHideOriginalPage(false);
@@ -8183,6 +8642,15 @@ export function installNativeViews(): NativeUiController {
     viewShell = null;
     setNativePullGesture('topic', false);
     delete (window as unknown as { __daGroupResume?: () => void }).__daGroupResume;
+    delete (window as unknown as { __daLoadAllCached?: () => void }).__daLoadAllCached;
+    delete (window as unknown as { __daApplyTheme?: () => void }).__daApplyTheme;
+    resetOverlayLocks();
+  };
+
+  const unmount = (): void => {
+    const had = Boolean(document.getElementById(NATIVE_HOST_ID)) || Boolean(viewShell);
+    teardownShell();
+    removeRestoreButton();
     // 原网页模式下「页首上滑进上一页」的接管方要据此重新登记
     if (had) {
       const Ctor =
@@ -8201,6 +8669,7 @@ export function installNativeViews(): NativeUiController {
     // 楼层/滚动位置的测量会失准，所以要在渲染之前摘。
     clearBootMask();
     if (document.getElementById(NATIVE_HOST_ID)) return;
+    if (localOriginalUrl && localOriginalUrl === window.location.href) return;
 
     const href = window.location.href;
     if (/\/(?:passport\/login|accounts\/(?:login|logout))/i.test(href)) {
@@ -8236,6 +8705,22 @@ export function installNativeViews(): NativeUiController {
     const accountData = isAccount ? parseAccountFromDoc(document, href) : null;
     const accountForm = accountFormKind ? parseAccountFormPage(document, accountFormKind) : null;
 
+    // URL 命中某个壳但解析失败时（反爬/登录页/改版），绝不能落进小组壳拿 null 去渲染；
+    // 直接退回原网页，由宿主 6 秒兜底也不会卡白屏
+    let parsedKind: 'topic' | 'mine' | 'doulist' | 'account' | 'form' | 'groups' | 'group' | null;
+    if (isTopic) parsedKind = topicData ? 'topic' : null;
+    else if (isMine) parsedKind = 'mine';
+    else if (isDoulist) parsedKind = doulistData ? 'doulist' : null;
+    else if (isAccount) parsedKind = accountData ? 'account' : null;
+    else if (accountFormKind) parsedKind = accountForm ? 'form' : null;
+    else if (isDirectory) parsedKind = 'groups';
+    else parsedKind = groupData ? 'group' : null;
+
+    if (!parsedKind) {
+      unmount();
+      return;
+    }
+
     if (topicData) {
       // 记一条「最近看过」：优先读 ~35B 轻量进度微键，避免首屏挂载前重复反序列化数 MB 整帖缓存
       recordTopicVisit({
@@ -8256,7 +8741,7 @@ export function installNativeViews(): NativeUiController {
           url: topicData.post.groupUrl,
         });
       }
-    } else if (groupData && groupData.isSpecificGroup) {
+    } else if (parsedKind === 'group' && groupData && groupData.isSpecificGroup) {
       const gid = groupData.header.groupId || extractGroupIdFromUrl(href);
       if (gid) {
         recordVisitOnce({
@@ -8266,11 +8751,6 @@ export function installNativeViews(): NativeUiController {
           url: `https://www.douban.com/group/${gid}/`,
         });
       }
-    }
-
-    if (!topicData && !isDirectory && !isMine && !isDoulist && !isAccount && !accountForm && !groupData) {
-      unmount();
-      return;
     }
 
     const host = document.createElement('div');
@@ -8292,11 +8772,10 @@ export function installNativeViews(): NativeUiController {
      * 重新进入这一页时会自动重新挂上。
      */
     const showOriginalLocal = (): void => {
-      const had = Boolean(document.getElementById(NATIVE_HOST_ID));
-      document.getElementById(NATIVE_HOST_ID)?.remove();
-      setHideOriginalPage(false);
-      clearBootMask();
-      setNativePullGesture('topic', false);
+      const had = Boolean(document.getElementById(NATIVE_HOST_ID)) || Boolean(viewShell);
+      localOriginalUrl = window.location.href;
+      teardownShell();
+      showRestoreButton();
       if (had) {
         const Ctor =
           (window as unknown as { CustomEvent?: typeof CustomEvent }).CustomEvent ??
@@ -8305,34 +8784,56 @@ export function installNativeViews(): NativeUiController {
       }
     };
 
-    viewShell = topicData
-      ? renderTopicShell(shadow, topicData, switchOriginal)
-      : isMine
-        ? renderMineShell(shadow, switchOriginal)
-        : isDoulist && doulistData
-          ? renderDoulistShell(shadow, doulistData, showOriginalLocal)
-          : isAccount && accountData
-            ? renderAccountShell(shadow, accountData, showOriginalLocal)
-            : accountForm && accountFormKind
-              ? renderAccountFormShell(shadow, accountForm, () => {
-                  // 「返回」＝回到账号设置页
-                  window.location.href = 'https://accounts.douban.com/passport/setting';
-                })
-        : isDirectory
-          ? renderMyGroupsShell(shadow, dirGroups ?? [], href, switchOriginal)
-        : renderGroupShell(shadow, groupData!, switchOriginal);
-
-    setHideOriginalPage(true);
-    document.body.prepend(host);
+    try {
+      viewShell =
+        parsedKind === 'topic' && topicData
+          ? renderTopicShell(shadow, topicData, switchOriginal)
+          : parsedKind === 'mine'
+            ? renderMineShell(shadow, switchOriginal)
+            : parsedKind === 'doulist' && doulistData
+              ? renderDoulistShell(shadow, doulistData, showOriginalLocal)
+              : parsedKind === 'account' && accountData
+                ? renderAccountShell(shadow, accountData, showOriginalLocal)
+                : parsedKind === 'form' && accountForm && accountFormKind
+                  ? renderAccountFormShell(shadow, accountForm, () => {
+                      // 「返回」＝回到账号设置页
+                      window.location.href = 'https://accounts.douban.com/passport/setting';
+                    })
+                  : parsedKind === 'groups'
+                    ? renderMyGroupsShell(shadow, dirGroups ?? [], href, switchOriginal)
+                    : parsedKind === 'group' && groupData
+                      ? renderGroupShell(shadow, groupData, switchOriginal)
+                      : null;
+      if (!viewShell) {
+        unmount();
+        return;
+      }
+      setHideOriginalPage(true);
+      document.body.prepend(host);
+    } catch (err) {
+      try {
+        console.warn('[da-native-views] mount failed', err);
+      } catch {
+        /* ignore */
+      }
+      unmount();
+    }
   };
 
   mountIfMatch();
 
   const ctrl: NativeUiController = {
     setEnabled: (on: boolean) => {
+      const wasEnabled = enabled;
       enabled = on;
-      if (on) mountIfMatch();
-      else unmount();
+      if (on) {
+        // 全局从「原网页」切回「准原生」时清掉本页的局部退出标记；其它层重复发 true 不动它
+        if (!wasEnabled) localOriginalUrl = '';
+        mountIfMatch();
+      } else {
+        localOriginalUrl = '';
+        unmount();
+      }
     },
     setDark: (dark: boolean) => {
       viewShell?.setDark(dark);
