@@ -104,6 +104,24 @@ describe('获赞 / 我被回复：hash 定位、本地兜底与缓存存在时�
     expect(loadTopicReads()['951']).toBeUndefined();
   });
 
+  it('入口链接带豆瓣双问号（?_spm_id=xxx?start=0）时，翻页请求自动截净 _spm_id 不带残余问号', async () => {
+    const page1 = topicPage(0, 1, 2, [{ cid: '101', uid: 'u1' }]);
+    const page2 = topicPage(100, 2, 2, [{ cid: '202', uid: 'u2' }]);
+    const fetched: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      fetched.push(url);
+      return new Response(url.includes('start=100') ? page2 : page1, { status: 200 });
+    }) as typeof fetch;
+
+    const { shadow } = boot(page1, 'https://www.douban.com/group/topic/955/?_spm_id=MTg5NzQzNjMz?start=0#da_cid=202');
+    await new Promise((r) => setTimeout(r, 120));
+
+    expect(focusCids(shadow)).toEqual(['202']);
+    const pageFetch = fetched.find((u) => u.includes('/group/topic/955/') && u.includes('start=100'));
+    expect(pageFetch).toBe('https://www.douban.com/group/topic/955/?_spm_id=MTg5NzQzNjMz&start=100');
+  });
+
   it('302 重定向丢掉 hash 时，da_pending_jump_v1 兜底仍能定位并只消费一次', async () => {
     const html = topicPage(0, 1, 1, [
       { cid: '501', uid: 'u1' },
